@@ -1,0 +1,36 @@
+{
+  "id": "index-segment",
+  "title": "Index Segment",
+  "domain": "data-indexing",
+  "description": "Immutable sorted file containing a batch of index entries written sequentially for log-structured indexing.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "immutable-storage",
+    "storage-unit"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index-entry",
+    "file",
+    "total-order",
+    "sorting"
+  ],
+  "composed_of": [],
+  "related": [
+    "lsm-tree-index",
+    "compaction",
+    "tombstone",
+    "read-amplification",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

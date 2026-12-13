@@ -1,0 +1,38 @@
+{
+  "id": "tlv-encoding",
+  "title": "Tag-Length-Value Encoding",
+  "domain": "data-indexing",
+  "description": "Binary framing layout storing a type tag, explicit byte length, and raw value bytes in sequence.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "file-format",
+    "encoding"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "type-tag",
+    "integer",
+    "byte",
+    "offset",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "binary-chunk",
+    "type-tag",
+    "chunk-skipping",
+    "self-description",
+    "forward-compatibility"
+  ],
+  "lesson": ""
+}

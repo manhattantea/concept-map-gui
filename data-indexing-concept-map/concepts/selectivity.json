@@ -1,0 +1,38 @@
+{
+  "id": "selectivity",
+  "title": "Selectivity",
+  "domain": "data-indexing",
+  "description": "Fraction of total records matching a key predicate, guiding whether an index scan beats a full scan.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "statistics",
+    "query-planning",
+    "performance-metric"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "key",
+    "record",
+    "cardinality",
+    "integer",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "cardinality",
+    "boolean-query-evaluation",
+    "chunk-skipping",
+    "composite-index",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

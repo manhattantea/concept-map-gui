@@ -1,0 +1,39 @@
+{
+  "id": "read-amplification",
+  "title": "Read Amplification",
+  "domain": "data-indexing",
+  "description": "Ratio of actual storage reads or page fetches performed relative to the logical data requested by a query.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "performance-metric",
+    "read-path",
+    "rum-tradeoff"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "point-lookup",
+    "index-segment",
+    "record-locator",
+    "integer",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "point-lookup",
+    "lsm-tree-index",
+    "bloom-filter",
+    "covering-index",
+    "write-amplification",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

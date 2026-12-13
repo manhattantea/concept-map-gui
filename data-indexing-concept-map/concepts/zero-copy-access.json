@@ -1,0 +1,38 @@
+{
+  "id": "zero-copy-access",
+  "title": "Zero-Copy Access",
+  "domain": "data-indexing",
+  "description": "Read technique accessing aligned binary records directly in mapped memory via offsets without deserialization copies.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "zero-copy",
+    "memory-access",
+    "read-path"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "byte",
+    "relative-offset",
+    "byte-alignment",
+    "binary-chunk",
+    "memory-address"
+  ],
+  "composed_of": [],
+  "related": [
+    "relative-offset",
+    "byte-alignment",
+    "endianness-consistency",
+    "binary-chunk",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

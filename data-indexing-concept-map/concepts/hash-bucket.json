@@ -1,0 +1,33 @@
+{
+  "id": "hash-bucket",
+  "title": "Hash Bucket",
+  "domain": "data-indexing",
+  "description": "Fixed slot or container in a hash index holding entries whose keys map to the same hash value.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hashing",
+    "hash-index",
+    "storage-unit"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "index-entry",
+    "array"
+  ],
+  "composed_of": [],
+  "related": [
+    "hash-index",
+    "hashing",
+    "collision-resolution",
+    "index-entry"
+  ],
+  "lesson": ""
+}

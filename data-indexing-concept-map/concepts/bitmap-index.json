@@ -1,0 +1,45 @@
+{
+  "id": "bitmap-index",
+  "title": "Bitmap Index",
+  "domain": "data-indexing",
+  "description": "Index mapping each distinct low-cardinality attribute value to a bitmap of matching record positions.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "low-cardinality",
+    "bit-level",
+    "query-acceleration"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "tag",
+    "bitmap",
+    "bit",
+    "integer",
+    "record",
+    "bitwise-operation",
+    "equality"
+  ],
+  "composed_of": [
+    "index",
+    "tag",
+    "bitmap"
+  ],
+  "related": [
+    "bitmap",
+    "inverted-index",
+    "boolean-query-evaluation",
+    "cardinality",
+    "tag"
+  ],
+  "lesson": ""
+}

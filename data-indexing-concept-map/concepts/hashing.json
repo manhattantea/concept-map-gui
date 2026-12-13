@@ -1,0 +1,40 @@
+{
+  "id": "hashing",
+  "title": "Hashing",
+  "domain": "data-indexing",
+  "description": "Deterministic function mapping arbitrary-length key bytes to fixed-width integer digests for bucket selection.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hashing",
+    "key-mapping",
+    "core-operation"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "key",
+    "byte",
+    "integer",
+    "arithmetic",
+    "bitwise-operation",
+    "modulo"
+  ],
+  "composed_of": [],
+  "related": [
+    "hash-index",
+    "hash-bucket",
+    "collision-resolution",
+    "bloom-filter",
+    "content-addressable-index",
+    "hash-determinism"
+  ],
+  "lesson": ""
+}

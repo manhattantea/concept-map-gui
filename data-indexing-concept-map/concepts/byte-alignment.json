@@ -1,0 +1,36 @@
+{
+  "id": "byte-alignment",
+  "title": "Byte Alignment",
+  "domain": "data-indexing",
+  "description": "Constraint placing data fields at byte offsets divisible by a fixed power-of-two boundary for direct hardware access.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "memory-access",
+    "storage-constraint"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "invariants"
+  ],
+  "prerequisites": [
+    "byte",
+    "offset",
+    "integer",
+    "modulo"
+  ],
+  "composed_of": [],
+  "related": [
+    "zero-copy-access",
+    "offset",
+    "relative-offset",
+    "endianness-consistency"
+  ],
+  "lesson": ""
+}

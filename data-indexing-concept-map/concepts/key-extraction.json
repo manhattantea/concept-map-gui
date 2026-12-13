@@ -1,0 +1,41 @@
+{
+  "id": "key-extraction",
+  "title": "Key Extraction",
+  "domain": "data-indexing",
+  "description": "Procedure parsing raw records or binary chunks to pull out indexable keys, tags, and locators.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ingestion",
+    "binary-layout",
+    "write-path"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "record",
+    "binary-chunk",
+    "type-tag",
+    "type-registry",
+    "key",
+    "tag",
+    "metadata",
+    "offset",
+    "record-locator"
+  ],
+  "composed_of": [],
+  "related": [
+    "type-registry",
+    "binary-chunk",
+    "index-insertion",
+    "reindexing",
+    "metadata"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,38 @@
+{
+  "id": "cardinality",
+  "title": "Cardinality",
+  "domain": "data-indexing",
+  "description": "Count of distinct key values present across a collection of indexed records.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "statistics",
+    "query-planning",
+    "data-distribution"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "comparison"
+  ],
+  "prerequisites": [
+    "key",
+    "record",
+    "set",
+    "integer",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "selectivity",
+    "bitmap-index",
+    "inverted-index",
+    "faceted-index",
+    "key-uniqueness"
+  ],
+  "lesson": ""
+}

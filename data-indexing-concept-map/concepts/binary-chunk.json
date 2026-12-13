@@ -1,0 +1,39 @@
+{
+  "id": "binary-chunk",
+  "title": "Binary Chunk",
+  "domain": "data-indexing",
+  "description": "Contiguous byte block framed by a type tag and length header storing structured records in binary files.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "file-format",
+    "storage-unit"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "byte",
+    "type-tag",
+    "integer",
+    "offset",
+    "tlv-encoding"
+  ],
+  "composed_of": [],
+  "related": [
+    "tlv-encoding",
+    "record",
+    "chunk-skipping",
+    "zone-map",
+    "self-description",
+    "zero-copy-access"
+  ],
+  "lesson": ""
+}

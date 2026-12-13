@@ -1,0 +1,38 @@
+{
+  "id": "space-amplification",
+  "title": "Space Amplification",
+  "domain": "data-indexing",
+  "description": "Ratio of total storage bytes consumed by data, indexes, and tombstones to the raw logical dataset size.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "performance-metric",
+    "storage-overhead",
+    "rum-tradeoff"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "byte",
+    "record",
+    "index",
+    "tombstone",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "tombstone",
+    "compaction",
+    "covering-index",
+    "write-amplification",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

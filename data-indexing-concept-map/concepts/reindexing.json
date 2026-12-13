@@ -1,0 +1,38 @@
+{
+  "id": "reindexing",
+  "title": "Reindexing",
+  "domain": "data-indexing",
+  "description": "Maintenance operation scanning raw storage files to rebuild an index from scratch after schema or corruption changes.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "maintenance",
+    "ingestion",
+    "write-path"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "file",
+    "binary-chunk",
+    "key-extraction",
+    "index-insertion",
+    "index",
+    "iteration"
+  ],
+  "composed_of": [],
+  "related": [
+    "key-extraction",
+    "index-insertion",
+    "secondary-index",
+    "referential-integrity",
+    "type-registry"
+  ],
+  "lesson": ""
+}

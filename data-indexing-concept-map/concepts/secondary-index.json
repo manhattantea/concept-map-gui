@@ -1,0 +1,41 @@
+{
+  "id": "secondary-index",
+  "title": "Secondary Index",
+  "domain": "data-indexing",
+  "description": "Auxiliary index built on a non-primary attribute that points back to base records via locators or primary keys.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "core-indexing",
+    "secondary-index",
+    "query-acceleration"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "record-locator",
+    "index-entry",
+    "key",
+    "record",
+    "file"
+  ],
+  "composed_of": [
+    "index",
+    "record-locator"
+  ],
+  "related": [
+    "covering-index",
+    "record-locator",
+    "referential-integrity",
+    "reindexing",
+    "inverted-index"
+  ],
+  "lesson": ""
+}

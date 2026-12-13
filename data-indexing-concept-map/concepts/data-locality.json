@@ -1,0 +1,36 @@
+{
+  "id": "data-locality",
+  "title": "Data Locality",
+  "domain": "data-indexing",
+  "description": "Degree to which sequentially accessed records are stored at nearby byte offsets to minimize I/O seeks.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "storage-performance",
+    "disk-storage",
+    "read-path"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison"
+  ],
+  "prerequisites": [
+    "record",
+    "offset",
+    "file",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "offset",
+    "range-scan",
+    "b-tree-index",
+    "zone-map",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

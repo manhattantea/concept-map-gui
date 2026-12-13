@@ -1,0 +1,35 @@
+{
+  "id": "tombstone",
+  "title": "Tombstone",
+  "domain": "data-indexing",
+  "description": "Special deletion marker entry written into append-only or LSM indexes to mask older versions until compaction.",
+  "role": "primitive",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "write-path",
+    "deletion"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "key",
+    "record",
+    "tag"
+  ],
+  "composed_of": [],
+  "related": [
+    "compaction",
+    "lsm-tree-index",
+    "index-segment",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

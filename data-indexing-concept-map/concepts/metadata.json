@@ -1,0 +1,35 @@
+{
+  "id": "metadata",
+  "title": "Metadata",
+  "domain": "data-indexing",
+  "description": "Descriptive key-value attributes or tags attached to a record or chunk alongside its primary payload.",
+  "role": "primitive",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "core-indexing",
+    "storage-primitive",
+    "schema"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "record",
+    "key",
+    "tag"
+  ],
+  "composed_of": [],
+  "related": [
+    "record",
+    "tag",
+    "type-registry",
+    "zone-map",
+    "covering-index",
+    "faceted-index"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "type-tag",
+  "title": "Type Tag",
+  "domain": "data-indexing",
+  "description": "Compact numeric or enum identifier prefixing a binary chunk to declare the structural type of its payload.",
+  "role": "primitive",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "type-system",
+    "storage-primitive"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "tag",
+    "enumeration",
+    "byte"
+  ],
+  "composed_of": [],
+  "related": [
+    "tag",
+    "type-registry",
+    "tlv-encoding",
+    "binary-chunk",
+    "self-description",
+    "forward-compatibility"
+  ],
+  "lesson": ""
+}

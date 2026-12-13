@@ -1,0 +1,37 @@
+{
+  "id": "false-positive-rate",
+  "title": "False Positive Rate",
+  "domain": "data-indexing",
+  "description": "Probability that a probabilistic index such as a Bloom filter reports membership for an absent key.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "probabilistic-index",
+    "statistics",
+    "performance-metric"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "bloom-filter",
+    "key",
+    "hashing",
+    "bitmap",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "bloom-filter",
+    "hashing",
+    "bitmap",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

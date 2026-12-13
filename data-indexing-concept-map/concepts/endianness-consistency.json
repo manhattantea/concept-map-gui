@@ -1,0 +1,34 @@
+{
+  "id": "endianness-consistency",
+  "title": "Endianness Consistency",
+  "domain": "data-indexing",
+  "description": "Constraint requiring all multi-byte integers in a binary index or file format to share one byte order.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "portability",
+    "storage-constraint"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "byte",
+    "integer",
+    "comparison"
+  ],
+  "composed_of": [],
+  "related": [
+    "byte-alignment",
+    "zero-copy-access",
+    "total-order",
+    "binary-chunk"
+  ],
+  "lesson": ""
+}

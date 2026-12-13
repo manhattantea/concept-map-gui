@@ -1,0 +1,43 @@
+{
+  "id": "bloom-filter",
+  "title": "Bloom Filter",
+  "domain": "data-indexing",
+  "description": "Probabilistic bit-array index that tests key membership with possible false positives and zero false negatives.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "probabilistic-index",
+    "hashing",
+    "bit-level"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "math-formula",
+    "invariants"
+  ],
+  "prerequisites": [
+    "bitmap",
+    "hashing",
+    "key",
+    "bit",
+    "modulo",
+    "bitwise-operation"
+  ],
+  "composed_of": [
+    "bitmap",
+    "hashing"
+  ],
+  "related": [
+    "false-positive-rate",
+    "chunk-skipping",
+    "lsm-tree-index",
+    "zone-map",
+    "bitmap"
+  ],
+  "lesson": ""
+}

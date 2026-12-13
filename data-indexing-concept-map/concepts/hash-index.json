@@ -1,0 +1,48 @@
+{
+  "id": "hash-index",
+  "title": "Hash Index",
+  "domain": "data-indexing",
+  "description": "Index mapping keys through a hash function into buckets for constant-time exact equality lookups.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hashing",
+    "point-access",
+    "index-structure"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "hashing",
+    "hash-bucket",
+    "collision-resolution",
+    "index-entry",
+    "key",
+    "record-locator",
+    "equality",
+    "modulo"
+  ],
+  "composed_of": [
+    "index",
+    "hashing",
+    "hash-bucket",
+    "collision-resolution"
+  ],
+  "related": [
+    "hashing",
+    "hash-bucket",
+    "collision-resolution",
+    "point-lookup",
+    "content-addressable-index",
+    "hash-determinism"
+  ],
+  "lesson": ""
+}

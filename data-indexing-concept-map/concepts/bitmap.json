@@ -1,0 +1,34 @@
+{
+  "id": "bitmap",
+  "title": "Bitmap",
+  "domain": "data-indexing",
+  "description": "Compact array of single bits where each bit position encodes a boolean membership or flag value.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "bit-level",
+    "compact-encoding",
+    "data-structure"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "bit",
+    "array",
+    "integer"
+  ],
+  "composed_of": [],
+  "related": [
+    "bitmap-index",
+    "bloom-filter",
+    "posting-list",
+    "boolean-query-evaluation"
+  ],
+  "lesson": ""
+}

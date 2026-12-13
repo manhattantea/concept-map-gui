@@ -1,0 +1,37 @@
+{
+  "id": "referential-integrity",
+  "title": "Referential Integrity",
+  "domain": "data-indexing",
+  "description": "Constraint guaranteeing every record locator stored in an index points to an existing, valid record.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "integrity",
+    "storage-constraint",
+    "correctness"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "invariants",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "index",
+    "record-locator",
+    "file-id",
+    "offset",
+    "record"
+  ],
+  "composed_of": [],
+  "related": [
+    "record-locator",
+    "secondary-index",
+    "reindexing",
+    "tombstone",
+    "file-id"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,41 @@
+{
+  "id": "covering-index",
+  "title": "Covering Index",
+  "domain": "data-indexing",
+  "description": "Index whose entries embed extra metadata fields so queries resolve without fetching the underlying base record.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-optimization",
+    "read-path",
+    "secondary-index"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "metadata",
+    "key",
+    "record"
+  ],
+  "composed_of": [
+    "index",
+    "index-entry",
+    "metadata"
+  ],
+  "related": [
+    "secondary-index",
+    "metadata",
+    "index-entry",
+    "read-amplification",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

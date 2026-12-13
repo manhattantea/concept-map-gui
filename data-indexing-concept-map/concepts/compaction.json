@@ -1,0 +1,40 @@
+{
+  "id": "compaction",
+  "title": "Compaction",
+  "domain": "data-indexing",
+  "description": "Background merge process combining immutable sorted index segments while discarding shadowed keys and tombstones.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "write-path",
+    "maintenance"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index-segment",
+    "index-entry",
+    "key",
+    "tombstone",
+    "comparison",
+    "sorting"
+  ],
+  "composed_of": [],
+  "related": [
+    "lsm-tree-index",
+    "index-segment",
+    "tombstone",
+    "write-amplification",
+    "space-amplification",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

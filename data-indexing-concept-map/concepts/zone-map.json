@@ -1,0 +1,43 @@
+{
+  "id": "zone-map",
+  "title": "Zone Map",
+  "domain": "data-indexing",
+  "description": "Coarse metadata index storing minimum and maximum key bounds per storage chunk to skip non-matching blocks.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "pruning",
+    "metadata-filtering",
+    "query-acceleration"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "metadata",
+    "binary-chunk",
+    "key",
+    "total-order",
+    "comparison",
+    "offset"
+  ],
+  "composed_of": [
+    "metadata",
+    "binary-chunk",
+    "total-order"
+  ],
+  "related": [
+    "chunk-skipping",
+    "range-scan",
+    "binary-chunk",
+    "bloom-filter",
+    "data-locality"
+  ],
+  "lesson": ""
+}

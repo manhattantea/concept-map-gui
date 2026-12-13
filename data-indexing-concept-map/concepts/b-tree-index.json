@@ -1,0 +1,49 @@
+{
+  "id": "b-tree-index",
+  "title": "B-Tree Index",
+  "domain": "data-indexing",
+  "description": "Self-balancing multi-way search tree index organizing sorted keys in high-fanout pages for lookups and range scans.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "tree-structure",
+    "disk-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "tree",
+    "index-entry",
+    "key",
+    "record-locator",
+    "total-order",
+    "comparison",
+    "binary-search",
+    "fanout"
+  ],
+  "composed_of": [
+    "index",
+    "tree",
+    "index-entry",
+    "total-order"
+  ],
+  "related": [
+    "range-scan",
+    "point-lookup",
+    "lsm-tree-index",
+    "radix-tree-index",
+    "fanout",
+    "data-locality"
+  ],
+  "lesson": ""
+}

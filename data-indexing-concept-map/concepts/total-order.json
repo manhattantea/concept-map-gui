@@ -1,0 +1,36 @@
+{
+  "id": "total-order",
+  "title": "Total Order",
+  "domain": "data-indexing",
+  "description": "Strict ordering relation over keys guaranteeing any two distinct keys compare cleanly as less-than or greater-than.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "storage-constraint",
+    "correctness"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "invariants"
+  ],
+  "prerequisites": [
+    "key",
+    "comparison",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "b-tree-index",
+    "lsm-tree-index",
+    "range-scan",
+    "zone-map",
+    "composite-index",
+    "endianness-consistency"
+  ],
+  "lesson": ""
+}

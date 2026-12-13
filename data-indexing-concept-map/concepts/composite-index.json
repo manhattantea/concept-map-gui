@@ -1,0 +1,43 @@
+{
+  "id": "composite-index",
+  "title": "Composite Index",
+  "domain": "data-indexing",
+  "description": "Single ordered index whose entries are sorted lexicographically by a tuple of multiple key columns.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "multi-key",
+    "query-acceleration"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "index-entry",
+    "record-locator",
+    "total-order",
+    "comparison"
+  ],
+  "composed_of": [
+    "index",
+    "key",
+    "total-order"
+  ],
+  "related": [
+    "b-tree-index",
+    "prefix-scan",
+    "range-scan",
+    "faceted-index",
+    "selectivity"
+  ],
+  "lesson": ""
+}

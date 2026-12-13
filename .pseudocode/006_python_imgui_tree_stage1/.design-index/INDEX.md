@@ -1,0 +1,1 @@
+- concept-map-gui | concept map visualizer, python imgui, imgui-bundle, dockable windows, locked-root prerequisite tree, outermost basics layering, json concept cards, sidebar file browser, lesson reader | app/

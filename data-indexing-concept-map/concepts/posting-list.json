@@ -1,0 +1,35 @@
+{
+  "id": "posting-list",
+  "title": "Posting List",
+  "domain": "data-indexing",
+  "description": "Ordered list of record locators matching a single term or tag inside an inverted index.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "inverted-index",
+    "search",
+    "storage-unit"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "record-locator",
+    "list",
+    "comparison"
+  ],
+  "composed_of": [],
+  "related": [
+    "inverted-index",
+    "boolean-query-evaluation",
+    "bitmap",
+    "faceted-index",
+    "record-locator"
+  ],
+  "lesson": ""
+}

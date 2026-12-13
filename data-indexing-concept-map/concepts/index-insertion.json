@@ -1,0 +1,37 @@
+{
+  "id": "index-insertion",
+  "title": "Index Insertion",
+  "domain": "data-indexing",
+  "description": "Write operation adding a new key-to-locator entry into an index while preserving its structural invariants.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "write-path",
+    "core-operation",
+    "maintenance"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "visual-diagram",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "key",
+    "record-locator"
+  ],
+  "composed_of": [],
+  "related": [
+    "key-extraction",
+    "reindexing",
+    "compaction",
+    "write-amplification",
+    "point-lookup"
+  ],
+  "lesson": ""
+}

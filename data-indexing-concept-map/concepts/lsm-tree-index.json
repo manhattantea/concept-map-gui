@@ -1,0 +1,49 @@
+{
+  "id": "lsm-tree-index",
+  "title": "LSM-Tree Index",
+  "domain": "data-indexing",
+  "description": "Log-structured merge-tree index buffering writes into sorted immutable segments merged asynchronously via compaction.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "ordered-index",
+    "write-optimized"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "index-segment",
+    "compaction",
+    "tombstone",
+    "index-entry",
+    "key",
+    "total-order",
+    "comparison",
+    "sorting"
+  ],
+  "composed_of": [
+    "index",
+    "index-segment",
+    "compaction",
+    "tombstone"
+  ],
+  "related": [
+    "index-segment",
+    "compaction",
+    "tombstone",
+    "b-tree-index",
+    "bloom-filter",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

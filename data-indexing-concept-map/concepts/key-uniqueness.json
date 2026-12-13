@@ -1,0 +1,35 @@
+{
+  "id": "key-uniqueness",
+  "title": "Key Uniqueness",
+  "domain": "data-indexing",
+  "description": "Constraint enforcing that at most one indexed record locator may correspond to any single key value.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "integrity",
+    "storage-constraint",
+    "key-mapping"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "invariants",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "record-locator",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "key",
+    "cardinality",
+    "content-addressable-index",
+    "hash-index"
+  ],
+  "lesson": ""
+}

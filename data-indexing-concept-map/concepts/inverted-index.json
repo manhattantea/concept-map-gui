@@ -1,0 +1,43 @@
+{
+  "id": "inverted-index",
+  "title": "Inverted Index",
+  "domain": "data-indexing",
+  "description": "Index mapping each token, tag, or attribute value to a posting list of all matching record locators.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "inverted-index",
+    "search",
+    "tag-filtering"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "tag",
+    "key",
+    "posting-list",
+    "record-locator",
+    "equality"
+  ],
+  "composed_of": [
+    "index",
+    "tag",
+    "posting-list"
+  ],
+  "related": [
+    "posting-list",
+    "tag",
+    "boolean-query-evaluation",
+    "bitmap-index",
+    "faceted-index"
+  ],
+  "lesson": ""
+}

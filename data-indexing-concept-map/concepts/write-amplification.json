@@ -1,0 +1,38 @@
+{
+  "id": "write-amplification",
+  "title": "Write Amplification",
+  "domain": "data-indexing",
+  "description": "Ratio of total bytes written to storage during insertions and compactions relative to logical bytes inserted.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "performance-metric",
+    "write-path",
+    "rum-tradeoff"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "byte",
+    "record",
+    "index-insertion",
+    "compaction",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "lsm-tree-index",
+    "compaction",
+    "index-insertion",
+    "read-amplification",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

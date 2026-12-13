@@ -1,0 +1,35 @@
+{
+  "id": "relative-offset",
+  "title": "Relative Offset",
+  "domain": "data-indexing",
+  "description": "Byte displacement measured from a local anchor such as a header or parent chunk rather than file start.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "addressing",
+    "binary-layout",
+    "zero-copy"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "comparison"
+  ],
+  "prerequisites": [
+    "offset",
+    "integer",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "offset",
+    "zero-copy-access",
+    "binary-chunk",
+    "byte-alignment"
+  ],
+  "lesson": ""
+}

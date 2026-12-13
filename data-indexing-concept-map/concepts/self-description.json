@@ -1,0 +1,36 @@
+{
+  "id": "self-description",
+  "title": "Self-Description",
+  "domain": "data-indexing",
+  "description": "Property of binary formats carrying embedded type tags and lengths so readers can parse chunks without external schemas.",
+  "role": "property",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "schema-evolution",
+    "file-format"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison"
+  ],
+  "prerequisites": [
+    "binary-chunk",
+    "type-tag",
+    "tlv-encoding",
+    "metadata"
+  ],
+  "composed_of": [],
+  "related": [
+    "tlv-encoding",
+    "binary-chunk",
+    "type-tag",
+    "type-registry",
+    "forward-compatibility"
+  ],
+  "lesson": ""
+}

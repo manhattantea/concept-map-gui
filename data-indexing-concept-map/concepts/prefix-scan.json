@@ -1,0 +1,37 @@
+{
+  "id": "prefix-scan",
+  "title": "Prefix Scan",
+  "domain": "data-indexing",
+  "description": "Index query iterating over all entries whose keys begin with a specified leading byte sequence.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "read-path",
+    "query-execution",
+    "ordered-access"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "byte",
+    "record-locator",
+    "equality",
+    "iteration"
+  ],
+  "composed_of": [],
+  "related": [
+    "radix-tree-index",
+    "b-tree-index",
+    "range-scan",
+    "point-lookup"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "type-registry",
+  "title": "Type Registry",
+  "domain": "data-indexing",
+  "description": "Central mapping table binding numeric binary type tags to their canonical record schemas and decoder rules.",
+  "role": "representation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "schema",
+    "type-system"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "type-tag",
+    "enumeration",
+    "metadata",
+    "key"
+  ],
+  "composed_of": [],
+  "related": [
+    "type-tag",
+    "key-extraction",
+    "metadata",
+    "forward-compatibility",
+    "self-description"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,42 @@
+{
+  "id": "radix-tree-index",
+  "title": "Radix Tree Index",
+  "domain": "data-indexing",
+  "description": "Space-optimized compressed trie index sharing common key byte prefixes along tree edges for prefix lookups.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "tree-structure",
+    "prefix-access",
+    "ordered-index"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "tree",
+    "key",
+    "byte",
+    "record-locator",
+    "equality"
+  ],
+  "composed_of": [
+    "index",
+    "tree",
+    "key"
+  ],
+  "related": [
+    "prefix-scan",
+    "point-lookup",
+    "b-tree-index",
+    "hash-index"
+  ],
+  "lesson": ""
+}

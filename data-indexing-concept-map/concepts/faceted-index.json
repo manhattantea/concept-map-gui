@@ -1,0 +1,43 @@
+{
+  "id": "faceted-index",
+  "title": "Faceted Index",
+  "domain": "data-indexing",
+  "description": "Multi-dimensional inverted index supporting independent attribute filtering and per-facet result counts.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "inverted-index",
+    "metadata-filtering",
+    "search"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "inverted-index",
+    "metadata",
+    "tag",
+    "posting-list",
+    "record-locator",
+    "set-intersection"
+  ],
+  "composed_of": [
+    "inverted-index",
+    "metadata",
+    "tag"
+  ],
+  "related": [
+    "inverted-index",
+    "bitmap-index",
+    "boolean-query-evaluation",
+    "metadata",
+    "cardinality",
+    "composite-index"
+  ],
+  "lesson": ""
+}

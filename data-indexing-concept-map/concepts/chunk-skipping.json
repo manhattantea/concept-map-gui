@@ -1,0 +1,40 @@
+{
+  "id": "chunk-skipping",
+  "title": "Chunk Skipping",
+  "domain": "data-indexing",
+  "description": "Binary scanning technique that jumps past unrecognized or irrelevant chunks using their encoded byte lengths.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "scanning",
+    "pruning"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "binary-chunk",
+    "offset",
+    "integer",
+    "arithmetic",
+    "tlv-encoding",
+    "comparison",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "binary-chunk",
+    "tlv-encoding",
+    "zone-map",
+    "bloom-filter",
+    "forward-compatibility"
+  ],
+  "lesson": ""
+}

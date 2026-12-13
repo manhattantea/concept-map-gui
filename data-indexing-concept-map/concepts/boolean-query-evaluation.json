@@ -1,0 +1,42 @@
+{
+  "id": "boolean-query-evaluation",
+  "title": "Boolean Query Evaluation",
+  "domain": "data-indexing",
+  "description": "Query procedure combining posting lists or bitmaps with set or bitwise operations to satisfy compound predicates.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-execution",
+    "set-operations",
+    "filtering"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "visual-diagram",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "index",
+    "tag",
+    "posting-list",
+    "bitmap",
+    "record-locator",
+    "set-intersection",
+    "set-union",
+    "bitwise-operation"
+  ],
+  "composed_of": [],
+  "related": [
+    "inverted-index",
+    "bitmap-index",
+    "faceted-index",
+    "posting-list",
+    "bitmap",
+    "selectivity"
+  ],
+  "lesson": ""
+}

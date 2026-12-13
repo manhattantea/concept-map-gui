@@ -1,0 +1,36 @@
+{
+  "id": "point-lookup",
+  "title": "Point Lookup",
+  "domain": "data-indexing",
+  "description": "Query operation retrieving the record locator(s) matching one exact search key.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "read-path",
+    "query-execution",
+    "point-access"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "record-locator",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "hash-index",
+    "b-tree-index",
+    "range-scan",
+    "prefix-scan",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

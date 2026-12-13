@@ -1,0 +1,38 @@
+{
+  "id": "collision-resolution",
+  "title": "Collision Resolution",
+  "domain": "data-indexing",
+  "description": "Strategy handling multiple distinct keys that hash into the same hash bucket without losing entries.",
+  "role": "operation",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hashing",
+    "hash-index",
+    "conflict-handling"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "hashing",
+    "hash-bucket",
+    "index-entry",
+    "key",
+    "equality",
+    "iteration"
+  ],
+  "composed_of": [],
+  "related": [
+    "hash-index",
+    "hash-bucket",
+    "hashing",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

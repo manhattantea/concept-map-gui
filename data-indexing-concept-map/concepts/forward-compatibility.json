@@ -1,0 +1,37 @@
+{
+  "id": "forward-compatibility",
+  "title": "Forward Compatibility",
+  "domain": "data-indexing",
+  "description": "Property allowing older readers to safely skip unknown newer binary chunks without failing to parse a file.",
+  "role": "constraint",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "schema-evolution",
+    "storage-constraint"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "invariants"
+  ],
+  "prerequisites": [
+    "binary-chunk",
+    "type-tag",
+    "tlv-encoding",
+    "chunk-skipping",
+    "type-registry"
+  ],
+  "composed_of": [],
+  "related": [
+    "self-description",
+    "tlv-encoding",
+    "type-tag",
+    "type-registry",
+    "chunk-skipping"
+  ],
+  "lesson": ""
+}

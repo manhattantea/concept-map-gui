@@ -1,0 +1,34 @@
+{
+  "id": "tag",
+  "title": "Tag",
+  "domain": "data-indexing",
+  "description": "Discrete label or category identifier attached to records for grouping, filtering, or inverted indexing.",
+  "role": "primitive",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "metadata-filtering",
+    "storage-primitive",
+    "tag-filtering"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "enumeration",
+    "string",
+    "equality"
+  ],
+  "composed_of": [],
+  "related": [
+    "type-tag",
+    "metadata",
+    "inverted-index",
+    "bitmap-index",
+    "faceted-index"
+  ],
+  "lesson": ""
+}

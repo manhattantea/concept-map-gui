@@ -1,0 +1,45 @@
+{
+  "id": "content-addressable-index",
+  "title": "Content-Addressable Index",
+  "domain": "data-indexing",
+  "description": "Index locating records using cryptographic or deterministic hashes computed directly from each record's byte payload.",
+  "role": "composite",
+  "depth_tier": "working",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hashing",
+    "deduplication",
+    "immutable-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "hashing",
+    "record-locator",
+    "record",
+    "byte",
+    "key",
+    "equality",
+    "hash-determinism"
+  ],
+  "composed_of": [
+    "index",
+    "hashing",
+    "record-locator"
+  ],
+  "related": [
+    "hash-index",
+    "hashing",
+    "hash-determinism",
+    "key-uniqueness",
+    "record-locator"
+  ],
+  "lesson": ""
+}
