@@ -1,0 +1,183 @@
+/* <~>
+Editorial theme palettes (Editorial Dark and Warm Paper matched to app/theme.py),
+3-pane resizable/reorderable studio layout, typography controls via CSS custom
+properties, interactive widget styles (diagram, stepper, quiz, callouts, drawers),
+and a <= 900px Android responsive breakpoint.
+<~> */
+
+/* <~>
+Default root variables and Editorial Dark palette (calm charcoal surfaces, warm
+off-white text, coral/green/blue/amber semantic accents) plus live font-size and
+reading-column variables updated by the Font Settings popover.
+<~> */
+:root,
+[data-theme="dark"] {
+  /* surfaces matched to EDITORIAL_DARK_PALETTE: paper #18191d, chrome #131418, surface #1f2127, surface-alt #282b33, code #1c1e24, code-header #242730, border #353945, border-subtle #282c36 */
+  /* text matched to EDITORIAL_DARK_PALETTE: primary #ebe8df, secondary #c2bdb2, muted #8e8a80, heading #f6f4ee */
+  /* accents: accent #de7b6f, accent-hover #eb8e82, accent-soft #332224, green #62bc8d, green-soft #1b2e26, blue #6fb0e8, blue-soft #1d2b3a, amber #e2a64c, amber-soft #33291b */
+  /* tree canvas colors: canvas-bg #141519, root fill/border #2d2419/#e2a64c, active #332224/#de7b6f, leaf #1b2e26/#62bc8d, default #1f2127/#4a5060, edge rgba(154,160,176,0.55), edge-hl #de7b6f */
+  /* typography custom properties: --ui-font, --lesson-font, --mono-font, --ui-size (14px), --lesson-size (17.5px), --tree-size (13px), --lesson-max-width (720px) */
+}
+
+/* <~>
+Warm Paper light theme palette matched to WARM_PAPER_PALETTE in app/theme.py
+(Tufte warm book paper #fffff8, deep burgundy accent #7a2626, forest green #1f5c3a).
+<~> */
+[data-theme="paper"] {
+  /* surfaces: paper #fffff8, chrome #f5f2e8, surface #f8f5ec, surface-alt #efeadd, code #f4f1e6, code-header #eae5d7, border #d8d1be, border-subtle #e7e1d2 */
+  /* text: primary #1c1b18, secondary #46433c, muted #706b60, heading #161512 */
+  /* accents: accent #7a2626, accent-hover #963232, accent-soft #f7ebe8, green #1f5c3a, green-soft #e8f4ed, blue #24527a, blue-soft #e8f0f7, amber #9a5b13, amber-soft #fbf1df */
+  /* tree canvas colors: canvas-bg #faf8f0, root #fdf1de/#9a5b13, active #f8eae7/#7a2626, leaf #e9f5ee/#1f5c3a, default #fffff8/#bfb8a6, edge rgba(140,133,117,0.65), edge-hl #7a2626 */
+}
+
+/* <~>
+Global reset and full-viewport flex column shell (top bar -> studio workspace ->
+status bar) so panes scroll independently with zero page-level overflow.
+<~> */
+* {
+  /* border-box sizing */
+}
+
+html,
+body {
+  /* full viewport height (100dvh), zero margin, background chrome-bg, color text-primary, font-family var(--ui-font), font-size var(--ui-size), overflow hidden */
+}
+
+/* <~>
+Top bar, View menu dropdown, and floating Font Settings popover pinned above panes.
+<~> */
+.top-bar {
+  /* 38px height, flex row space-between, chrome-bg, bottom border, compact horizontal padding */
+}
+
+.font-popover {
+  /* fixed top 44px right 12px, width 290px, z-index 50 above all panes, surface-bg, border, rounded 8px, subtle drop shadow, padded form rows */
+}
+
+/* <~>
+3-pane resizable studio workspace with draggable tab headers and vertical splitters.
+Each pane uses flex-basis percentages stored in JS state; dragging a tab header
+highlights drop targets with an accent outline.
+<~> */
+.studio-workspace {
+  /* flex 1, min-height 0, display flex row, overflow hidden, background chrome-bg */
+}
+
+.studio-pane {
+  /* display flex column, min-width 200px, min-height 0, background paper-bg, border-right subtle, overflow hidden */
+}
+
+.pane-header {
+  /* 32px height, flex row align-center space-between, surface-bg, bottom border, cursor grab, user-select none; accent highlight when drag-over */
+}
+
+.pane-splitter {
+  /* 5px wide vertical handle, cursor col-resize, transparent default, accent highlight on hover/active drag */
+}
+
+/* <~>
+File Browser sidebar controls, status filter chips, collapsible tier headers,
+and compact concept rows with [G]/[S]/[E] and T{tier} badges.
+<~> */
+.browser-controls {
+  /* padded vertical stack with 6px gap, surface-bg, bottom border */
+}
+
+.browser-list {
+  /* flex 1, overflow-y auto, padding 6px 0 */
+}
+
+.tier-group-header {
+  /* clickable collapsible row showing chevron, "Tier N (count)", bold secondary text */
+}
+
+.concept-row {
+  /* clickable single-line row with [G]/[S]/[E] badge, T{tier} badge, concept title truncated with ellipsis; accent-soft fill when active, amber dot when locked root */
+}
+
+/* <~>
+Lesson Reader editorial column: centered max-width reading flow, serif body text,
+wikilink styling, GFM tables, callouts, code blocks with copy button, collapsible
+solution drawers, and interactive diagram / stepper / quiz widgets.
+<~> */
+.reader-toolbar {
+  /* flex row wrap, surface-bg, bottom border, compact padding, Back/Forward/Up buttons and breadcrumb trail */
+}
+
+.reader-scroll {
+  /* flex 1, overflow-y auto, padding 24px 28px 64px */
+}
+
+.reader-column {
+  /* max-width var(--lesson-max-width), margin 0 auto, font-family var(--lesson-font), font-size var(--lesson-size), line-height 1.65 */
+}
+
+.lesson-callout {
+  /* left 3px accent bar, tinted bg and border per kind (walkthrough, tip, warning, note, source), rounded 6px, 12px 16px padding */
+}
+
+.lesson-code-block {
+  /* rounded 6px, code-bg, border, header bar with language label and "Copy" button, horizontal scroll pre/code in var(--mono-font) */
+}
+
+.lesson-solution-drawer {
+  /* native <details> element styled as surface-bg card with clickable <summary> header and padded inner body */
+}
+
+.widget-card {
+  /* rounded 8px, surface-bg, border, 14px 16px padding, margin 18px 0, containing widget title, interactive body, and caption/note */
+}
+
+.stepper-cells {
+  /* flex row wrap/scroll of indexed boxes with compare/found/muted state colors and top/bottom pointer pills */
+}
+
+.quiz-options {
+  /* vertical stack of clickable choice buttons showing neutral, correct (green), or incorrect (accent) state plus revealed explanation */
+}
+
+.chip-row {
+  /* flex wrap gap 6px of pill buttons for Prerequisites, Used By, and Related concepts */
+}
+
+/* <~>
+Prerequisite Tree controls, pan/zoom SVG canvas with layer bands, node highlight
+states, and Outline Tree nested list view.
+<~> */
+.tree-controls {
+  /* padded compact control bar at top of tree pane with root label, Center button, view-mode chips, direction toggle, and Hasse checkbox */
+}
+
+.tree-canvas-wrap {
+  /* flex 1, position relative, overflow hidden, background canvas-bg, cursor grab (grabbing while dragging), touch-action none for Android pinch/pan */
+}
+
+.tree-svg {
+  /* width 100%, height 100%, display block, user-select none */
+}
+
+.tree-node-rect {
+  /* rounded rect with smooth hover/active/root/leaf/path border states and pointer cursor */
+}
+
+.tree-outline-wrap {
+  /* flex 1, overflow-y auto, padding 12px 14px, indented prerequisite tree list */
+}
+
+/* <~>
+Status bar and mobile tab bar (hidden on desktop, shown at <= 900px where only
+one active studio pane fills the viewport for clean Android touch usage).
+<~> */
+.status-bar {
+  /* 26px height, flex row align-center space-between, chrome-bg, top border, muted 12px text, padding 0 12px */
+}
+
+.mobile-tabs {
+  /* display none on desktop */
+}
+
+@media (max-width: 900px) {
+  /* hide desktop pane splitters and pane close buttons */
+  /* show only the single pane matching .studio-pane.mobile-active at flex 1 width 100% */
+  /* display .mobile-tabs as 48px bottom flex bar with 3 equal touch-friendly tab buttons */
+}
