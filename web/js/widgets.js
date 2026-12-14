@@ -74,6 +74,7 @@ export function createDiagramWidget(spec, highlight = null) {
 	const toneColors = {
 		primary: { fill: "var(--accent-soft)", stroke: "var(--accent)" },
 		highlight: { fill: "var(--amber-soft)", stroke: "var(--amber)" },
+		warning: { fill: "var(--amber-soft)", stroke: "var(--amber)" },
 		blue: { fill: "var(--blue-soft)", stroke: "var(--blue)" },
 		green: { fill: "var(--green-soft)", stroke: "var(--green)" },
 		muted: { fill: "var(--surface-alt)", stroke: "var(--border)" },
@@ -121,19 +122,57 @@ export function createDiagramWidget(spec, highlight = null) {
 		}
 	}
 
-	// <~>
-	// Resolves diagram node titles/subtitles from schema fields (title/subtitle)
-	// with fallback to legacy (label/sublabel), and applies optional active/visited
-	// highlights when invoked by a mode="graph" stepper.
-	// <~>
 	for (const item of posById.values()) {
-		// read nodeTitle as item.node.title || item.node.label || item.node.id
-		// read nodeSubtitle as item.node.subtitle || item.node.sublabel || ""
-		// resolve fill and stroke colors from toneColors[item.node.tone] (including "warning" -> amber)
-		// if highlight is provided
-		// if item.node.id is in highlight.activeNodes -> override border/fill with accent highlight
-		// else if item.node.id is in highlight.visitedNodes -> override border/fill with green highlight
-		// render rounded SVG <rect> and centered <text> for nodeTitle (max 28 chars) and optional nodeSubtitle (max 34 chars)
+		const nodeTitle = item.node.title || item.node.label || item.node.id;
+		const nodeSubtitle = item.node.subtitle || item.node.sublabel || "";
+		const tone = toneColors[item.node.tone] || toneColors.muted;
+		let fill = tone.fill;
+		let stroke = tone.stroke;
+		let strokeWidth = "1.5";
+
+		if (highlight) {
+			if (highlight.activeNodes?.has(item.node.id)) {
+				fill = "var(--accent-soft)";
+				stroke = "var(--accent)";
+				strokeWidth = "2.2";
+			} else if (highlight.visitedNodes?.has(item.node.id)) {
+				fill = "var(--green-soft)";
+				stroke = "var(--green)";
+				strokeWidth = "1.8";
+			}
+		}
+
+		const rect = document.createElementNS(SVG_NS, "rect");
+		rect.setAttribute("x", String(item.x));
+		rect.setAttribute("y", String(item.y));
+		rect.setAttribute("width", String(item.w));
+		rect.setAttribute("height", String(item.h));
+		rect.setAttribute("rx", "8");
+		rect.setAttribute("fill", fill);
+		rect.setAttribute("stroke", stroke);
+		rect.setAttribute("stroke-width", strokeWidth);
+		svg.appendChild(rect);
+
+		const titleEl = document.createElementNS(SVG_NS, "text");
+		titleEl.setAttribute("x", String(item.cx));
+		titleEl.setAttribute("y", String(nodeSubtitle ? item.cy - 5 : item.cy + 4));
+		titleEl.setAttribute("text-anchor", "middle");
+		titleEl.setAttribute("fill", "var(--text-heading)");
+		titleEl.setAttribute("font-size", "12.5");
+		titleEl.setAttribute("font-weight", "600");
+		titleEl.textContent = truncateText(String(nodeTitle), 28);
+		svg.appendChild(titleEl);
+
+		if (nodeSubtitle) {
+			const subEl = document.createElementNS(SVG_NS, "text");
+			subEl.setAttribute("x", String(item.cx));
+			subEl.setAttribute("y", String(item.cy + 13));
+			subEl.setAttribute("text-anchor", "middle");
+			subEl.setAttribute("fill", "var(--text-muted)");
+			subEl.setAttribute("font-size", "11");
+			subEl.textContent = truncateText(String(nodeSubtitle), 34);
+			svg.appendChild(subEl);
+		}
 	}
 
 	wrap.appendChild(svg);
@@ -214,37 +253,148 @@ export function createStepperWidget(widgetKey, spec) {
 			card.appendChild(lbl);
 		}
 
-		// <~>
-		// Dispatches stepper body rendering by spec.mode ("cells", "trace", or "graph")
-		// to match the concept-map schema while preserving Prev/Next navigation and step notes.
-		// <~>
-		// read mode as spec.mode || "cells"
+		const mode = spec.mode || "cells";
 
-		// if mode is "trace"
-		// if step.action is present
-		// render action banner (.stepper-trace-action) with renderInlineMarkdown(step.action)
-		// build changedSet from step.changed array
-		// render 2-column state table (.stepper-trace-table) iterating Object.entries(step.state || {})
-		// for each [field, val] pair
-		// mark row with .changed when changedSet has field
-		// render monospace field cell and formatted value cell
-		// else if mode is "graph"
-		// build highlight sets from step.active_nodes, step.visited_nodes, and step.active_edges
-		// call createDiagramWidget with { nodes: spec.nodes, edges: spec.edges, direction: spec.direction } and highlight
-		// strip outer .widget-card border on embedded diagram and append to card
-		// else (default "cells" mode)
-		// read cells from step.cells or step.items (empty array fallback)
-		// read stepStates map from step.states || {}
-		// read indexLabels array from spec.index_labels || []
-		// normalize step.pointers into topPointersByIdx and bottomPointersByIdx maps:
-		// if Array.isArray(step.pointers) -> group { index, label, position, tone } by index and top/bottom position
-		// else if step.pointers is plain object -> map [name, idx] entries into topPointersByIdx
-		// render horizontal flex row (.stepper-cells) with one .stepper-cell-wrap per cell:
-		// render top pointer pill(s) (or hidden placeholder when none) with optional tone-<tone> class
-		// render .stepper-cell box applying state-<state> from stepStates[String(cellIdx)] || cellObj.state
-		// inside box render main label (cellObj.label ?? cellObj.value ?? "") and optional .stepper-cell-sub (cellObj.sub)
-		// render index label (.stepper-idx) from indexLabels[cellIdx] ?? String(cellIdx)
-		// if bottomPointersByIdx has entries for cellIdx -> render bottom pointer pill(s) below index label
+		if (mode === "trace") {
+			if (step.action) {
+				const actionEl = document.createElement("div");
+				actionEl.className = "stepper-trace-action";
+				actionEl.innerHTML = renderInlineMarkdown(step.action);
+				card.appendChild(actionEl);
+			}
+			const changedSet = new Set(
+				Array.isArray(step.changed) ? step.changed : [],
+			);
+			const table = document.createElement("table");
+			table.className = "stepper-trace-table";
+			const tbody = document.createElement("tbody");
+			for (const [field, val] of Object.entries(step.state || {})) {
+				const tr = document.createElement("tr");
+				if (changedSet.has(field)) tr.className = "changed";
+				const tdKey = document.createElement("td");
+				tdKey.className = "trace-key";
+				tdKey.textContent = field;
+				const tdVal = document.createElement("td");
+				tdVal.className = "trace-val";
+				tdVal.textContent =
+					val !== null && typeof val === "object"
+						? JSON.stringify(val)
+						: String(val ?? "");
+				tr.append(tdKey, tdVal);
+				tbody.appendChild(tr);
+			}
+			table.appendChild(tbody);
+			card.appendChild(table);
+		} else if (mode === "graph") {
+			const highlight = {
+				activeNodes: new Set(step.active_nodes || []),
+				visitedNodes: new Set(step.visited_nodes || []),
+				activeEdges: new Set(step.active_edges || []),
+			};
+			const embedded = createDiagramWidget(
+				{
+					nodes: spec.nodes,
+					edges: spec.edges,
+					direction: spec.direction,
+				},
+				highlight,
+			);
+			embedded.classList.remove("widget-card");
+			card.appendChild(embedded);
+		} else {
+			const cells = Array.isArray(step.cells)
+				? step.cells
+				: Array.isArray(step.items)
+					? step.items
+					: [];
+			const stepStates =
+				step.states && typeof step.states === "object" ? step.states : {};
+			const indexLabels = Array.isArray(spec.index_labels)
+				? spec.index_labels
+				: [];
+
+			const topPointersByIdx = new Map();
+			const bottomPointersByIdx = new Map();
+			const addPointer = (map, cellIdx, entry) => {
+				if (!map.has(cellIdx)) map.set(cellIdx, []);
+				map.get(cellIdx).push(entry);
+			};
+
+			if (Array.isArray(step.pointers)) {
+				for (const ptr of step.pointers) {
+					if (!ptr || !Number.isFinite(ptr.index)) continue;
+					const targetMap =
+						ptr.position === "bottom" ? bottomPointersByIdx : topPointersByIdx;
+					addPointer(targetMap, ptr.index, {
+						label: ptr.label ?? "",
+						tone: ptr.tone || "",
+					});
+				}
+			} else if (step.pointers && typeof step.pointers === "object") {
+				for (const [name, ptrIdx] of Object.entries(step.pointers)) {
+					if (!Number.isFinite(ptrIdx)) continue;
+					addPointer(topPointersByIdx, ptrIdx, { label: name, tone: "" });
+				}
+			}
+
+			const row = document.createElement("div");
+			row.className = "stepper-cells";
+
+			cells.forEach((rawCell, cellIdx) => {
+				const cellObj =
+					rawCell && typeof rawCell === "object" ? rawCell : { value: rawCell };
+				const wrap = document.createElement("div");
+				wrap.className = "stepper-cell-wrap";
+
+				const topPtrs = topPointersByIdx.get(cellIdx) || [];
+				if (topPtrs.length) {
+					for (const ptr of topPtrs) {
+						const pill = document.createElement("span");
+						pill.className = `stepper-ptr${ptr.tone ? ` tone-${ptr.tone}` : ""}`;
+						pill.textContent = ptr.label;
+						wrap.appendChild(pill);
+					}
+				} else {
+					const emptyPtr = document.createElement("span");
+					emptyPtr.className = "stepper-ptr empty";
+					emptyPtr.textContent = "·";
+					wrap.appendChild(emptyPtr);
+				}
+
+				const box = document.createElement("div");
+				const cellState = stepStates[String(cellIdx)] || cellObj.state;
+				box.className = `stepper-cell${cellState ? ` state-${cellState}` : ""}`;
+
+				const main = document.createElement("div");
+				main.textContent = String(cellObj.label ?? cellObj.value ?? "");
+				box.appendChild(main);
+
+				if (cellObj.sub) {
+					const sub = document.createElement("div");
+					sub.className = "stepper-cell-sub";
+					sub.textContent = String(cellObj.sub);
+					box.appendChild(sub);
+				}
+				wrap.appendChild(box);
+
+				const idxEl = document.createElement("span");
+				idxEl.className = "stepper-idx";
+				idxEl.textContent = String(indexLabels[cellIdx] ?? cellIdx);
+				wrap.appendChild(idxEl);
+
+				const bottomPtrs = bottomPointersByIdx.get(cellIdx) || [];
+				for (const ptr of bottomPtrs) {
+					const pill = document.createElement("span");
+					pill.className = `stepper-ptr${ptr.tone ? ` tone-${ptr.tone}` : ""}`;
+					pill.textContent = ptr.label;
+					wrap.appendChild(pill);
+				}
+
+				row.appendChild(wrap);
+			});
+
+			card.appendChild(row);
+		}
 
 		if (step.note) {
 			const note = document.createElement("div");
@@ -258,36 +408,100 @@ export function createStepperWidget(widgetKey, spec) {
 	return card;
 }
 
-// <~>
-// Renders interactive multiple-choice quiz cards supporting both the concept-map
-// schema (title, intro, questions: [{ prompt, options: [{ label, explain }], answer }])
-// and legacy single-question specs, tracking per-question selections in state.quizSelections.
-// <~>
 export function createQuizWidget(widgetKey, spec) {
 	const card = document.createElement("div");
 	card.className = "widget-card";
 
-	// normalize spec into a questions array:
-	// if Array.isArray(spec.questions) and spec.questions.length > 0 -> use spec.questions
-	// else if Array.isArray(spec.options) -> wrap single legacy spec into a 1-item questions array
-	// else -> empty array
+	const questions =
+		Array.isArray(spec.questions) && spec.questions.length > 0
+			? spec.questions
+			: Array.isArray(spec.options)
+				? [spec]
+				: [];
 
 	const renderIntoCard = () => {
 		card.innerHTML = "";
-		// if spec.title is present -> render .widget-title header
-		// if spec.intro is present -> render .quiz-intro paragraph via renderInlineMarkdown(spec.intro)
-		// if questions is empty -> render muted fallback "No quiz questions defined." and return
 
-		// iterate questions with index qIdx:
-		// compute selection key `${widgetKey}:q${qIdx}` and read chosen from state.quizSelections
-		// read correctIdx from q.answer ?? q.correct_index ?? q.answer_index ?? 0
-		// render .quiz-question-block container with numbered prompt (.quiz-question) via renderInlineMarkdown(q.prompt || q.question)
-		// render .quiz-options stack of buttons for each option (supporting { label, explain } or plain string):
-		// if chosen !== undefined -> add .correct to correctIdx button, and .incorrect to chosen button when wrong
-		// on click -> store optIdx in state.quizSelections[selKey] and call renderIntoCard()
-		// if chosen !== undefined
-		// resolve explanation text from chosenOption.explain || q.explanation || spec.explanation
-		// if explanation exists -> render .quiz-explanation box (with .incorrect border when chosen !== correctIdx)
+		if (spec.title) {
+			const title = document.createElement("div");
+			title.className = "widget-title";
+			title.textContent = spec.title;
+			card.appendChild(title);
+		}
+
+		if (spec.intro) {
+			const intro = document.createElement("p");
+			intro.className = "quiz-intro";
+			intro.innerHTML = renderInlineMarkdown(spec.intro);
+			card.appendChild(intro);
+		}
+
+		if (!questions.length) {
+			const empty = document.createElement("div");
+			empty.className = "widget-caption";
+			empty.textContent = "No quiz questions defined.";
+			card.appendChild(empty);
+			return;
+		}
+
+		questions.forEach((q, qIdx) => {
+			const selKey = `${widgetKey}:q${qIdx}`;
+			const chosen = state.quizSelections[selKey];
+			const correctIdx = q.answer ?? q.correct_index ?? q.answer_index ?? 0;
+
+			const block = document.createElement("div");
+			block.className = "quiz-question-block";
+
+			const promptEl = document.createElement("div");
+			promptEl.className = "quiz-question";
+			const prefix = questions.length > 1 ? `${qIdx + 1}. ` : "";
+			promptEl.innerHTML = `${prefix}${renderInlineMarkdown(q.prompt || q.question || "")}`;
+			block.appendChild(promptEl);
+
+			const optionsWrap = document.createElement("div");
+			optionsWrap.className = "quiz-options";
+			const opts = Array.isArray(q.options) ? q.options : [];
+
+			opts.forEach((opt, optIdx) => {
+				const optObj =
+					opt && typeof opt === "object" ? opt : { label: String(opt ?? "") };
+				const btn = document.createElement("button");
+				btn.type = "button";
+				btn.className = "quiz-option-btn";
+				btn.innerHTML = renderInlineMarkdown(optObj.label ?? "");
+
+				if (chosen !== undefined) {
+					if (optIdx === correctIdx) {
+						btn.classList.add("correct");
+					} else if (optIdx === chosen) {
+						btn.classList.add("incorrect");
+					}
+				}
+
+				btn.addEventListener("click", () => {
+					state.quizSelections[selKey] = optIdx;
+					renderIntoCard();
+				});
+				optionsWrap.appendChild(btn);
+			});
+
+			block.appendChild(optionsWrap);
+
+			if (chosen !== undefined) {
+				const chosenOpt = opts[chosen];
+				const chosenExplain =
+					chosenOpt && typeof chosenOpt === "object" ? chosenOpt.explain : "";
+				const explanation = chosenExplain || q.explanation || spec.explanation;
+				if (explanation) {
+					const expEl = document.createElement("div");
+					expEl.className = `quiz-explanation${chosen !== correctIdx ? " incorrect" : ""}`;
+					expEl.innerHTML = renderInlineMarkdown(explanation);
+					block.appendChild(expEl);
+				}
+			}
+
+			card.appendChild(block);
+		});
 	};
 
 	renderIntoCard();

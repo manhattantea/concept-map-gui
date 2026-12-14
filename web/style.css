@@ -879,14 +879,39 @@ select {
   color: var(--text-heading);
 }
 
-/* <~>
-   Adds inline math, stacked fraction, stepper cell sub-label/state/trace,
-   and multi-question quiz styling to support the full concept-map widget schema.
-<~> */
-/* .lesson-math-inline: serif/reader font, subtle horizontal padding */
-/* .math-text: upright font-style normal for \text{} spans */
-/* .math-frac: inline-flex column centered vertical-align middle; .math-num border-bottom; .math-den padding-top */
-/* .math-sqrt: overline border-top */
+.lesson-math-inline {
+  font-family: var(--lesson-font);
+  padding: 0 2px;
+}
+
+.math-text {
+  font-style: normal;
+  font-family: var(--lesson-font);
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 3px;
+  font-size: 0.88em;
+  line-height: 1.15;
+}
+
+.math-num {
+  border-bottom: 1px solid currentColor;
+  padding: 0 3px 1px;
+}
+
+.math-den {
+  padding: 1px 3px 0;
+}
+
+.math-sqrt {
+  border-top: 1px solid currentColor;
+  padding: 0 2px;
+}
 
 .lesson-solution-drawer {
   background: var(--surface-bg);
@@ -1017,13 +1042,86 @@ select {
   opacity: 0.45;
 }
 
-/* .stepper-cell-sub: smaller muted sub-label stacked under main cell value */
-/* .stepper-cell.state-active: blue border & soft blue background */
-/* .stepper-cell.state-warning / .state-swap: accent/red border & soft accent background */
-/* .stepper-cell.state-sorted: green border & soft green background */
-/* .stepper-ptr.tone-accent / .tone-highlight / .tone-warning: matching pill colors */
-/* .stepper-trace-action: highlighted action header bar above trace table */
-/* .stepper-trace-table: compact 2-column key-value table with .changed row highlight */
+.stepper-cell-sub {
+  margin-top: 2px;
+  font-size: 0.74em;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.stepper-cell.state-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.stepper-cell.state-warning,
+.stepper-cell.state-swap {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.stepper-cell.state-sorted {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.stepper-ptr.tone-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.stepper-ptr.tone-highlight,
+.stepper-ptr.tone-warning {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.stepper-trace-action {
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  background: var(--blue-soft);
+  border-left: 3px solid var(--blue);
+  color: var(--text-heading);
+  font-weight: 500;
+}
+
+.stepper-trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 8px;
+  font-size: 0.92em;
+}
+
+.stepper-trace-table td {
+  padding: 5px 9px;
+  border: 1px solid var(--border-subtle);
+}
+
+.stepper-trace-table .trace-key {
+  font-family: var(--mono-font);
+  font-weight: 600;
+  color: var(--text-secondary);
+  width: 34%;
+}
+
+.stepper-trace-table .trace-val {
+  font-family: var(--mono-font);
+  color: var(--text-primary);
+}
+
+.stepper-trace-table tr.changed {
+  background: var(--amber-soft);
+}
+
+.stepper-trace-table tr.changed .trace-key,
+.stepper-trace-table tr.changed .trace-val {
+  color: var(--amber);
+  font-weight: 600;
+}
 
 .stepper-idx {
   font-family: var(--mono-font);
@@ -1088,9 +1186,26 @@ select {
   color: var(--text-secondary);
 }
 
-/* .quiz-intro: muted intro line below widget title */
-/* .quiz-question-block: vertical spacing & top divider between multiple questions */
-/* .quiz-explanation.incorrect: accent/red left border when user picked wrong option */
+.quiz-intro {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+}
+
+.quiz-question-block {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.quiz-question-block:first-of-type {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.quiz-explanation.incorrect {
+  border-left-color: var(--accent);
+}
 
 /* Reader Footer Chips */
 .reader-footer {

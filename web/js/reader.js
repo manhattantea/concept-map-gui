@@ -5,36 +5,108 @@ import {
 	createStepperWidget,
 } from "./widgets.js";
 
-// <~>
-// Formats common LaTeX math expressions into semantic HTML and Unicode symbols
-// with zero external dependencies, matching the offline single-file web viewer.
-// Called by renderInlineMarkdown for $...$ spans and renderLessonBlock for $$...$$ blocks.
-// <~>
+const LATEX_SYMBOLS = {
+	lfloor: "⌊",
+	rfloor: "⌋",
+	lceil: "⌈",
+	rceil: "⌉",
+	times: "×",
+	cdot: "·",
+	quad: "\u2003",
+	qquad: "\u2003\u2003",
+	Rightarrow: "⇒",
+	rightarrow: "→",
+	to: "→",
+	leftarrow: "←",
+	le: "≤",
+	leq: "≤",
+	ge: "≥",
+	geq: "≥",
+	neq: "≠",
+	ne: "≠",
+	approx: "≈",
+	pm: "±",
+	infty: "∞",
+	sum: "∑",
+	prod: "∏",
+	alpha: "α",
+	beta: "β",
+	gamma: "γ",
+	delta: "δ",
+	epsilon: "ε",
+	zeta: "ζ",
+	eta: "η",
+	theta: "θ",
+	iota: "ι",
+	kappa: "κ",
+	lambda: "λ",
+	mu: "μ",
+	nu: "ν",
+	xi: "ξ",
+	pi: "π",
+	rho: "ρ",
+	sigma: "σ",
+	tau: "τ",
+	upsilon: "υ",
+	phi: "φ",
+	chi: "χ",
+	psi: "ψ",
+	omega: "ω",
+	Gamma: "Γ",
+	Delta: "Δ",
+	Theta: "Θ",
+	Lambda: "Λ",
+	Xi: "Ξ",
+	Pi: "Π",
+	Sigma: "Σ",
+	Phi: "Φ",
+	Psi: "Ψ",
+	Omega: "Ω",
+};
+
+const LATEX_OPERATORS = new Set(["log", "ln", "min", "max", "O"]);
+
 export function renderLatexHtml(latex, displayMode = false) {
-	// normalize input string and trim outer whitespace
-	// if normalized input is empty
-	// return empty string
+	const raw = String(latex ?? "").trim();
+	if (!raw) return "";
 
-	// escape raw HTML entities first so user/card text cannot inject markup
-	// unescape LaTeX-escaped literals (\_, \%, \{, \}, \&) into plain characters
+	let s = escapeHtml(raw);
+	s = s.replace(/\\&amp;/g, "&amp;").replace(/\\([_%{}])/g, "$1");
 
-	// convert \text{...}, \mathrm{...}, and \mathbf{...} wrappers into styled <span class="math-text"> / <strong>
-	// convert \frac{num}{den} into stacked <span class="math-frac"><span class="math-num">...</span><span class="math-den">...</span></span>
-	// convert \sqrt{body} into √<span class="math-sqrt">...</span>
+	s = s.replace(
+		/\\(?:text|mathrm)\{([^{}]*)\}/g,
+		'<span class="math-text">$1</span>',
+	);
+	s = s.replace(/\\mathbf\{([^{}]*)\}/g, "<strong>$1</strong>");
 
-	// replace standard LaTeX operator and symbol commands using a static lookup table:
-	//   \lfloor -> ⌊, \rfloor -> ⌋, \lceil -> ⌈, \rceil -> ⌉, \times -> ×, \cdot -> ·,
-	//   \bmod / \mod -> mod, \quad -> wide space, \qquad -> wider space,
-	//   \Rightarrow -> ⇒, \rightarrow / \to -> →, \leftarrow -> ←, \le / \leq -> ≤, \ge / \geq -> ≥,
-	//   \neq / \ne -> ≠, \approx -> ≈, \pm -> ±, \infty -> ∞, \sum -> ∑, \prod -> ∏,
-	//   \log, \ln, \min, \max, \O -> upright operator spans, plus common Greek letters (alpha..omega)
+	let prev;
+	do {
+		prev = s;
+		s = s.replace(
+			/\\frac\{([^{}]*)\}\{([^{}]*)\}/g,
+			'<span class="math-frac"><span class="math-num">$1</span><span class="math-den">$2</span></span>',
+		);
+		s = s.replace(/\\sqrt\{([^{}]*)\}/g, '√<span class="math-sqrt">$1</span>');
+	} while (s !== prev);
 
-	// convert braced and single-token superscripts (^{...}, ^x) into <sup>...</sup>
-	// convert braced and single-token subscripts (_{...}, _x) into <sub>...</sub>
-	// strip remaining bare grouping braces { } after macro expansion
+	s = s.replace(/\\(bmod|mod)\b/g, '<span class="math-text"> mod </span>');
+	s = s.replace(/\\([A-Za-z]+)\b/g, (match, cmd) => {
+		if (Object.hasOwn(LATEX_SYMBOLS, cmd)) return LATEX_SYMBOLS[cmd];
+		if (LATEX_OPERATORS.has(cmd)) {
+			return `<span class="math-text">${cmd}</span>`;
+		}
+		return match;
+	});
 
-	// wrap output in <span class="math-display"> when displayMode is true, else <span class="lesson-math-inline">
-	return "";
+	s = s.replace(/\^\{([^{}]*)\}/g, "<sup>$1</sup>");
+	s = s.replace(/\^([A-Za-z0-9])/g, "<sup>$1</sup>");
+	s = s.replace(/_\{([^{}]*)\}/g, "<sub>$1</sub>");
+	s = s.replace(/_([A-Za-z0-9])/g, "<sub>$1</sub>");
+
+	s = s.replace(/[{}]/g, "");
+
+	const cls = displayMode ? "math-display" : "lesson-math-inline";
+	return `<span class="${cls}">${s}</span>`;
 }
 
 export function renderInlineMarkdown(text) {
@@ -48,14 +120,19 @@ export function renderInlineMarkdown(text) {
 		},
 	);
 
-	// <~>
-	// Extracts inline $...$ math spans after backtick code protection so code
-	// containing dollar signs stays untouched while inline formulas render via renderLatexHtml.
-	// <~>
-	// replace non-empty inline $...$ spans (excluding escaped \$ and $$) with placeholder tokens
-	// render each captured expression via renderLatexHtml(expr, false) and store in mathTokens
+	const mathTokens = [];
+	const withMathPlaceholders = withPlaceholders.replace(
+		/(^|[^\\$])\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)/g,
+		(match, prefix, expr) => {
+			const trimmed = expr.trim();
+			if (!trimmed) return match;
+			const idx = mathTokens.length;
+			mathTokens.push(renderLatexHtml(trimmed, false));
+			return `${prefix}\u0000MATH${idx}\u0000`;
+		},
+	);
 
-	let html = escapeHtml(withPlaceholders);
+	let html = escapeHtml(withMathPlaceholders);
 
 	html = html.replace(
 		/\[([^\]]+)\]\(concept:\/\/([a-z0-9-]+)\)/g,
@@ -81,7 +158,10 @@ export function renderInlineMarkdown(text) {
 	html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 	html = html.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
 
-	// restore mathTokens placeholders into html before returning
+	html = html.replace(
+		/\u0000MATH(\d+)\u0000/g,
+		(_, idx) => mathTokens[Number(idx)],
+	);
 	html = html.replace(
 		/\u0000CODE(\d+)\u0000/g,
 		(_, idx) => codeTokens[Number(idx)],
@@ -257,8 +337,7 @@ export function renderLessonBlock(block, card) {
 	if (block.type === "math") {
 		const div = document.createElement("div");
 		div.className = "lesson-math-block";
-		// <~> Renders display LaTeX blocks with formatted symbols, fractions, and scripts instead of raw text. <~>
-		// set div.innerHTML using renderLatexHtml(block.latex || "", true)
+		div.innerHTML = renderLatexHtml(block.latex || "", true);
 		return div;
 	}
 
