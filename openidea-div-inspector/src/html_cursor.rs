@@ -247,7 +247,27 @@ pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> Pa
     }
 }
 
-fn build_line_starts(source: &str) -> Vec<usize> {
+pub(crate) fn parse_html_fragment_at_offset(
+    fragment: &str,
+    full_source: &str,
+    line_starts: &[usize],
+    base_byte: usize,
+    root_parent_id: Option<usize>,
+    next_id: &mut usize,
+) -> (String, Vec<ElementSpan>) {
+    // <~>
+    // Annotates an HTML snippet extracted from a JS string or template literal using the
+    // same tag scanner as HTML files, offsetting every recorded byte span and line/col
+    // back into the parent JS file so highlighting and click-to-jump stay exact.
+    // <~>
+    // run the same tag/comment/void-tag scanning loop over `fragment` starting element IDs at `*next_id`
+    // substitute `${...}` template interpolations outside tags with `{...}` text placeholders while advancing byte offsets accurately
+    // offset each span's start_byte and end_byte by `base_byte` and compute (open_line, open_col) via byte_to_line_col(full_source, line_starts, base_byte + rel_idx)
+    // assign `root_parent_id` as the parent_id for top-level tags inside the fragment and update `*next_id` past the last emitted span
+    // return (annotated_fragment_html, fragment_spans)
+}
+
+pub(crate) fn build_line_starts(source: &str) -> Vec<usize> {
     let mut starts = vec![0usize];
     for (idx, byte) in source.bytes().enumerate() {
         if byte == b'\n' {
@@ -257,7 +277,7 @@ fn build_line_starts(source: &str) -> Vec<usize> {
     starts
 }
 
-fn byte_to_line_col(source: &str, line_starts: &[usize], byte_idx: usize) -> (u32, u32) {
+pub(crate) fn byte_to_line_col(source: &str, line_starts: &[usize], byte_idx: usize) -> (u32, u32) {
     let line = match line_starts.binary_search(&byte_idx) {
         Ok(i) => i,
         Err(i) => i.saturating_sub(1),
@@ -267,7 +287,7 @@ fn byte_to_line_col(source: &str, line_starts: &[usize], byte_idx: usize) -> (u3
     (line as u32, col)
 }
 
-fn line_col_to_byte(source: &str, line: u32, utf16_col: u32) -> usize {
+pub(crate) fn line_col_to_byte(source: &str, line: u32, utf16_col: u32) -> usize {
     let mut current_line = 0u32;
     let mut offset = 0usize;
 
@@ -425,7 +445,7 @@ fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
     None
 }
 
-fn is_void_tag(tag: &str) -> bool {
+pub(crate) fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag.to_ascii_lowercase().as_str(),
         "area"
@@ -445,7 +465,7 @@ fn is_void_tag(tag: &str) -> bool {
     )
 }
 
-fn format_tag_label(span: &ElementSpan) -> String {
+pub(crate) fn format_tag_label(span: &ElementSpan) -> String {
     let mut label = span.tag.clone();
     if let Some(id) = span.id_attr.as_deref().filter(|s| !s.is_empty()) {
         label.push('#');

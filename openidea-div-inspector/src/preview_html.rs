@@ -171,7 +171,7 @@ pub fn build_shell_html() -> String {
   <main id="stage" class="stage">
     <iframe id="stage-frame" sandbox="allow-same-origin"></iframe>
     <div id="empty-state" class="empty-state">
-      <div class="empty-card">Open an HTML or JSX file and move the caret onto an element.</div>
+      <div id="empty-card" class="empty-card">Open an HTML, JSX, or JS file and move the caret onto an element.</div>
     </div>
   </main>
 </div>
@@ -184,6 +184,7 @@ pub fn build_shell_html() -> String {
   const stageEl = document.getElementById("stage");
   const frameEl = document.getElementById("stage-frame");
   const emptyStateEl = document.getElementById("empty-state");
+  const emptyCardEl = document.getElementById("empty-card");
 
   let currentSnapshot = null;
 
@@ -388,10 +389,20 @@ pub fn build_shell_html() -> String {
     if (!snapshot.supported) {
       emptyStateEl.classList.remove("hidden");
       frameEl.classList.add("hidden");
+      emptyCardEl.textContent = "Open an HTML, JSX, or JS file and move the caret onto an element.";
       renderBreadcrumbs([]);
       sizePillEl.textContent = "";
       return;
     }
+
+    // <~>
+    // Shows an explicit empty message when a supported JS/TS file (such as state.js or
+    // data.js) builds no DOM elements, instead of displaying a blank preview stage.
+    // <~>
+    // if snapshot.annotatedHtml is empty or whitespace-only
+      // show emptyStateEl and hide frameEl
+      // set emptyCardEl.textContent to "No previewable DOM elements found in " + (snapshot.fileName || "this file") + "."
+      // clear breadcrumbs and sizePillEl and return early
 
     emptyStateEl.classList.add("hidden");
     frameEl.classList.remove("hidden");

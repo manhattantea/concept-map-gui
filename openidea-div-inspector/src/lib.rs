@@ -1,4 +1,5 @@
 mod html_cursor;
+mod js_dom_cursor;
 mod preview_html;
 
 use openidea_plugin::views::{Body, Button, View, ViewEvent, Viewport, Views};
@@ -135,7 +136,7 @@ impl Views for DivInspectorPlugin {
 
         let status_line = match (&self.last_path, &self.last_active_tag) {
             (Some(path), Some(tag)) => format!("{} — {}", file_basename(path), tag),
-            _ => "Open an HTML or JSX file to inspect elements".to_string(),
+            _ => "Open an HTML, JSX, or JS file to inspect elements".to_string(),
         };
 
         Ok(View::new(Body::Html(preview_html::build_shell_html()))
@@ -219,6 +220,15 @@ impl DivInspectorPlugin {
                 .unwrap_or((0, 0))
         });
 
+        // <~>
+        // Routes plain JS/TS files through static DOM extraction and automatic nearby
+        // stylesheet discovery, while keeping HTML/JSX/Vue/Svelte on the original parser.
+        // <~>
+        // if is_js_script_path(&path)
+        // parse with js_dom_cursor::parse_and_annotate_js(&doc.text, line, col)
+        // discover nearby project CSS via collect_js_project_css(ctx, &path) (walks up to 2 parent dirs for index.html / style.css)
+        // append non-destructive preview container override (`body { overflow: auto !important; height: auto !important; display: block !important; padding: 16px !important; }`) so app-level `overflow: hidden` never clips isolated JS fragments
+        // else
         let mut parsed = html_cursor::parse_and_annotate(&doc.text, line, col);
         let linked_css = collect_linked_css(ctx, &path, &parsed.stylesheet_hrefs);
         if !linked_css.is_empty() {
@@ -276,8 +286,43 @@ fn is_supported_markup_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     matches!(
         lower.rsplit('.').next(),
-        Some("html" | "htm" | "jsx" | "tsx" | "vue" | "svelte")
+        Some("html" | "htm" | "jsx" | "tsx" | "vue" | "svelte" | "js" | "mjs" | "cjs" | "ts")
     )
+}
+
+// <~>
+// Distinguishes plain JS/TS modules that need static DOM reconstruction from direct
+// markup files (HTML/JSX/TSX/Vue/Svelte) parsed by html_cursor.
+// <~>
+fn is_js_script_path(path: &str) -> bool {
+    // extract lowercase file extension after last '.'
+    // return true for "js", "mjs", "cjs", or "ts"; false otherwise
+}
+
+// <~>
+// Discovers project CSS for JS/TS files, which have no `<link rel="stylesheet">` tags
+// of their own. Checks the file's folder and up to two parent folders for `index.html`
+// (loading its inline `<style>` and linked stylesheets) or fallback `style.css` / `styles.css`.
+// <~>
+fn collect_js_project_css(ctx: &Invocation, js_path: &str) -> String {
+    // acquire ctx.project(); return empty string if unavailable
+    // start from parent directory of js_path and walk up at most 2 ancestor directories (3 dirs total: current, parent, grandparent)
+
+    let mut candidate_dirs: Vec<String> = Vec::new();
+    // populate candidate_dirs by popping trailing path segments up to 2 times without escaping root
+
+    for dir in candidate_dirs {
+        // probe "{dir}/index.html" via project.read_file
+        // if found
+        // parse index.html via html_cursor::parse_and_annotate(&index_src, 0, 0) to extract inline_css and stylesheet_hrefs
+        // load linked CSS via collect_linked_css(ctx, &index_path, &parsed.stylesheet_hrefs)
+        // combine inline_css and linked_css; if non-empty, return combined CSS immediately
+
+        // probe "{dir}/style.css" and "{dir}/styles.css" via project.read_file
+        // if either exists and is non-empty, return its CSS immediately
+    }
+
+    // return empty string if no nearby stylesheet was found
 }
 
 fn collect_linked_css(ctx: &Invocation, html_path: &str, hrefs: &[String]) -> String {
@@ -399,5 +444,10 @@ mod tests {
             .run_command("toggle-isolate", &ctx, None)
             .expect("second toggle-isolate should succeed");
         assert!(!plugin.isolate_mode);
+    }
+
+    #[test]
+    fn js_file_caret_previews_create_element_and_loads_parent_index_css() {
+        // verify MockHost editor on /project/web/js/browser.js extracts DOM elements and discovers /project/web/style.css via /project/web/index.html
     }
 }
