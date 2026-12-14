@@ -873,11 +873,20 @@ select {
   padding: 12px 16px;
   margin: 16px 0;
   overflow-x: auto;
-  font-family: var(--mono-font);
-  font-size: 0.9em;
+  font-family: var(--reader-font);
+  font-size: 1.04em;
   text-align: center;
   color: var(--text-heading);
 }
+
+/* <~>
+   Adds inline math, stacked fraction, stepper cell sub-label/state/trace,
+   and multi-question quiz styling to support the full concept-map widget schema.
+<~> */
+/* .lesson-math-inline: serif/reader font, subtle horizontal padding */
+/* .math-text: upright font-style normal for \text{} spans */
+/* .math-frac: inline-flex column centered vertical-align middle; .math-num border-bottom; .math-den padding-top */
+/* .math-sqrt: overline border-top */
 
 .lesson-solution-drawer {
   background: var(--surface-bg);
@@ -1008,6 +1017,14 @@ select {
   opacity: 0.45;
 }
 
+/* .stepper-cell-sub: smaller muted sub-label stacked under main cell value */
+/* .stepper-cell.state-active: blue border & soft blue background */
+/* .stepper-cell.state-warning / .state-swap: accent/red border & soft accent background */
+/* .stepper-cell.state-sorted: green border & soft green background */
+/* .stepper-ptr.tone-accent / .tone-highlight / .tone-warning: matching pill colors */
+/* .stepper-trace-action: highlighted action header bar above trace table */
+/* .stepper-trace-table: compact 2-column key-value table with .changed row highlight */
+
 .stepper-idx {
   font-family: var(--mono-font);
   font-size: 0.75em;
@@ -1070,6 +1087,10 @@ select {
   border-left: 3px solid var(--green);
   color: var(--text-secondary);
 }
+
+/* .quiz-intro: muted intro line below widget title */
+/* .quiz-question-block: vertical spacing & top divider between multiple questions */
+/* .quiz-explanation.incorrect: accent/red left border when user picked wrong option */
 
 /* Reader Footer Chips */
 .reader-footer {
