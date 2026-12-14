@@ -7,16 +7,11 @@ use openidea_plugin::{
 };
 use serde::{Deserialize, Serialize};
 
-// <~>
-// Registers both the split custom editor channel ("preview") and the dockable right
-// tool window channel ("panel") so Div Inspector works side-by-side in the same editor
-// tab and as a standalone sidebar panel, mirroring typst-preview-plugin.
-// <~>
 pub const PREVIEW_VIEW: &str = "preview";
 pub const PANEL_VIEW: &str = "panel";
 
 fn is_supported_view(view: &str) -> bool {
-    // return true when view equals PREVIEW_VIEW or PANEL_VIEW
+    view == PREVIEW_VIEW || view == PANEL_VIEW
 }
 
 #[derive(Default)]
@@ -89,27 +84,54 @@ impl Plugin for DivInspectorPlugin {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
-        // <~>
-        // Coalesces each incoming OpenIDEA event batch to only the latest relevant
-        // caret/focus/save action so rapid cursor movement never re-parses the file
-        // multiple times inside one WASM fuel budget.
-        // <~>
-        // track latest pending action across the batch: None | SettledCaret { path, line, col } | RefreshPath(path)
-        for event in events {
-            // if event is Other { kind: "caret-moved", data }
-            // parse CaretMovedPayload; ignore if malformed or !payload.settled
-            // overwrite latest action with SettledCaret { path, line, col }
-            // else if event is EditorFocused(Some(path)) or FileSaved(path)
-            // overwrite latest action with RefreshPath(path)
+        enum PendingEventAction<'a> {
+            SettledCaret { path: String, line: u32, col: u32 },
+            RefreshPath(&'a str),
         }
 
-        // execute only the final coalesced action:
-        // if SettledCaret { path, line, col }
-        // if !is_supported_markup_path(&path), clear last_active_tag and post_unsupported(file_basename(&path), None)
-        // else update last_path/last_line/last_col and call sync_from_editor(ctx, Some((line, col)), None)
-        // else if RefreshPath(path)
-        // if is_supported_markup_path(&path), call sync_from_editor(ctx, None, None)
-        // else clear last_active_tag and post_unsupported(file_basename(&path), None)
+        let mut latest: Option<PendingEventAction<'_>> = None;
+        for event in events {
+            match event {
+                Event::Other { kind, data } if kind == "caret-moved" => {
+                    if let Ok(payload) = serde_json::from_str::<CaretMovedPayload>(data)
+                        && payload.settled
+                    {
+                        latest = Some(PendingEventAction::SettledCaret {
+                            path: payload.path,
+                            line: payload.line,
+                            col: payload.col,
+                        });
+                    }
+                }
+                Event::EditorFocused(Some(path)) | Event::FileSaved(path) => {
+                    latest = Some(PendingEventAction::RefreshPath(path.as_str()));
+                }
+                _ => {}
+            }
+        }
+
+        match latest {
+            Some(PendingEventAction::SettledCaret { path, line, col }) => {
+                if !is_supported_markup_path(&path) {
+                    self.last_active_tag = None;
+                    self.post_unsupported(file_basename(&path), None);
+                } else {
+                    self.last_path = Some(path);
+                    self.last_line = line;
+                    self.last_col = col;
+                    self.sync_from_editor(ctx, Some((line, col)), None);
+                }
+            }
+            Some(PendingEventAction::RefreshPath(path)) => {
+                if is_supported_markup_path(path) {
+                    self.sync_from_editor(ctx, None, None);
+                } else {
+                    self.last_active_tag = None;
+                    self.post_unsupported(file_basename(path), None);
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -120,12 +142,12 @@ impl Views for DivInspectorPlugin {
         _viewport: Option<Viewport>,
         _ctx: &Invocation,
     ) -> Result<View, Error> {
-        // <~>
-        // Returns a lightweight fallback message because OpenIDEA serves web/index.html
-        // directly for both "preview" (split editor) and "panel" (right tool window).
-        // <~>
-        // if !is_supported_view(view), return Err(Error::NotFound(format!("unknown view: {view}")))
-        // return Ok(View::message("Div Inspector live preview is rendered by the plugin's web view."))
+        if !is_supported_view(view) {
+            return Err(Error::NotFound(format!("unknown view: {view}")));
+        }
+        Ok(View::message(
+            "Div Inspector live preview is rendered by the plugin's web view.",
+        ))
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
@@ -139,18 +161,8 @@ impl Views for DivInspectorPlugin {
                     return Ok(());
                 };
                 match msg {
-                    // <~>
-                    // Handles messages from either the split editor ("preview") or the
-                    // right sidebar ("panel"), replying to the requesting view channel
-                    // and keeping isolate mode synchronized across both channels.
-                    // <~>
-                    WebViewMessage::Ready => {
-                        // always sync fresh from the active editor for this view channel (ctx.editor() in a split custom editor is bound to that tab's document)
-                        // call sync_from_editor(ctx, None, Some(view))
-                    }
-                    WebViewMessage::Refresh => {
-                        // re-parse the live in-memory buffer from ctx.editor() and reply on Some(view)
-                        // call sync_from_editor(ctx, None, Some(view))
+                    WebViewMessage::Ready | WebViewMessage::Refresh => {
+                        self.sync_from_editor(ctx, None, Some(view));
                     }
                     WebViewMessage::SelectElement { line, col } => {
                         if let Some(path) = &self.last_path {
@@ -158,7 +170,8 @@ impl Views for DivInspectorPlugin {
                         }
                     }
                     WebViewMessage::SetIsolate { enabled } => {
-                        // update self.isolate_mode = enabled and broadcast updated snapshot to both views via sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                        self.isolate_mode = enabled;
+                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
                     }
                 }
             }
@@ -268,8 +281,12 @@ impl DivInspectorPlugin {
     }
 
     fn post_to_views(&self, target_view: Option<&str>, json: &str) {
-        // if target_view is Some(view), post json only to that view via host::post_view_message(view, json)
-        // else broadcast json to both PREVIEW_VIEW and PANEL_VIEW via host::post_view_message (ignoring errors when one view is closed)
+        if let Some(view) = target_view {
+            let _ = host::post_view_message(view, json);
+        } else {
+            let _ = host::post_view_message(PREVIEW_VIEW, json);
+            let _ = host::post_view_message(PANEL_VIEW, json);
+        }
     }
 }
 
@@ -516,12 +533,100 @@ mod tests {
 
     #[test]
     fn split_preview_and_panel_views_handle_ready_and_refresh_messages() {
-        // verify render("preview", ...) and render("panel", ...) succeed while unknown view returns NotFound
-        // verify handle("preview", Ready) and handle("panel", Refresh) reply on their respective view channels with valid PreviewSnapshot JSON
+        let host = MockHost::install();
+        host.open_editor(
+            "/project/index.html",
+            "html",
+            r#"<main class="root"><section class="card">Hello</section></main>"#,
+            &[(0, 42, 0, 42)],
+        );
+        let ctx = host.invocation();
+        let mut plugin = DivInspectorPlugin::default();
+
+        assert!(plugin.render(PREVIEW_VIEW, None, &ctx).is_ok());
+        assert!(plugin.render(PANEL_VIEW, None, &ctx).is_ok());
+        assert!(matches!(
+            plugin.render("unknown-view", None, &ctx),
+            Err(Error::NotFound(_))
+        ));
+
+        plugin
+            .handle(
+                PREVIEW_VIEW,
+                ViewEvent::Message(r#"{"type":"ready"}"#.to_string()),
+                &ctx,
+            )
+            .expect("preview ready should succeed");
+        let preview_payload = plugin
+            .last_payload_json
+            .as_deref()
+            .expect("expected preview snapshot");
+        let parsed_preview: serde_json::Value =
+            serde_json::from_str(preview_payload).expect("valid JSON");
+        assert_eq!(parsed_preview["supported"], true);
+        assert_eq!(parsed_preview["activeId"], 1);
+        assert_eq!(
+            parsed_preview["breadcrumb"],
+            serde_json::json!(["main.root", "section.card"])
+        );
+
+        plugin
+            .handle(
+                PANEL_VIEW,
+                ViewEvent::Message(r#"{"type":"refresh"}"#.to_string()),
+                &ctx,
+            )
+            .expect("panel refresh should succeed");
+        let panel_payload = plugin
+            .last_payload_json
+            .as_deref()
+            .expect("expected panel snapshot");
+        let parsed_panel: serde_json::Value =
+            serde_json::from_str(panel_payload).expect("valid JSON");
+        assert_eq!(parsed_panel["supported"], true);
+        assert_eq!(parsed_panel["fileName"], "index.html");
     }
 
     #[test]
     fn handle_events_coalesces_caret_burst_to_last_settled_event() {
-        // verify passing multiple settled caret-moved events in one batch produces a single snapshot reflecting the final caret position
+        let host = MockHost::install();
+        host.open_editor(
+            "/project/index.html",
+            "html",
+            r#"<div class="a"><span>One</span><p class="final">Two</p></div>"#,
+            &[(0, 0, 0, 0)],
+        );
+        let ctx = host.invocation();
+        let mut plugin = DivInspectorPlugin::default();
+
+        let events = vec![
+            Event::Other {
+                kind: "caret-moved".to_string(),
+                data: r#"{"path":"/project/index.html","line":0,"col":22,"settled":true}"#
+                    .to_string(),
+            },
+            Event::Other {
+                kind: "caret-moved".to_string(),
+                data: r#"{"path":"/project/index.html","line":0,"col":49,"settled":true}"#
+                    .to_string(),
+            },
+            Event::Other {
+                kind: "caret-moved".to_string(),
+                data: r#"{"path":"/project/index.html","line":0,"col":22,"settled":false}"#
+                    .to_string(),
+            },
+        ];
+        plugin.handle_events(&events, &ctx);
+
+        let payload = plugin
+            .last_payload_json
+            .as_deref()
+            .expect("expected coalesced snapshot");
+        let parsed: serde_json::Value = serde_json::from_str(payload).expect("valid JSON");
+        assert_eq!(plugin.last_col, 49);
+        assert_eq!(
+            parsed["breadcrumb"],
+            serde_json::json!(["div.a", "p.final"])
+        );
     }
 }

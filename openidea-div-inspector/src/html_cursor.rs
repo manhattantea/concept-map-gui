@@ -623,13 +623,16 @@ fn find_tag_close(source: &str, start: usize) -> usize {
 }
 
 fn find_closing_raw_tag(source: &str, from: usize, close_tag: &str) -> Option<(usize, usize)> {
-    // <~>
-    // Scans for a closing raw tag (such as </script> or </style>) case-insensitively
-    // without allocating a lowercased copy of the remaining file, avoiding O(N^2) fuel
-    // spikes on large HTML/JS documents.
-    // <~>
-    // scan bytes in source[from..] using a sliding window of close_tag.len() with eq_ignore_ascii_case
-    // return Some((start, start + close_tag.len())) on first match, else None
+    let needle = close_tag.as_bytes();
+    if needle.is_empty() {
+        return Some((from, from));
+    }
+    let haystack = source.as_bytes().get(from..)?;
+    let rel = haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))?;
+    let start = from + rel;
+    Some((start, start + needle.len()))
 }
 
 fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
@@ -652,12 +655,11 @@ fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
         {
             i += 1;
         }
-        // <~>
-        // Fixes the infinite-loop crash when an unquoted '/' appears inside a tag's
-        // attribute slice: guarantees i advances on every iteration.
-        // <~>
-        // if i == name_start and bytes[i] == b'/' (stray slash inside attributes)
-        // advance i += 1 and continue so the outer loop never stalls forever
+        // Advance past stray '/' inside attributes so the outer loop always makes progress.
+        if i == name_start && bytes[i] == b'/' {
+            i += 1;
+            continue;
+        }
         let name = &attrs[name_start..i];
 
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -791,6 +793,40 @@ mod tests {
 
     #[test]
     fn extract_attr_terminates_on_unquoted_slash_in_tag() {
-        // verify parse_and_annotate and parse_html_fragment_at_offset terminate cleanly on `<div a/b class="ok">Hi</div>` and `<div / id="x">Hi</div>` without looping
+        let html_slash_mid = r#"<div a/b class="ok">Hi</div>"#;
+        let parsed_mid = parse_and_annotate(html_slash_mid, 0, 5);
+        assert_eq!(parsed_mid.active_id, Some(0));
+        assert_eq!(parsed_mid.breadcrumb, vec!["div.ok"]);
+
+        let html_slash_bare = r#"<div / id="x">Hi</div>"#;
+        let parsed_bare = parse_and_annotate(html_slash_bare, 0, 5);
+        assert_eq!(parsed_bare.active_id, Some(0));
+        assert_eq!(parsed_bare.breadcrumb, vec!["div#x"]);
+
+        let line_starts = build_line_starts(html_slash_mid);
+        let mut next_id = 0usize;
+        let (_, mid_spans) = parse_html_fragment_at_offset(
+            html_slash_mid,
+            html_slash_mid,
+            &line_starts,
+            0,
+            None,
+            &mut next_id,
+        );
+        assert_eq!(mid_spans.len(), 1);
+        assert_eq!(mid_spans[0].class_attr.as_deref(), Some("ok"));
+
+        let line_starts_bare = build_line_starts(html_slash_bare);
+        let mut next_id_bare = 0usize;
+        let (_, bare_spans) = parse_html_fragment_at_offset(
+            html_slash_bare,
+            html_slash_bare,
+            &line_starts_bare,
+            0,
+            None,
+            &mut next_id_bare,
+        );
+        assert_eq!(bare_spans.len(), 1);
+        assert_eq!(bare_spans[0].id_attr.as_deref(), Some("x"));
     }
 }

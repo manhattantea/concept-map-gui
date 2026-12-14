@@ -1,8 +1,3 @@
-<!-- <~>
-Packaged OpenIDEA WebView UI shared by both the split custom editor ("preview") and
-the dockable right tool window ("panel"). Renders sanitized static DOM previews inside
-a Shadow DOM stage so user CSS stays isolated without violating OpenIDEA's frame-src CSP.
-<~> -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -10,20 +5,234 @@ a Shadow DOM stage so user CSS stays isolated without violating OpenIDEA's frame
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Div Inspector</title>
   <style>
-    /* <~>
-    Styles the full-viewport vertical flex shell using OpenIDEA theme variables so the
-    36px top toolbar matches the IDE chrome while the preview stage fills the remaining space.
-    <~> */
-    /* reset box-sizing, full 100vw x 100vh viewport, overflow hidden, OpenIDEA --openidea-bg/fg/font-ui/font-size variables with dark fallbacks */
-    /* .shell: vertical flex column filling 100% width and height */
-    /* .header: 36px fixed-height horizontal flex bar pinned to top with --openidea-bg-elevated background and 1px --openidea-border bottom rule */
-    /* .breadcrumbs: flex 1 min-width 0 single-line horizontal scroll strip in monospace 11px; .crumb muted chips, .crumb.active accented highlight, .crumb-sep chevron */
-    /* .controls: right-aligned non-shrinking flex row (gap 6px) holding Refresh button, Auto checkbox toggle, size pill, and Highlight/Isolate segmented buttons */
-    /* .stage: flex 1 min-height 0 relative container with overflow auto, white default canvas, and 16x16 dark checkerboard pattern when .isolate class is active */
-    /* #stage-host: fills stage width with min-height 100%, position relative, hosting the ShadowRoot preview */
-    /* .oi-dim-layer: position absolute overlay inside stage (pointer-events none, z-index 20) holding up to 4 translucent rgba(15, 23, 42, 0.55) backdrop rectangles around the active element */
-    /* .oi-active-badge: position absolute floating label (z-index 21, pointer-events none, #0284c7 pill, monospace 10px) anchored just above the active element (or clamped inside stage top) */
-    /* .empty-state: absolute inset 0 centered flex overlay over the stage with a max-width 340px card using --openidea-bg-elevated and --openidea-border; .hidden sets display none !important */
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font-family: var(--openidea-font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+      font-size: var(--openidea-font-size, 12px);
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    .header {
+      flex: 0 0 36px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 10px;
+      background: var(--openidea-bg-elevated, #25252d);
+      border-bottom: 1px solid var(--openidea-border, #383846);
+    }
+
+    .breadcrumbs {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+    }
+
+    .breadcrumbs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .crumb {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--openidea-fg-muted, #94a3b8);
+      background: rgba(148, 163, 184, 0.12);
+    }
+
+    .crumb.active {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.16);
+      font-weight: 600;
+    }
+
+    .crumb-sep {
+      color: var(--openidea-fg-muted, #64748b);
+      user-select: none;
+    }
+
+    .controls {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .controls button {
+      appearance: none;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--openidea-border, #383846);
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .controls button:hover {
+      border-color: #38bdf8;
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--openidea-fg-muted, #cbd5e1);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input {
+      margin: 0;
+      accent-color: #0284c7;
+    }
+
+    .size-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--openidea-fg-muted, #cbd5e1);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .size-pill:empty {
+      display: none;
+    }
+
+    .segmented {
+      display: inline-flex;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--openidea-border, #383846);
+    }
+
+    .segmented button {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+
+    .segmented button + button {
+      border-left: 1px solid var(--openidea-border, #383846);
+    }
+
+    .segmented button.active {
+      background: #0284c7;
+      color: #f8fafc;
+    }
+
+    .stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      overflow: auto;
+      background: #ffffff;
+    }
+
+    .stage.isolate {
+      background-color: #18181f;
+      background-image:
+        linear-gradient(45deg, #23232e 25%, transparent 25%),
+        linear-gradient(-45deg, #23232e 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #23232e 75%),
+        linear-gradient(-45deg, transparent 75%, #23232e 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+
+    #stage-host {
+      width: 100%;
+      min-height: 100%;
+      position: relative;
+    }
+
+    .oi-dim-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .oi-dim-rect {
+      position: absolute;
+      background: rgba(15, 23, 42, 0.55);
+      pointer-events: none;
+    }
+
+    .oi-active-badge {
+      position: absolute;
+      z-index: 21;
+      pointer-events: none;
+      background: #0284c7;
+      color: #f8fafc;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      line-height: 1.4;
+      padding: 1px 6px;
+      border-radius: 3px;
+      white-space: nowrap;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+
+    .empty-state {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: var(--openidea-bg, #1e1e24);
+    }
+
+    .empty-card {
+      max-width: 340px;
+      padding: 14px 16px;
+      border-radius: 6px;
+      background: var(--openidea-bg-elevated, #25252d);
+      border: 1px solid var(--openidea-border, #383846);
+      color: var(--openidea-fg, #e2e8f0);
+      text-align: center;
+      line-height: 1.45;
+    }
+
+    .hidden {
+      display: none !important;
+    }
   </style>
 </head>
 <body>
@@ -54,104 +263,468 @@ a Shadow DOM stage so user CSS stays isolated without violating OpenIDEA's frame
   </div>
   <script>
     (function () {
-      // <~>
-      // Connects the toolbar, Shadow DOM preview canvas, highlight overlays, and
-      // debounced live document updates to the plugin via window.openidea.
-      // <~>
-      // query DOM elements: breadcrumbsEl, sizePillEl, btnRefresh, autoToggle, btnHighlight, btnIsolate, stageEl, stageHostEl, dimLayerEl, activeBadgeEl, emptyStateEl, emptyCardEl
-      // attach open ShadowRoot once to stageHostEl so preview CSS never leaks into the IDE toolbar
-      // track currentSnapshot, activeEl reference, autoEnabled (default true), debounce timer id, inFlight flag, and pendingRefresh flag
+      const breadcrumbsEl = document.getElementById("breadcrumbs");
+      const sizePillEl = document.getElementById("size-pill");
+      const btnRefresh = document.getElementById("btn-refresh");
+      const autoToggle = document.getElementById("toggle-auto");
+      const btnHighlight = document.getElementById("btn-highlight");
+      const btnIsolate = document.getElementById("btn-isolate");
+      const stageEl = document.getElementById("stage");
+      const stageHostEl = document.getElementById("stage-host");
+      const dimLayerEl = document.getElementById("dim-layer");
+      const activeBadgeEl = document.getElementById("active-badge");
+      const emptyStateEl = document.getElementById("empty-state");
+      const emptyCardEl = document.getElementById("empty-card");
+
+      // Isolate preview styles inside a ShadowRoot without violating OpenIDEA's frame-src 'none' CSP.
+      const shadowRoot = stageHostEl.attachShadow({ mode: "open" });
+
+      let currentSnapshot = null;
+      let activeEl = null;
+      let autoEnabled = true;
+      let debounceTimer = null;
+      let inFlight = false;
+      let pendingRefresh = false;
 
       function postToHost(payload) {
-        // if window.openidea.postMessage is a function, send JSON.stringify(payload)
+        if (window.openidea && typeof window.openidea.postMessage === "function") {
+          window.openidea.postMessage(JSON.stringify(payload));
+        }
       }
 
       function requestRefreshNow() {
-        // cancel any pending debounce timer
-        // if inFlight is true, set pendingRefresh = true and return so WASM calls never pile up
-        // set inFlight = true, pendingRefresh = false, and post { type: "refresh" } to host
+        if (debounceTimer !== null) {
+          clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+        // Coalesce overlapping refreshes so WASM calls never pile up.
+        if (inFlight) {
+          pendingRefresh = true;
+          return;
+        }
+        inFlight = true;
+        pendingRefresh = false;
+        postToHost({ type: "refresh" });
       }
 
       function scheduleAutoRefresh() {
-        // if autoEnabled is false, return immediately
-        // reset 180ms debounce timer that calls requestRefreshNow when it expires
+        if (!autoEnabled) {
+          return;
+        }
+        if (debounceTimer !== null) {
+          clearTimeout(debounceTimer);
+        }
+        debounceTimer = setTimeout(function () {
+          debounceTimer = null;
+          requestRefreshNow();
+        }, 180);
+      }
+
+      function rewriteSelectorText(selector) {
+        return selector
+          .replace(/(^|[\s,>+~({;]):root(?=$|[\s,>+~:{.[#])/gi, "$1:host")
+          .replace(/(^|[\s,>+~({;])html(?=$|[\s,>+~:{.[#])/gi, "$1:host")
+          .replace(/(^|[\s,>+~({;])body(?=$|[\s,>+~:{.[#])/gi, "$1.oi-preview-body");
       }
 
       function scopeCssForShadow(rawCss) {
-        // rewrite standalone :root, html, and body selectors in rawCss to :host / .oi-preview-body so CSS variables and page typography apply cleanly inside ShadowRoot without affecting the outer shell
-        // return transformed CSS string
+        if (!rawCss) {
+          return "";
+        }
+        // Rewrite only selector preludes outside declaration blocks, comments, and strings.
+        let out = "";
+        let prelude = "";
+        let i = 0;
+        const len = rawCss.length;
+        const blockKinds = [];
+
+        function inDeclBlock() {
+          return blockKinds.length > 0 && blockKinds[blockKinds.length - 1] === "decl";
+        }
+
+        while (i < len) {
+          const ch = rawCss[i];
+          const next = rawCss[i + 1];
+
+          if (ch === "/" && next === "*") {
+            const end = rawCss.indexOf("*/", i + 2);
+            const slice = end === -1 ? rawCss.slice(i) : rawCss.slice(i, end + 2);
+            if (inDeclBlock()) {
+              out += slice;
+            } else {
+              prelude += slice;
+            }
+            i = end === -1 ? len : end + 2;
+            continue;
+          }
+
+          if (ch === '"' || ch === "'") {
+            let j = i + 1;
+            while (j < len) {
+              if (rawCss[j] === "\\") {
+                j += 2;
+                continue;
+              }
+              if (rawCss[j] === ch) {
+                j += 1;
+                break;
+              }
+              j += 1;
+            }
+            const str = rawCss.slice(i, j);
+            if (inDeclBlock()) {
+              out += str;
+            } else {
+              prelude += str;
+            }
+            i = j;
+            continue;
+          }
+
+          if (ch === "{") {
+            if (inDeclBlock()) {
+              out += ch;
+              blockKinds.push("decl");
+            } else {
+              const trimmed = prelude.trimStart();
+              const isGroupAtRule = /^@(media|supports|layer|container|document|scope)\b/i.test(trimmed);
+              if (isGroupAtRule) {
+                out += prelude + "{";
+                blockKinds.push("group");
+              } else if (trimmed.startsWith("@")) {
+                out += prelude + "{";
+                blockKinds.push("decl");
+              } else {
+                out += rewriteSelectorText(prelude) + "{";
+                blockKinds.push("decl");
+              }
+              prelude = "";
+            }
+            i += 1;
+            continue;
+          }
+
+          if (ch === "}") {
+            if (prelude) {
+              out += prelude;
+              prelude = "";
+            }
+            out += "}";
+            blockKinds.pop();
+            i += 1;
+            continue;
+          }
+
+          if (ch === ";" && !inDeclBlock()) {
+            out += prelude + ";";
+            prelude = "";
+            i += 1;
+            continue;
+          }
+
+          if (inDeclBlock()) {
+            out += ch;
+          } else {
+            prelude += ch;
+          }
+          i += 1;
+        }
+
+        if (prelude) {
+          out += prelude;
+        }
+        return out;
       }
 
       function sanitizePreviewHtml(rawHtml) {
-        // parse rawHtml using DOMParser("text/html") so markup is safely tokenized without executing scripts
-        // remove all <script>, <iframe>, <object>, <embed>, <base>, and <meta http-equiv="refresh"> nodes
-        // walk every remaining element and strip any attribute whose name starts with "on" (case-insensitive) or whose href/src/xlink:href starts with "javascript:"
-        // return sanitized document.body.innerHTML
+        const doc = new DOMParser().parseFromString(rawHtml || "", "text/html");
+        const blocked = doc.querySelectorAll("script, iframe, object, embed, base, meta");
+        blocked.forEach(function (node) {
+          if (node.tagName === "META") {
+            const equiv = node.getAttribute("http-equiv");
+            if (!equiv || equiv.trim().toLowerCase() !== "refresh") {
+              return;
+            }
+          }
+          node.remove();
+        });
+
+        if (!doc.body) {
+          return "";
+        }
+
+        const elements = doc.body.querySelectorAll("*");
+        elements.forEach(function (el) {
+          const attrs = Array.from(el.attributes);
+          for (let i = 0; i < attrs.length; i += 1) {
+            const attr = attrs[i];
+            const nameLower = attr.name.toLowerCase();
+            if (nameLower.startsWith("on")) {
+              el.removeAttribute(attr.name);
+              continue;
+            }
+            if (
+              (nameLower === "href" || nameLower === "src" || nameLower === "xlink:href") &&
+              /^\s*javascript:/i.test(attr.value)
+            ) {
+              el.removeAttribute(attr.name);
+            }
+          }
+        });
+
+        return doc.body.innerHTML;
       }
 
       function renderBreadcrumbs(items) {
-        // clear breadcrumbsEl
-        // render each item as .crumb span separated by "›" .crumb-sep spans, marking the last item .active
-        // scroll breadcrumbsEl horizontally to the rightmost active crumb
+        breadcrumbsEl.textContent = "";
+        if (!Array.isArray(items) || items.length === 0) {
+          return;
+        }
+        items.forEach(function (label, idx) {
+          if (idx > 0) {
+            const sep = document.createElement("span");
+            sep.className = "crumb-sep";
+            sep.textContent = "›";
+            breadcrumbsEl.appendChild(sep);
+          }
+          const chip = document.createElement("span");
+          chip.className = idx === items.length - 1 ? "crumb active" : "crumb";
+          chip.textContent = String(label);
+          breadcrumbsEl.appendChild(chip);
+        });
+        breadcrumbsEl.scrollLeft = breadcrumbsEl.scrollWidth;
       }
 
       function setModeButtons(isolateMode) {
-        // toggle .active on btnHighlight (!isolateMode) and btnIsolate (!!isolateMode)
-        // toggle .isolate checkerboard class on stageEl
+        const isolated = Boolean(isolateMode);
+        btnHighlight.classList.toggle("active", !isolated);
+        btnIsolate.classList.toggle("active", isolated);
+        stageEl.classList.toggle("isolate", isolated);
+      }
+
+      function appendDimRect(left, top, width, height) {
+        if (width <= 0 || height <= 0) {
+          return;
+        }
+        const rect = document.createElement("div");
+        rect.className = "oi-dim-rect";
+        rect.style.left = left + "px";
+        rect.style.top = top + "px";
+        rect.style.width = width + "px";
+        rect.style.height = height + "px";
+        dimLayerEl.appendChild(rect);
       }
 
       function updateOverlayGeometry() {
-        // clear dimLayerEl children
-        // if activeEl is null or not connected to shadowRoot
-          // clear sizePillEl text, hide activeBadgeEl, and return
-        // measure activeEl.getBoundingClientRect() and stageEl.getBoundingClientRect()
-        // update sizePillEl to "{Math.round(rect.width)} × {Math.round(rect.height)} px"
-        // compute active rect coordinates relative to stageEl viewport (accounting for stageEl.scrollTop / scrollLeft)
-        // position activeBadgeEl just above activeEl (clamped >= 4px from top so top-edge elements never clip their badge) with the last breadcrumb label
-        // if currentSnapshot.isolateMode is true, skip backdrop dim rectangles and return
-        // build up to 4 .oi-dim-rect divs covering top, bottom, left, and right regions around activeEl inside the visible stage bounds and append to dimLayerEl
+        dimLayerEl.textContent = "";
+        if (!activeEl || !activeEl.isConnected || !shadowRoot.contains(activeEl)) {
+          sizePillEl.textContent = "";
+          activeBadgeEl.classList.add("hidden");
+          return;
+        }
+
+        const rect = activeEl.getBoundingClientRect();
+        const stageRect = stageEl.getBoundingClientRect();
+        sizePillEl.textContent = Math.round(rect.width) + " × " + Math.round(rect.height) + " px";
+
+        const relTop = rect.top - stageRect.top + stageEl.scrollTop;
+        const relLeft = rect.left - stageRect.left + stageEl.scrollLeft;
+
+        const crumbs = currentSnapshot && Array.isArray(currentSnapshot.breadcrumb)
+          ? currentSnapshot.breadcrumb
+          : [];
+        const badgeLabel = crumbs.length > 0
+          ? String(crumbs[crumbs.length - 1])
+          : activeEl.tagName.toLowerCase();
+        activeBadgeEl.textContent = badgeLabel;
+        activeBadgeEl.style.top = Math.max(stageEl.scrollTop + 4, relTop - 20) + "px";
+        activeBadgeEl.style.left = Math.max(stageEl.scrollLeft + 4, relLeft) + "px";
+        activeBadgeEl.classList.remove("hidden");
+
+        if (currentSnapshot && currentSnapshot.isolateMode) {
+          return;
+        }
+
+        const viewTop = stageEl.scrollTop;
+        const viewLeft = stageEl.scrollLeft;
+        const viewWidth = stageEl.clientWidth;
+        const viewHeight = stageEl.clientHeight;
+        const viewBottom = viewTop + viewHeight;
+        const viewRight = viewLeft + viewWidth;
+
+        const holeTop = Math.max(viewTop, Math.min(viewBottom, relTop));
+        const holeBottom = Math.max(viewTop, Math.min(viewBottom, relTop + rect.height));
+        const holeLeft = Math.max(viewLeft, Math.min(viewRight, relLeft));
+        const holeRight = Math.max(viewLeft, Math.min(viewRight, relLeft + rect.width));
+
+        appendDimRect(viewLeft, viewTop, viewWidth, holeTop - viewTop);
+        appendDimRect(viewLeft, holeBottom, viewWidth, viewBottom - holeBottom);
+        appendDimRect(viewLeft, holeTop, holeLeft - viewLeft, holeBottom - holeTop);
+        appendDimRect(holeRight, holeTop, viewRight - holeRight, holeBottom - holeTop);
       }
 
-      function applyIsolateDimming(root, activeEl) {
-        // collect activeEl and all ancestor elements up to .oi-preview-body into a keep Set
-        // query all [data-oi-id] elements inside root; set data-oi-isolated-dim="true" on any element not in keep and not contained by activeEl
+      function applyIsolateDimming(root, targetEl) {
+        const keep = new Set();
+        let cur = targetEl;
+        while (cur && cur.nodeType === 1) {
+          keep.add(cur);
+          if (cur.classList && cur.classList.contains("oi-preview-body")) {
+            break;
+          }
+          cur = cur.parentElement;
+        }
+
+        const allAnnotated = root.querySelectorAll("[data-oi-id]");
+        allAnnotated.forEach(function (el) {
+          if (!keep.has(el) && !targetEl.contains(el)) {
+            el.setAttribute("data-oi-isolated-dim", "true");
+          }
+        });
       }
 
       function renderShadowPreview(snapshot) {
-        // preserve previous stageEl.scrollTop and stageEl.scrollLeft
-        // build shadow inspector CSS: .oi-preview-body default block layout (min-height 100%), transparent background in isolateMode, [data-oi-active='true'] 2px #38bdf8 outline + rgba(56,189,248,0.14) tint, and [data-oi-isolated-dim='true'] opacity 0.06 in isolateMode
-        // set shadowRoot innerHTML to <style>{scopeCssForShadow(snapshot.inlineCss)}</style><style>{inspectorCss}</style><div class="oi-preview-body">{sanitizePreviewHtml(snapshot.annotatedHtml)}</div>
-        // resolve activeEl inside shadowRoot matching [data-oi-id="{snapshot.activeId}"] when snapshot.activeId != null
-        // if activeEl is found
-          // set data-oi-active="true" on activeEl
-          // if snapshot.isolateMode, call applyIsolateDimming(shadowRoot, activeEl)
-          // scroll activeEl smoothly into view ({ block: "nearest", inline: "nearest" })
-        // else
-          // restore prevScrollTop and prevScrollLeft
-        // call requestAnimationFrame(updateOverlayGeometry) so layout metrics settle before drawing dim rects and size pill
+        const prevScrollTop = stageEl.scrollTop;
+        const prevScrollLeft = stageEl.scrollLeft;
+        const isolated = Boolean(snapshot.isolateMode);
+
+        const inspectorCss = [
+          ".oi-preview-body { display: block; min-height: 100%; position: relative;" +
+            (isolated ? " background: transparent !important;" : "") +
+            " }",
+          "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }",
+          isolated ? "[data-oi-isolated-dim='true'] { opacity: 0.06 !important; }" : ""
+        ].join("\n");
+
+        const scopedCss = scopeCssForShadow(snapshot.inlineCss || "");
+        const safeHtml = sanitizePreviewHtml(snapshot.annotatedHtml || "");
+
+        shadowRoot.innerHTML =
+          "<style>" + scopedCss + "</style>" +
+          "<style>" + inspectorCss + "</style>" +
+          '<div class="oi-preview-body">' + safeHtml + "</div>";
+
+        activeEl = null;
+        if (snapshot.activeId !== null && snapshot.activeId !== undefined) {
+          const escapedId = String(snapshot.activeId).replace(/["\\]/g, "\\$&");
+          activeEl = shadowRoot.querySelector('[data-oi-id="' + escapedId + '"]');
+        }
+
+        if (activeEl) {
+          activeEl.setAttribute("data-oi-active", "true");
+          if (isolated) {
+            applyIsolateDimming(shadowRoot, activeEl);
+          }
+          activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+        } else {
+          stageEl.scrollTop = prevScrollTop;
+          stageEl.scrollLeft = prevScrollLeft;
+        }
+
+        requestAnimationFrame(updateOverlayGeometry);
+      }
+
+      function clearPreviewAndOverlays() {
+        shadowRoot.innerHTML = "";
+        activeEl = null;
+        dimLayerEl.textContent = "";
+        activeBadgeEl.classList.add("hidden");
+        breadcrumbsEl.textContent = "";
+        sizePillEl.textContent = "";
       }
 
       function handleSnapshot(raw) {
-        // mark inFlight = false; if pendingRefresh is true, schedule immediate follow-up requestRefreshNow
-        // parse JSON string safely; ignore malformed or non-object messages
-        // store currentSnapshot = snapshot and update mode buttons via setModeButtons
+        inFlight = false;
+        if (pendingRefresh) {
+          pendingRefresh = false;
+          setTimeout(requestRefreshNow, 0);
+        }
 
-        // if !snapshot.supported
-          // show emptyStateEl, clear shadowRoot and overlays, set emptyCardEl text to "Open an HTML, JSX, or JS file and move the caret onto an element.", clear breadcrumbs and sizePillEl, and return
+        let snapshot = null;
+        try {
+          snapshot = typeof raw === "string" ? JSON.parse(raw) : raw;
+        } catch (_err) {
+          return;
+        }
+        if (!snapshot || typeof snapshot !== "object") {
+          return;
+        }
 
-        // if snapshot.annotatedHtml is empty or whitespace-only
-          // show emptyStateEl, clear shadowRoot and overlays, set emptyCardEl text to "No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".", clear breadcrumbs and sizePillEl, and return
+        currentSnapshot = snapshot;
+        setModeButtons(Boolean(snapshot.isolateMode));
 
-        // hide emptyStateEl, renderBreadcrumbs(snapshot.breadcrumb || []), and call renderShadowPreview(snapshot)
+        if (!snapshot.supported) {
+          emptyStateEl.classList.remove("hidden");
+          clearPreviewAndOverlays();
+          emptyCardEl.textContent = "Open an HTML, JSX, or JS file and move the caret onto an element.";
+          return;
+        }
+
+        if (!snapshot.annotatedHtml || !String(snapshot.annotatedHtml).trim()) {
+          emptyStateEl.classList.remove("hidden");
+          clearPreviewAndOverlays();
+          emptyCardEl.textContent =
+            "No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".";
+          return;
+        }
+
+        emptyStateEl.classList.add("hidden");
+        renderBreadcrumbs(snapshot.breadcrumb || []);
+        renderShadowPreview(snapshot);
       }
 
-      // attach click delegation on shadowRoot: find closest [data-oi-id], prevent default navigation, and post { type: "select-element", line, col }
-      // attach click handlers: btnRefresh -> requestRefreshNow, autoToggle -> update autoEnabled (and trigger refresh when re-enabled), btnHighlight -> post { type: "set-isolate", enabled: false }, btnIsolate -> post { type: "set-isolate", enabled: true }
-      // attach scroll listener on stageEl and ResizeObserver on stageEl calling updateOverlayGeometry
-      // wire window.openidea.onMessage(handleSnapshot)
-      // if window.openidea.document && typeof window.openidea.document.onChange === "function"
-        // subscribe onChange -> scheduleAutoRefresh so split custom editor updates live as you type
-      // post { type: "ready" } immediately on initialization (or DOMContentLoaded) to hydrate initial snapshot
+      shadowRoot.addEventListener("click", function (ev) {
+        const origin = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target && ev.target.parentElement;
+        const target = origin && typeof origin.closest === "function" ? origin.closest("[data-oi-id]") : null;
+        if (!target) {
+          return;
+        }
+        ev.preventDefault();
+        const line = Number(target.getAttribute("data-oi-line"));
+        const col = Number(target.getAttribute("data-oi-col"));
+        if (Number.isFinite(line) && Number.isFinite(col)) {
+          postToHost({ type: "select-element", line: line, col: col });
+        }
+      });
+
+      btnRefresh.addEventListener("click", function () {
+        requestRefreshNow();
+      });
+
+      autoToggle.addEventListener("change", function () {
+        autoEnabled = Boolean(autoToggle.checked);
+        if (autoEnabled) {
+          requestRefreshNow();
+        }
+      });
+
+      btnHighlight.addEventListener("click", function () {
+        postToHost({ type: "set-isolate", enabled: false });
+      });
+
+      btnIsolate.addEventListener("click", function () {
+        postToHost({ type: "set-isolate", enabled: true });
+      });
+
+      stageEl.addEventListener("scroll", updateOverlayGeometry, { passive: true });
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(updateOverlayGeometry);
+        ro.observe(stageEl);
+      } else {
+        window.addEventListener("resize", updateOverlayGeometry);
+      }
+
+      if (window.openidea && typeof window.openidea.onMessage === "function") {
+        window.openidea.onMessage(handleSnapshot);
+      }
+      if (
+        window.openidea &&
+        window.openidea.document &&
+        typeof window.openidea.document.onChange === "function"
+      ) {
+        window.openidea.document.onChange(scheduleAutoRefresh);
+      }
+
+      postToHost({ type: "ready" });
     })();
   </script>
 </body>

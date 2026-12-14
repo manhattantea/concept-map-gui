@@ -5,12 +5,6 @@ description = "Highlights and isolates the HTML, JSX, or JS DOM element under th
 categories = ["tools"]
 engines.openidea = "^1.15"
 wasm = "dist/plugin.wasm"
-# <~>
-# Registers both a split custom editor (preview beside the code on the same panel)
-# and a dockable right tool window, matching the typst-preview plugin pattern.
-# Both views mount the packaged web/index.html asset directly.
-# <~>
-# activate on both "preview" (split editor) and "panel" (right tool window) plus caret/focus/save events
 activation = [
     "on-view:preview",
     "on-view:panel",
@@ -23,8 +17,6 @@ activation = [
 required = ["editor.read", "events"]
 optional = ["project.read"]
 
-# declare split custom editor "preview" with priority = "default", layout = "split", web = "web/index.html"
-# match patterns: *.html, *.htm, *.jsx, *.tsx, *.vue, *.svelte, *.js, *.mjs, *.cjs, *.ts
 [[contributes.customEditors]]
 id = "preview"
 title = "Div Inspector"
@@ -33,7 +25,6 @@ priority = "default"
 layout = "split"
 web = "web/index.html"
 
-# declare dockable right tool window "panel" serving the same web/index.html asset
 [[contributes.views]]
 id = "panel"
 title = "Div Inspector"

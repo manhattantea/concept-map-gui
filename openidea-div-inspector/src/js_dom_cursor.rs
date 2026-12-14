@@ -5,10 +5,7 @@ use crate::html_cursor::{
     line_col_to_byte, parse_html_fragment_at_offset,
 };
 
-// <~>
-// Bounds static JS extraction so large generated data modules (e.g., 321 KiB data.js)
-// return rapidly instead of exhausting OpenIDEA's 5B WASM fuel budget per call.
-// <~>
+// Bounds static JS extraction so large data modules do not exhaust OpenIDEA's 5B WASM fuel budget.
 const MAX_JS_WHOLE_FILE_BYTES: usize = 128 * 1024;
 const MAX_JS_WINDOW_HALF_BYTES: usize = 32 * 1024;
 const MAX_JS_NODES: usize = 256;
@@ -57,18 +54,33 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
     let line_starts = build_line_starts(source);
     let cursor_byte = line_col_to_byte(source, cursor_line, cursor_col);
     let (raw_scope_start, raw_scope_end) = find_enclosing_scope(source, cursor_byte);
-    // <~>
-    // Bounds oversized scopes (such as a single 321 KiB top-level object in data.js)
-    // to a 64 KiB window around cursor_byte and skips whole-file fallback above 128 KiB
-    // so JS inspection never trips OpenIDEA's 5B WASM fuel limit.
-    // <~>
-    // if raw_scope_end - raw_scope_start > MAX_JS_WHOLE_FILE_BYTES
-    // clamp scope_start and scope_end to cursor_byte +/- MAX_JS_WINDOW_HALF_BYTES snapped to UTF-8 char boundaries within raw_scope_start..=raw_scope_end
-    // else use (raw_scope_start, raw_scope_end)
+    let (scope_start, scope_end) =
+        if raw_scope_end.saturating_sub(raw_scope_start) > MAX_JS_WHOLE_FILE_BYTES {
+            let mut clamped_start = cursor_byte
+                .saturating_sub(MAX_JS_WINDOW_HALF_BYTES)
+                .max(raw_scope_start);
+            while clamped_start > raw_scope_start && !source.is_char_boundary(clamped_start) {
+                clamped_start -= 1;
+            }
+            let mut clamped_end = cursor_byte
+                .saturating_add(MAX_JS_WINDOW_HALF_BYTES)
+                .min(raw_scope_end);
+            while clamped_end < raw_scope_end && !source.is_char_boundary(clamped_end) {
+                clamped_end += 1;
+            }
+            (clamped_start, clamped_end)
+        } else {
+            (raw_scope_start, raw_scope_end)
+        };
 
     let mut state = extract_from_scope(source, &line_starts, scope_start, scope_end);
-    // if state has zero nodes and zero standalone fragments and scope is narrower than full file and source.len() <= MAX_JS_WHOLE_FILE_BYTES
-    // re-run extract_from_scope across 0..source.len()
+    if state.nodes.is_empty()
+        && state.standalone_fragments.is_empty()
+        && (scope_start > 0 || scope_end < source.len())
+        && source.len() <= MAX_JS_WHOLE_FILE_BYTES
+    {
+        state = extract_from_scope(source, &line_starts, 0, source.len());
+    }
 
     if state.nodes.is_empty() && state.standalone_fragments.is_empty() {
         return ParsedPreview {
@@ -154,12 +166,14 @@ fn find_enclosing_scope(source: &str, cursor_byte: usize) -> (usize, usize) {
     let mut candidate_start: Option<usize> = None;
 
     while index < bytes.len() {
-        // <~>
-        // Skips JS regex literals alongside comments and strings so quotes inside
-        // regexes (like /'/g) cannot swallow the rest of the file and corrupt scope bounds.
-        // <~>
-        // if bytes[index] == b'/' and not '//' or '/*' and looks_like_regex_start(source, index)
-        // advance index = skip_js_regex_literal(bytes, index) and continue
+        // Skip regex literals before string scanning so quotes inside `/.../` cannot bleed into scope matching.
+        if bytes[index] == b'/'
+            && !(index + 1 < bytes.len() && matches!(bytes[index + 1], b'/' | b'*'))
+            && looks_like_regex_start(source, index)
+        {
+            index = skip_js_regex_literal(bytes, index);
+            continue;
+        }
         if let Some(next_idx) = skip_js_comment_or_string(bytes, index) {
             index = next_idx;
             continue;
@@ -277,8 +291,13 @@ fn scan_scope_statements(source: &str, scope_start: usize, scope_end: usize) -> 
             continue;
         }
 
-        // if b == b'/' and not '//' or '/*' and looks_like_regex_start(&source[scope_start..limit], index - scope_start)
-        // advance index = skip_js_regex_literal(&bytes[..limit], index) and continue
+        if b == b'/'
+            && !(index + 1 < limit && matches!(bytes[index + 1], b'/' | b'*'))
+            && looks_like_regex_start(&source[scope_start..limit], index - scope_start)
+        {
+            index = skip_js_regex_literal(&bytes[..limit], index);
+            continue;
+        }
 
         match b {
             b'(' => paren_depth += 1,
@@ -365,7 +384,11 @@ fn extract_from_scope(
     let mut state = JsParseState::default();
 
     for stmt in statements {
-        // stop early once both state.nodes.len() >= MAX_JS_NODES and state.standalone_fragments.len() >= MAX_STANDALONE_FRAGMENTS
+        if state.nodes.len() >= MAX_JS_NODES
+            && state.standalone_fragments.len() >= MAX_STANDALONE_FRAGMENTS
+        {
+            break;
+        }
         let text = &source[stmt.start_byte..stmt.end_byte];
         if state.nodes.len() < MAX_JS_NODES
             && try_parse_create_element(text, stmt.start_byte, source, line_starts, &mut state)
@@ -1432,7 +1455,34 @@ function renderTable(rows) {
 
     #[test]
     fn skips_regex_with_quotes_and_respects_size_caps() {
-        // verify a function containing `.replace(/'/g, "&#39;")` before `document.createElement("div")` still extracts the element cleanly without regex quote bleed
-        // verify a synthetic >128 KiB JS source with no DOM in the active scope skips whole-file fallback and returns cleanly
+        let js_with_regex = r#"
+function renderSafe(text) {
+  const escaped = text.replace(/'/g, "&#39;");
+  const box = document.createElement("div");
+  box.className = "safe-box";
+  box.textContent = escaped;
+  return box;
+}
+"#;
+        let parsed = parse_and_annotate_js(js_with_regex, 4, 4);
+        assert_eq!(parsed.active_id, Some(0));
+        assert_eq!(parsed.breadcrumb, vec!["div.safe-box"]);
+        assert!(parsed.annotated_html.contains(r#"class="safe-box""#));
+
+        let mut large_js = String::from(
+            "function earlyDom() {\n  const el = document.createElement('div');\n  el.className = 'early';\n  return el;\n}\n",
+        );
+        large_js.push_str("const BIG_DATA = {\n");
+        let entry =
+            "  key: \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n";
+        while large_js.len() <= MAX_JS_WHOLE_FILE_BYTES + 4096 {
+            large_js.push_str(entry);
+        }
+        large_js.push_str("};\n");
+
+        let last_line = large_js.lines().count().saturating_sub(2) as u32;
+        let parsed_large = parse_and_annotate_js(&large_js, last_line, 2);
+        assert_eq!(parsed_large.active_id, None);
+        assert!(parsed_large.annotated_html.is_empty());
     }
 }
