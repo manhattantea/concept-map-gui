@@ -220,23 +220,29 @@ impl DivInspectorPlugin {
                 .unwrap_or((0, 0))
         });
 
-        // <~>
-        // Routes plain JS/TS files through static DOM extraction and automatic nearby
-        // stylesheet discovery, while keeping HTML/JSX/Vue/Svelte on the original parser.
-        // <~>
-        // if is_js_script_path(&path)
-        // parse with js_dom_cursor::parse_and_annotate_js(&doc.text, line, col)
-        // discover nearby project CSS via collect_js_project_css(ctx, &path) (walks up to 2 parent dirs for index.html / style.css)
-        // append non-destructive preview container override (`body { overflow: auto !important; height: auto !important; display: block !important; padding: 16px !important; }`) so app-level `overflow: hidden` never clips isolated JS fragments
-        // else
-        let mut parsed = html_cursor::parse_and_annotate(&doc.text, line, col);
-        let linked_css = collect_linked_css(ctx, &path, &parsed.stylesheet_hrefs);
-        if !linked_css.is_empty() {
-            if !parsed.inline_css.is_empty() {
-                parsed.inline_css.push('\n');
+        let parsed = if is_js_script_path(&path) {
+            let mut js_parsed = js_dom_cursor::parse_and_annotate_js(&doc.text, line, col);
+            let project_css = collect_js_project_css(ctx, &path);
+            if !project_css.is_empty() {
+                js_parsed.inline_css.push_str(&project_css);
+                js_parsed.inline_css.push('\n');
             }
-            parsed.inline_css.push_str(&linked_css);
-        }
+            // Prevent app-level overflow/height rules from clipping isolated JS fragments.
+            js_parsed.inline_css.push_str(
+                "body { overflow: auto !important; height: auto !important; display: block !important; padding: 16px !important; }",
+            );
+            js_parsed
+        } else {
+            let mut html_parsed = html_cursor::parse_and_annotate(&doc.text, line, col);
+            let linked_css = collect_linked_css(ctx, &path, &html_parsed.stylesheet_hrefs);
+            if !linked_css.is_empty() {
+                if !html_parsed.inline_css.is_empty() {
+                    html_parsed.inline_css.push('\n');
+                }
+                html_parsed.inline_css.push_str(&linked_css);
+            }
+            html_parsed
+        };
 
         let snapshot = PreviewSnapshot {
             file_name: file_basename(&path).to_string(),
@@ -290,39 +296,71 @@ fn is_supported_markup_path(path: &str) -> bool {
     )
 }
 
-// <~>
-// Distinguishes plain JS/TS modules that need static DOM reconstruction from direct
-// markup files (HTML/JSX/TSX/Vue/Svelte) parsed by html_cursor.
-// <~>
 fn is_js_script_path(path: &str) -> bool {
-    // extract lowercase file extension after last '.'
-    // return true for "js", "mjs", "cjs", or "ts"; false otherwise
+    let lower = path.to_ascii_lowercase();
+    matches!(lower.rsplit('.').next(), Some("js" | "mjs" | "cjs" | "ts"))
 }
 
-// <~>
-// Discovers project CSS for JS/TS files, which have no `<link rel="stylesheet">` tags
-// of their own. Checks the file's folder and up to two parent folders for `index.html`
-// (loading its inline `<style>` and linked stylesheets) or fallback `style.css` / `styles.css`.
-// <~>
 fn collect_js_project_css(ctx: &Invocation, js_path: &str) -> String {
-    // acquire ctx.project(); return empty string if unavailable
-    // start from parent directory of js_path and walk up at most 2 ancestor directories (3 dirs total: current, parent, grandparent)
+    let Some(project) = ctx.project() else {
+        return String::new();
+    };
 
     let mut candidate_dirs: Vec<String> = Vec::new();
-    // populate candidate_dirs by popping trailing path segments up to 2 times without escaping root
+    let mut current = js_path
+        .rfind(['/', '\\'])
+        .map(|idx| if idx == 0 { "/" } else { &js_path[..idx] })
+        .unwrap_or("");
 
-    for dir in candidate_dirs {
-        // probe "{dir}/index.html" via project.read_file
-        // if found
-        // parse index.html via html_cursor::parse_and_annotate(&index_src, 0, 0) to extract inline_css and stylesheet_hrefs
-        // load linked CSS via collect_linked_css(ctx, &index_path, &parsed.stylesheet_hrefs)
-        // combine inline_css and linked_css; if non-empty, return combined CSS immediately
-
-        // probe "{dir}/style.css" and "{dir}/styles.css" via project.read_file
-        // if either exists and is non-empty, return its CSS immediately
+    for _ in 0..3 {
+        candidate_dirs.push(current.to_string());
+        if current.is_empty() || current == "/" {
+            break;
+        }
+        current = current
+            .rfind(['/', '\\'])
+            .map(|idx| if idx == 0 { "/" } else { &current[..idx] })
+            .unwrap_or("");
     }
 
-    // return empty string if no nearby stylesheet was found
+    for dir in candidate_dirs {
+        let index_path = join_dir_file(&dir, "index.html");
+        if let Ok(index_src) = project.read_file(&index_path) {
+            let parsed = html_cursor::parse_and_annotate(&index_src, 0, 0);
+            let linked_css = collect_linked_css(ctx, &index_path, &parsed.stylesheet_hrefs);
+            let mut combined = parsed.inline_css;
+            if !linked_css.is_empty() {
+                if !combined.is_empty() {
+                    combined.push('\n');
+                }
+                combined.push_str(&linked_css);
+            }
+            if !combined.trim().is_empty() {
+                return combined;
+            }
+        }
+
+        for css_file in ["style.css", "styles.css"] {
+            let css_path = join_dir_file(&dir, css_file);
+            if let Ok(css) = project.read_file(&css_path)
+                && !css.trim().is_empty()
+            {
+                return css;
+            }
+        }
+    }
+
+    String::new()
+}
+
+fn join_dir_file(dir: &str, file: &str) -> String {
+    if dir.is_empty() {
+        file.to_string()
+    } else if dir == "/" {
+        format!("/{file}")
+    } else {
+        format!("{dir}/{file}")
+    }
 }
 
 fn collect_linked_css(ctx: &Invocation, html_path: &str, hrefs: &[String]) -> String {
@@ -448,6 +486,42 @@ mod tests {
 
     #[test]
     fn js_file_caret_previews_create_element_and_loads_parent_index_css() {
-        // verify MockHost editor on /project/web/js/browser.js extracts DOM elements and discovers /project/web/style.css via /project/web/index.html
+        let host = MockHost::install();
+        host.add_file(
+            "/project/web/index.html",
+            r#"<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body></body></html>"#,
+        );
+        host.add_file("/project/web/style.css", ".card { color: red; }");
+        let js_source = "function render() {\n  const card = document.createElement('div');\n  card.className = 'card';\n  card.textContent = 'Hi';\n  return card;\n}";
+        host.open_editor(
+            "/project/web/js/browser.js",
+            "javascript",
+            js_source,
+            &[(2, 5, 2, 5)],
+        );
+        let ctx = host.invocation();
+        let mut plugin = DivInspectorPlugin::default();
+
+        let event = Event::Other {
+            kind: "caret-moved".to_string(),
+            data: r#"{"path":"/project/web/js/browser.js","line":2,"col":5,"settled":true}"#
+                .to_string(),
+        };
+        plugin.handle_events(&[event], &ctx);
+
+        let payload = plugin
+            .last_payload_json
+            .as_deref()
+            .expect("expected cached preview payload");
+        let parsed: serde_json::Value = serde_json::from_str(payload).expect("valid JSON");
+        assert_eq!(parsed["supported"], true);
+        assert_eq!(parsed["activeId"], 0);
+        assert_eq!(parsed["breadcrumb"], serde_json::json!(["div.card"]));
+        assert!(
+            parsed["inlineCss"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(".card { color: red; }")
+        );
     }
 }

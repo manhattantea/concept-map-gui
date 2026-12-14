@@ -395,14 +395,14 @@ pub fn build_shell_html() -> String {
       return;
     }
 
-    // <~>
-    // Shows an explicit empty message when a supported JS/TS file (such as state.js or
-    // data.js) builds no DOM elements, instead of displaying a blank preview stage.
-    // <~>
-    // if snapshot.annotatedHtml is empty or whitespace-only
-      // show emptyStateEl and hide frameEl
-      // set emptyCardEl.textContent to "No previewable DOM elements found in " + (snapshot.fileName || "this file") + "."
-      // clear breadcrumbs and sizePillEl and return early
+    if (!snapshot.annotatedHtml || !String(snapshot.annotatedHtml).trim()) {
+      emptyStateEl.classList.remove("hidden");
+      frameEl.classList.add("hidden");
+      emptyCardEl.textContent = "No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".";
+      renderBreadcrumbs([]);
+      sizePillEl.textContent = "";
+      return;
+    }
 
     emptyStateEl.classList.add("hidden");
     frameEl.classList.remove("hidden");

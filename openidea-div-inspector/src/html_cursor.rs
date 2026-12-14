@@ -255,16 +255,286 @@ pub(crate) fn parse_html_fragment_at_offset(
     root_parent_id: Option<usize>,
     next_id: &mut usize,
 ) -> (String, Vec<ElementSpan>) {
-    // <~>
-    // Annotates an HTML snippet extracted from a JS string or template literal using the
-    // same tag scanner as HTML files, offsetting every recorded byte span and line/col
-    // back into the parent JS file so highlighting and click-to-jump stay exact.
-    // <~>
-    // run the same tag/comment/void-tag scanning loop over `fragment` starting element IDs at `*next_id`
-    // substitute `${...}` template interpolations outside tags with `{...}` text placeholders while advancing byte offsets accurately
-    // offset each span's start_byte and end_byte by `base_byte` and compute (open_line, open_col) via byte_to_line_col(full_source, line_starts, base_byte + rel_idx)
-    // assign `root_parent_id` as the parent_id for top-level tags inside the fragment and update `*next_id` past the last emitted span
-    // return (annotated_fragment_html, fragment_spans)
+    let mut spans: Vec<ElementSpan> = Vec::new();
+    let mut open_stack: Vec<(usize, usize)> = Vec::new();
+    let mut annotated_html = String::with_capacity(fragment.len() + 64);
+
+    let bytes = fragment.as_bytes();
+    let mut index = 0usize;
+
+    while index < bytes.len() {
+        let rest = &fragment[index..];
+
+        if rest.starts_with("<!--") {
+            if let Some(close_rel) = rest.find("-->") {
+                index += close_rel + 3;
+            } else {
+                index = bytes.len();
+            }
+            continue;
+        }
+
+        if rest.starts_with("${") {
+            let expr_end = find_template_expr_end(fragment, index);
+            let inner = if expr_end > index + 2 && bytes.get(expr_end - 1) == Some(&b'}') {
+                &fragment[index + 2..expr_end - 1]
+            } else {
+                &fragment[index + 2..expr_end]
+            };
+            annotated_html.push('{');
+            push_escaped_html_text(&mut annotated_html, inner.trim());
+            annotated_html.push('}');
+            index = expr_end;
+            continue;
+        }
+
+        if rest.starts_with("</") {
+            let name_start = index + 2;
+            let mut name_end = name_start;
+            while name_end < bytes.len() && is_tag_name_byte(bytes[name_end]) {
+                name_end += 1;
+            }
+            let close_name = &fragment[name_start..name_end];
+            let tag_end = match fragment[name_end..].find('>') {
+                Some(rel) => name_end + rel + 1,
+                None => bytes.len(),
+            };
+
+            if !close_name.is_empty()
+                && let Some(pos) = open_stack.iter().rposition(|&(local_idx, _)| {
+                    spans[local_idx].tag.eq_ignore_ascii_case(close_name)
+                })
+            {
+                let abs_end = base_byte.saturating_add(tag_end);
+                while open_stack.len() > pos {
+                    if let Some((local_idx, _)) = open_stack.pop() {
+                        spans[local_idx].end_byte = abs_end;
+                    }
+                }
+            }
+
+            annotated_html.push_str(&fragment[index..tag_end]);
+            index = tag_end;
+            continue;
+        }
+
+        if bytes[index] == b'<'
+            && bytes
+                .get(index + 1)
+                .is_some_and(|b| b.is_ascii_alphabetic())
+        {
+            let name_start = index + 1;
+            let mut name_end = name_start;
+            while name_end < bytes.len() && is_tag_name_byte(bytes[name_end]) {
+                name_end += 1;
+            }
+            let tag = &fragment[name_start..name_end];
+            let gt_idx = find_tag_close(fragment, name_end);
+            let tag_end = if gt_idx < bytes.len() {
+                gt_idx + 1
+            } else {
+                bytes.len()
+            };
+
+            let raw_attrs = &fragment[name_end..gt_idx];
+            let trimmed_attrs = raw_attrs.trim_end();
+            let is_self_closing = trimmed_attrs.ends_with('/');
+            let attrs_only = if is_self_closing {
+                &trimmed_attrs[..trimmed_attrs.len() - 1]
+            } else {
+                raw_attrs
+            };
+
+            // Strip <script> and <style> blocks so fragment previews stay strictly static.
+            if tag.eq_ignore_ascii_case("script") {
+                if !is_self_closing {
+                    index = find_closing_raw_tag(fragment, tag_end, "</script>")
+                        .map(|(_, after)| after)
+                        .unwrap_or(bytes.len());
+                } else {
+                    index = tag_end;
+                }
+                continue;
+            }
+
+            if tag.eq_ignore_ascii_case("style") {
+                if !is_self_closing {
+                    index = find_closing_raw_tag(fragment, tag_end, "</style>")
+                        .map(|(_, after)| after)
+                        .unwrap_or(bytes.len());
+                } else {
+                    index = tag_end;
+                }
+                continue;
+            }
+
+            let id_attr = extract_attr(attrs_only, "id").map(|v| replace_template_interps(&v));
+            let class_attr = extract_attr(attrs_only, "class")
+                .or_else(|| extract_attr(attrs_only, "className"))
+                .map(|v| strip_template_interps(&v))
+                .filter(|v| !v.is_empty());
+
+            let id = *next_id;
+            *next_id += 1;
+
+            let abs_start = clamp_char_boundary(full_source, base_byte.saturating_add(index));
+            let abs_end = base_byte.saturating_add(tag_end);
+            let (open_line, open_col) = byte_to_line_col(full_source, line_starts, abs_start);
+            let parent_id = open_stack.last().map(|&(_, gid)| gid).or(root_parent_id);
+            let local_idx = spans.len();
+
+            spans.push(ElementSpan {
+                id,
+                tag: tag.to_string(),
+                id_attr,
+                class_attr,
+                start_byte: abs_start,
+                end_byte: abs_end,
+                open_line,
+                open_col,
+                parent_id,
+            });
+
+            let marker = format!(
+                r#" data-oi-id="{id}" data-oi-line="{open_line}" data-oi-col="{open_col}""#
+            );
+            if gt_idx < bytes.len() {
+                if is_self_closing {
+                    let slash_idx = name_end + trimmed_attrs.len() - 1;
+                    annotated_html.push_str(&replace_template_interps(&fragment[index..slash_idx]));
+                    annotated_html.push_str(&marker);
+                    annotated_html.push_str("/>");
+                } else {
+                    annotated_html.push_str(&replace_template_interps(&fragment[index..gt_idx]));
+                    annotated_html.push_str(&marker);
+                    annotated_html.push('>');
+                }
+            } else {
+                annotated_html.push_str(&replace_template_interps(&fragment[index..tag_end]));
+            }
+
+            if !is_self_closing && !is_void_tag(tag) {
+                open_stack.push((local_idx, id));
+            }
+
+            index = tag_end;
+            continue;
+        }
+
+        if let Some(ch) = rest.chars().next() {
+            annotated_html.push(ch);
+            index += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    let fragment_abs_end = base_byte.saturating_add(fragment.len());
+    for (local_idx, _) in open_stack {
+        spans[local_idx].end_byte = fragment_abs_end;
+    }
+
+    (annotated_html, spans)
+}
+
+fn clamp_char_boundary(source: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(source.len());
+    while idx > 0 && !source.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn find_template_expr_end(source: &str, start: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut i = start + 2;
+    let mut depth = 1usize;
+    let mut quote: Option<u8> = None;
+
+    while i < bytes.len() && depth > 0 {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'\'' | b'"' | b'`' => quote = Some(b),
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+
+    i
+}
+
+fn replace_template_interps(input: &str) -> String {
+    if !input.contains("${") {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if input[i..].starts_with("${") {
+            let end = find_template_expr_end(input, i);
+            let inner = if end > i + 2 && bytes.get(end - 1) == Some(&b'}') {
+                &input[i + 2..end - 1]
+            } else {
+                &input[i + 2..end]
+            };
+            out.push('{');
+            out.push_str(inner.trim());
+            out.push('}');
+            i = end;
+        } else if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn strip_template_interps(input: &str) -> String {
+    if !input.contains("${") {
+        return input.trim().to_string();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if input[i..].starts_with("${") {
+            let end = find_template_expr_end(input, i);
+            out.push(' ');
+            i = end;
+        } else if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn push_escaped_html_text(out: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
 }
 
 pub(crate) fn build_line_starts(source: &str) -> Vec<usize> {
