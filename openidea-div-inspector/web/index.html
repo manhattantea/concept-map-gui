@@ -1,0 +1,158 @@
+<!-- <~>
+Packaged OpenIDEA WebView UI shared by both the split custom editor ("preview") and
+the dockable right tool window ("panel"). Renders sanitized static DOM previews inside
+a Shadow DOM stage so user CSS stays isolated without violating OpenIDEA's frame-src CSP.
+<~> -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Div Inspector</title>
+  <style>
+    /* <~>
+    Styles the full-viewport vertical flex shell using OpenIDEA theme variables so the
+    36px top toolbar matches the IDE chrome while the preview stage fills the remaining space.
+    <~> */
+    /* reset box-sizing, full 100vw x 100vh viewport, overflow hidden, OpenIDEA --openidea-bg/fg/font-ui/font-size variables with dark fallbacks */
+    /* .shell: vertical flex column filling 100% width and height */
+    /* .header: 36px fixed-height horizontal flex bar pinned to top with --openidea-bg-elevated background and 1px --openidea-border bottom rule */
+    /* .breadcrumbs: flex 1 min-width 0 single-line horizontal scroll strip in monospace 11px; .crumb muted chips, .crumb.active accented highlight, .crumb-sep chevron */
+    /* .controls: right-aligned non-shrinking flex row (gap 6px) holding Refresh button, Auto checkbox toggle, size pill, and Highlight/Isolate segmented buttons */
+    /* .stage: flex 1 min-height 0 relative container with overflow auto, white default canvas, and 16x16 dark checkerboard pattern when .isolate class is active */
+    /* #stage-host: fills stage width with min-height 100%, position relative, hosting the ShadowRoot preview */
+    /* .oi-dim-layer: position absolute overlay inside stage (pointer-events none, z-index 20) holding up to 4 translucent rgba(15, 23, 42, 0.55) backdrop rectangles around the active element */
+    /* .oi-active-badge: position absolute floating label (z-index 21, pointer-events none, #0284c7 pill, monospace 10px) anchored just above the active element (or clamped inside stage top) */
+    /* .empty-state: absolute inset 0 centered flex overlay over the stage with a max-width 340px card using --openidea-bg-elevated and --openidea-border; .hidden sets display none !important */
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div id="breadcrumbs" class="breadcrumbs"></div>
+      <div class="controls">
+        <button id="btn-refresh" type="button" title="Refresh preview">Refresh</button>
+        <label class="toggle-label" title="Automatically refresh preview as you type">
+          <input id="toggle-auto" type="checkbox" checked />
+          Auto
+        </label>
+        <span id="size-pill" class="size-pill"></span>
+        <div class="segmented" role="group" aria-label="Preview mode">
+          <button id="btn-highlight" type="button" class="active">Highlight</button>
+          <button id="btn-isolate" type="button">Isolate</button>
+        </div>
+      </div>
+    </header>
+    <main id="stage" class="stage">
+      <div id="stage-host"></div>
+      <div id="dim-layer" class="oi-dim-layer"></div>
+      <div id="active-badge" class="oi-active-badge hidden"></div>
+      <div id="empty-state" class="empty-state">
+        <div id="empty-card" class="empty-card">Open an HTML, JSX, or JS file and move the caret onto an element.</div>
+      </div>
+    </main>
+  </div>
+  <script>
+    (function () {
+      // <~>
+      // Connects the toolbar, Shadow DOM preview canvas, highlight overlays, and
+      // debounced live document updates to the plugin via window.openidea.
+      // <~>
+      // query DOM elements: breadcrumbsEl, sizePillEl, btnRefresh, autoToggle, btnHighlight, btnIsolate, stageEl, stageHostEl, dimLayerEl, activeBadgeEl, emptyStateEl, emptyCardEl
+      // attach open ShadowRoot once to stageHostEl so preview CSS never leaks into the IDE toolbar
+      // track currentSnapshot, activeEl reference, autoEnabled (default true), debounce timer id, inFlight flag, and pendingRefresh flag
+
+      function postToHost(payload) {
+        // if window.openidea.postMessage is a function, send JSON.stringify(payload)
+      }
+
+      function requestRefreshNow() {
+        // cancel any pending debounce timer
+        // if inFlight is true, set pendingRefresh = true and return so WASM calls never pile up
+        // set inFlight = true, pendingRefresh = false, and post { type: "refresh" } to host
+      }
+
+      function scheduleAutoRefresh() {
+        // if autoEnabled is false, return immediately
+        // reset 180ms debounce timer that calls requestRefreshNow when it expires
+      }
+
+      function scopeCssForShadow(rawCss) {
+        // rewrite standalone :root, html, and body selectors in rawCss to :host / .oi-preview-body so CSS variables and page typography apply cleanly inside ShadowRoot without affecting the outer shell
+        // return transformed CSS string
+      }
+
+      function sanitizePreviewHtml(rawHtml) {
+        // parse rawHtml using DOMParser("text/html") so markup is safely tokenized without executing scripts
+        // remove all <script>, <iframe>, <object>, <embed>, <base>, and <meta http-equiv="refresh"> nodes
+        // walk every remaining element and strip any attribute whose name starts with "on" (case-insensitive) or whose href/src/xlink:href starts with "javascript:"
+        // return sanitized document.body.innerHTML
+      }
+
+      function renderBreadcrumbs(items) {
+        // clear breadcrumbsEl
+        // render each item as .crumb span separated by "›" .crumb-sep spans, marking the last item .active
+        // scroll breadcrumbsEl horizontally to the rightmost active crumb
+      }
+
+      function setModeButtons(isolateMode) {
+        // toggle .active on btnHighlight (!isolateMode) and btnIsolate (!!isolateMode)
+        // toggle .isolate checkerboard class on stageEl
+      }
+
+      function updateOverlayGeometry() {
+        // clear dimLayerEl children
+        // if activeEl is null or not connected to shadowRoot
+          // clear sizePillEl text, hide activeBadgeEl, and return
+        // measure activeEl.getBoundingClientRect() and stageEl.getBoundingClientRect()
+        // update sizePillEl to "{Math.round(rect.width)} × {Math.round(rect.height)} px"
+        // compute active rect coordinates relative to stageEl viewport (accounting for stageEl.scrollTop / scrollLeft)
+        // position activeBadgeEl just above activeEl (clamped >= 4px from top so top-edge elements never clip their badge) with the last breadcrumb label
+        // if currentSnapshot.isolateMode is true, skip backdrop dim rectangles and return
+        // build up to 4 .oi-dim-rect divs covering top, bottom, left, and right regions around activeEl inside the visible stage bounds and append to dimLayerEl
+      }
+
+      function applyIsolateDimming(root, activeEl) {
+        // collect activeEl and all ancestor elements up to .oi-preview-body into a keep Set
+        // query all [data-oi-id] elements inside root; set data-oi-isolated-dim="true" on any element not in keep and not contained by activeEl
+      }
+
+      function renderShadowPreview(snapshot) {
+        // preserve previous stageEl.scrollTop and stageEl.scrollLeft
+        // build shadow inspector CSS: .oi-preview-body default block layout (min-height 100%), transparent background in isolateMode, [data-oi-active='true'] 2px #38bdf8 outline + rgba(56,189,248,0.14) tint, and [data-oi-isolated-dim='true'] opacity 0.06 in isolateMode
+        // set shadowRoot innerHTML to <style>{scopeCssForShadow(snapshot.inlineCss)}</style><style>{inspectorCss}</style><div class="oi-preview-body">{sanitizePreviewHtml(snapshot.annotatedHtml)}</div>
+        // resolve activeEl inside shadowRoot matching [data-oi-id="{snapshot.activeId}"] when snapshot.activeId != null
+        // if activeEl is found
+          // set data-oi-active="true" on activeEl
+          // if snapshot.isolateMode, call applyIsolateDimming(shadowRoot, activeEl)
+          // scroll activeEl smoothly into view ({ block: "nearest", inline: "nearest" })
+        // else
+          // restore prevScrollTop and prevScrollLeft
+        // call requestAnimationFrame(updateOverlayGeometry) so layout metrics settle before drawing dim rects and size pill
+      }
+
+      function handleSnapshot(raw) {
+        // mark inFlight = false; if pendingRefresh is true, schedule immediate follow-up requestRefreshNow
+        // parse JSON string safely; ignore malformed or non-object messages
+        // store currentSnapshot = snapshot and update mode buttons via setModeButtons
+
+        // if !snapshot.supported
+          // show emptyStateEl, clear shadowRoot and overlays, set emptyCardEl text to "Open an HTML, JSX, or JS file and move the caret onto an element.", clear breadcrumbs and sizePillEl, and return
+
+        // if snapshot.annotatedHtml is empty or whitespace-only
+          // show emptyStateEl, clear shadowRoot and overlays, set emptyCardEl text to "No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".", clear breadcrumbs and sizePillEl, and return
+
+        // hide emptyStateEl, renderBreadcrumbs(snapshot.breadcrumb || []), and call renderShadowPreview(snapshot)
+      }
+
+      // attach click delegation on shadowRoot: find closest [data-oi-id], prevent default navigation, and post { type: "select-element", line, col }
+      // attach click handlers: btnRefresh -> requestRefreshNow, autoToggle -> update autoEnabled (and trigger refresh when re-enabled), btnHighlight -> post { type: "set-isolate", enabled: false }, btnIsolate -> post { type: "set-isolate", enabled: true }
+      // attach scroll listener on stageEl and ResizeObserver on stageEl calling updateOverlayGeometry
+      // wire window.openidea.onMessage(handleSnapshot)
+      // if window.openidea.document && typeof window.openidea.document.onChange === "function"
+        // subscribe onChange -> scheduleAutoRefresh so split custom editor updates live as you type
+      // post { type: "ready" } immediately on initialization (or DOMContentLoaded) to hydrate initial snapshot
+    })();
+  </script>
+</body>
+</html>

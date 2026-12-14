@@ -623,10 +623,13 @@ fn find_tag_close(source: &str, start: usize) -> usize {
 }
 
 fn find_closing_raw_tag(source: &str, from: usize, close_tag: &str) -> Option<(usize, usize)> {
-    let lower = source[from..].to_ascii_lowercase();
-    let rel = lower.find(close_tag)?;
-    let start = from + rel;
-    Some((start, start + close_tag.len()))
+    // <~>
+    // Scans for a closing raw tag (such as </script> or </style>) case-insensitively
+    // without allocating a lowercased copy of the remaining file, avoiding O(N^2) fuel
+    // spikes on large HTML/JS documents.
+    // <~>
+    // scan bytes in source[from..] using a sliding window of close_tag.len() with eq_ignore_ascii_case
+    // return Some((start, start + close_tag.len())) on first match, else None
 }
 
 fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
@@ -649,6 +652,12 @@ fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
         {
             i += 1;
         }
+        // <~>
+        // Fixes the infinite-loop crash when an unquoted '/' appears inside a tag's
+        // attribute slice: guarantees i advances on every iteration.
+        // <~>
+        // if i == name_start and bytes[i] == b'/' (stray slash inside attributes)
+        // advance i += 1 and continue so the outer loop never stalls forever
         let name = &attrs[name_start..i];
 
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -778,5 +787,10 @@ mod tests {
         assert!(!parsed.annotated_html.contains("alert(1)"));
         assert!(!parsed.annotated_html.contains("<script"));
         assert_eq!(parsed.stylesheet_hrefs, vec!["style.css"]);
+    }
+
+    #[test]
+    fn extract_attr_terminates_on_unquoted_slash_in_tag() {
+        // verify parse_and_annotate and parse_html_fragment_at_offset terminate cleanly on `<div a/b class="ok">Hi</div>` and `<div / id="x">Hi</div>` without looping
     }
 }
