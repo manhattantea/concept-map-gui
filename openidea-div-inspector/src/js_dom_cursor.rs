@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::html_cursor::{
-    ElementSpan, ParsedPreview, build_line_starts, byte_to_line_col, format_tag_label, is_void_tag,
-    line_col_to_byte, parse_html_fragment_at_offset,
+    ElementSpan, ParsedPreview, build_line_starts, build_tree_nodes, byte_to_line_col,
+    format_tag_label, is_void_tag, line_col_to_byte, parse_html_fragment_at_offset,
 };
 
 // Bounds static JS extraction so large data modules do not exhaust OpenIDEA's 5B WASM fuel budget.
@@ -53,34 +53,19 @@ struct JsParseState {
 pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) -> ParsedPreview {
     let line_starts = build_line_starts(source);
     let cursor_byte = line_col_to_byte(source, cursor_line, cursor_col);
-    let (raw_scope_start, raw_scope_end) = find_enclosing_scope(source, cursor_byte);
-    let (scope_start, scope_end) =
-        if raw_scope_end.saturating_sub(raw_scope_start) > MAX_JS_WHOLE_FILE_BYTES {
-            let mut clamped_start = cursor_byte
-                .saturating_sub(MAX_JS_WINDOW_HALF_BYTES)
-                .max(raw_scope_start);
-            while clamped_start > raw_scope_start && !source.is_char_boundary(clamped_start) {
-                clamped_start -= 1;
-            }
-            let mut clamped_end = cursor_byte
-                .saturating_add(MAX_JS_WINDOW_HALF_BYTES)
-                .min(raw_scope_end);
-            while clamped_end < raw_scope_end && !source.is_char_boundary(clamped_end) {
-                clamped_end += 1;
-            }
-            (clamped_start, clamped_end)
-        } else {
-            (raw_scope_start, raw_scope_end)
-        };
 
-    let mut state = extract_from_scope(source, &line_starts, scope_start, scope_end);
-    if state.nodes.is_empty()
-        && state.standalone_fragments.is_empty()
-        && (scope_start > 0 || scope_end < source.len())
-        && source.len() <= MAX_JS_WHOLE_FILE_BYTES
-    {
-        state = extract_from_scope(source, &line_starts, 0, source.len());
-    }
+    // <~>
+    // Scans all top-level scopes across files up to 128 KiB so the Div Inspector
+    // folder tree exposes every DOM subtree in the opened JS file instead of only
+    // the single function under the caret. Large files still clamp to a 64 KiB window
+    // around the cursor to stay within OpenIDEA's 5B WASM fuel budget.
+    // <~>
+    // if source.len() <= MAX_JS_WHOLE_FILE_BYTES
+    // call extract_from_all_scopes(source, &line_starts) so every function's DOM nodes appear in the folder tree
+    // else
+    // find enclosing scope around cursor_byte via find_enclosing_scope(source, cursor_byte)
+    // clamp scope range to [cursor_byte - MAX_JS_WINDOW_HALF_BYTES .. cursor_byte + MAX_JS_WINDOW_HALF_BYTES] on UTF-8 char boundaries
+    // call extract_from_scope(source, &line_starts, scope_start, scope_end)
 
     if state.nodes.is_empty() && state.standalone_fragments.is_empty() {
         return ParsedPreview {
@@ -90,6 +75,7 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
             active_id: None,
             breadcrumb: Vec::new(),
             active_tag_summary: "No DOM elements found in this JS file".to_string(),
+            tree: Vec::new(),
         };
     }
 
@@ -149,6 +135,11 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
         None => "No DOM element under caret".to_string(),
     };
 
+    // <~>
+    // Attaches the flat folder-tree representation of all extracted JS DOM nodes
+    // and inline HTML fragments so the webview can browse them hierarchically.
+    // <~>
+    // call build_tree_nodes(&spans) to produce the ordered tree vector
     ParsedPreview {
         annotated_html,
         inline_css: String::new(),
@@ -156,7 +147,27 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
         active_id,
         breadcrumb,
         active_tag_summary,
+        // tree: built tree vector
     }
+}
+
+// <~>
+// Walks top-level brace blocks across a bounded JS file and extracts DOM nodes
+// into one shared JsParseState while clearing var_to_node between top-level
+// scopes so identical local variable names in separate functions never collide.
+// <~>
+fn extract_from_all_scopes(source: &str, line_starts: &[usize]) -> JsParseState {
+    // initialize empty JsParseState
+    // collect non-overlapping top-level segments (top-level code outside braces + each depth-0 `{ ... }` block)
+    // skip comments, string literals, and regex literals using skip_js_comment_or_string and skip_js_regex_literal
+    for segment in segments {
+        // if state.nodes.len() >= MAX_JS_NODES and state.standalone_fragments.len() >= MAX_STANDALONE_FRAGMENTS
+        // break early to stay within the WASM fuel budget
+        // clear state.var_to_node before each top-level brace scope so local vars like `const el` stay isolated per function
+        // scan statements in segment via scan_scope_statements(source, seg_start, seg_end)
+        // run try_parse_create_element, try_parse_append_call, try_parse_node_mutation, and collect_standalone_html_literals into state
+    }
+    // return combined JsParseState
 }
 
 fn find_enclosing_scope(source: &str, cursor_byte: usize) -> (usize, usize) {
@@ -1484,5 +1495,14 @@ function renderSafe(text) {
         let parsed_large = parse_and_annotate_js(&large_js, last_line, 2);
         assert_eq!(parsed_large.active_id, None);
         assert!(parsed_large.annotated_html.is_empty());
+    }
+
+    #[test]
+    fn extracts_all_functions_into_tree_without_cross_scope_var_collisions() {
+        // build JS source with two functions that both declare `const el = document.createElement("div")` and append a child
+        // place caret inside the second function
+        // assert parsed.tree contains roots and children from both functions (4 nodes total)
+        // assert child from function 2 attaches to function 2's root, not function 1's root
+        // assert active_id points to the element under the caret in function 2
     }
 }

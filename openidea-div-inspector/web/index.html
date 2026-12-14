@@ -63,6 +63,7 @@
       border-radius: 4px;
       color: var(--openidea-fg-muted, #94a3b8);
       background: rgba(148, 163, 184, 0.12);
+      /* make breadcrumb chips clickable buttons with pointer cursor and subtle hover border */
     }
 
     .crumb.active {
@@ -154,6 +155,24 @@
       color: #f8fafc;
     }
 
+    /* <~>
+    Styles the responsive split workspace containing the folder-style DOM element
+    tree pane, draggable resizer bar, and live preview stage. Switches from left/right
+    split to top/bottom stack when the tool window is narrower than 560px.
+    <~> */
+    /* define .workspace as flex container filling remaining height below 36px header (flex: 1, min-height: 0, display: flex, flex-direction: row) */
+    /* define .workspace.stacked with flex-direction: column for narrow tool windows (< 560px) */
+    /* define .tree-pane with default 240px width (min 160px, max 55% in horizontal split; default 38% height, min 110px, max 65% when stacked), elevated dark bg, border-right (or border-bottom when stacked), flex-column layout */
+    /* define .tree-pane.collapsed with display: none so the Tree toggle expands preview to 100% */
+    /* define .tree-toolbar (28px height, flex row, 4px gap, 4px 6px padding, bottom border) holding #tree-filter input (flex: 1, 20px height, 11px font), compact "Expand" and "Collapse" buttons, and muted #tree-count pill */
+    /* define .tree-file-row pinned above the scroll list (24px height, bold 11px monospace file name + muted element badge) */
+    /* define .tree-list (flex: 1, min-height: 0, overflow: auto, padding: 4px 0, outline: none for keyboard navigation) */
+    /* define .tree-row (22px height, flex row, align-items center, 11px monospace, indent driven by depth * 14px + 6px, hover bg rgba(148,163,184,0.10), active bg rgba(56,189,248,0.18) with #38bdf8 left 2px accent) */
+    /* define .tree-chevron (16x16px inline-flex centered clickable toggle for folder rows; invisible spacer on leaf rows), .tree-icon (14px folder/leaf glyph), .tree-label (flex: 1, ellipsis overflow), .tree-line (muted right-aligned L<n> badge) */
+    /* define .tree-empty (centered muted message inside tree pane when filter matches 0 nodes) */
+    /* define .splitter (4px wide col-resize handle in horizontal layout; 4px tall row-resize handle in stacked layout; highlights #38bdf8 on hover or active drag) */
+    /* define .btn-tree.active with #0284c7 accent border/fill matching active toggle state */
+
     .stage {
       flex: 1;
       min-height: 0;
@@ -236,10 +255,16 @@
   </style>
 </head>
 <body>
+  <!-- <~>
+  Div Inspector tool window layout: 36px top header with clickable breadcrumbs and
+  view controls, above a responsive split workspace pairing the collapsible DOM
+  folder explorer with the ShadowRoot live preview stage.
+  <~> -->
   <div class="shell">
     <header class="header">
       <div id="breadcrumbs" class="breadcrumbs"></div>
       <div class="controls">
+        <!-- add "Tree" toggle button (#btn-tree, active by default) to show/hide the DOM folder pane -->
         <button id="btn-refresh" type="button" title="Refresh preview">Refresh</button>
         <label class="toggle-label" title="Automatically refresh preview as you type">
           <input id="toggle-auto" type="checkbox" checked />
@@ -252,6 +277,12 @@
         </div>
       </div>
     </header>
+    <!-- wrap aside#tree-pane, div#splitter, and main#stage inside div#workspace.workspace -->
+      <!-- aside#tree-pane.tree-pane: -->
+        <!-- div.tree-toolbar: input#tree-filter ("Filter #id, .class, tag..."), button#btn-expand-all ("+"), button#btn-collapse-all ("−"), span#tree-count -->
+        <!-- div#tree-file-row.tree-file-row showing opened file icon + fileName -->
+        <!-- div#tree-list.tree-list (role="tree", tabindex="0") holding rendered folder/element rows -->
+      <!-- div#splitter.splitter (role="separator", aria-label="Resize element tree") -->
     <main id="stage" class="stage">
       <div id="stage-host"></div>
       <div id="dim-layer" class="oi-dim-layer"></div>
@@ -275,6 +306,7 @@
       const activeBadgeEl = document.getElementById("active-badge");
       const emptyStateEl = document.getElementById("empty-state");
       const emptyCardEl = document.getElementById("empty-card");
+      // grab DOM refs for workspaceEl, treePaneEl, splitterEl, btnTree, treeFilterEl, btnExpandAll, btnCollapseAll, treeCountEl, treeFileRowEl, treeListEl
 
       // Isolate preview styles inside a ShadowRoot without violating OpenIDEA's frame-src 'none' CSP.
       const shadowRoot = stageHostEl.attachShadow({ mode: "open" });
@@ -285,6 +317,21 @@
       let debounceTimer = null;
       let inFlight = false;
       let pendingRefresh = false;
+
+      // <~>
+      // Tracks folder-tree state (indexed nodes, expanded folder ids, active selection,
+      // filter query, split-pane visibility/sizing) and cached preview markup so selecting
+      // elements in the tree updates the preview instantaneously without flicker.
+      // <~>
+      // state variables:
+      //   treeVisible (default true)
+      //   treeNodes (array from snapshot.tree), treeById (Map id -> node), childrenByParent (Map parentId|null -> node[])
+      //   expandedIds (Set of expanded folder node ids), lastFilePath (string for detecting file switches)
+      //   selectedId (currently previewed element id, number|null)
+      //   filterQuery (trimmed lowercase string), visibleOrder (array of currently rendered node ids for ArrowUp/ArrowDown)
+      //   renderedHtmlKey / renderedCssKey / renderedIsolateKey (avoid full shadowRoot.innerHTML rebuild when markup is unchanged)
+      //   pendingTreeSelect ({ id, expiresAt } to ignore stale same-line caret echo for 500ms after tree click)
+      //   treeSizePx (horizontal width, default 240, clamped 160..55% of workspace) and treeHeightPx (stacked height, default 180, clamped 110..65% of workspace)
 
       function postToHost(payload) {
         if (window.openidea && typeof window.openidea.postMessage === "function") {
@@ -475,24 +522,112 @@
         return doc.body.innerHTML;
       }
 
-      function renderBreadcrumbs(items) {
-        breadcrumbsEl.textContent = "";
-        if (!Array.isArray(items) || items.length === 0) {
-          return;
-        }
-        items.forEach(function (label, idx) {
-          if (idx > 0) {
-            const sep = document.createElement("span");
-            sep.className = "crumb-sep";
-            sep.textContent = "›";
-            breadcrumbsEl.appendChild(sep);
-          }
-          const chip = document.createElement("span");
-          chip.className = idx === items.length - 1 ? "crumb active" : "crumb";
-          chip.textContent = String(label);
-          breadcrumbsEl.appendChild(chip);
-        });
-        breadcrumbsEl.scrollLeft = breadcrumbsEl.scrollWidth;
+      // <~>
+      // Renders clickable ancestor breadcrumb chips for the currently selected node so
+      // users can climb up parent containers straight from the header bar.
+      // <~>
+      function renderBreadcrumbs(items, ancestorIds) {
+        // clear breadcrumbsEl
+        // if items is empty, return
+        // for each item at idx in items
+          // append "›" separator when idx > 0
+          // create button.crumb (with .active on last chip) labeled with item text
+          // if ancestorIds[idx] is defined, bind click to selectNodeById(ancestorIds[idx], true, true)
+          // append button to breadcrumbsEl
+        // scroll breadcrumbsEl to far right so deepest active element stays visible
+      }
+
+      // <~>
+      // Indexes snapshot.tree into parent/child lookup maps, resets default expansion
+      // (depth <= 2 plus active ancestor chain) on file switch, and preserves manual
+      // folder expand/collapse state across same-file refreshes.
+      // <~>
+      function indexTreeFromSnapshot(snapshot) {
+        // populate treeNodes, treeById, and childrenByParent (keyed by parentId ?? null) from snapshot.tree
+        // compute fileChanged by comparing (snapshot.filePath || snapshot.fileName) with lastFilePath
+        // if fileChanged
+          // update lastFilePath and clear expandedIds
+          // expand every container node with depth <= 2 (folder defaults open at top levels, collapsed deeper)
+        // else
+          // prune any id in expandedIds no longer present in treeById
+        // update treeFileRowEl with opened file name (snapshot.fileName || "Untitled")
+        // update treeCountEl with "<N> elements"
+      }
+
+      // <~>
+      // Expands every ancestor folder of nodeId so programmatically or caret-selected
+      // sub-elements are always visible in the folder tree.
+      // <~>
+      function expandAncestorsOf(nodeId) {
+        // walk parentId links from nodeId up to root (guarded by visited Set to prevent cycles)
+        // add each ancestor id to expandedIds
+      }
+
+      // <~>
+      // Computes the visible folder-tree rows (applying filterQuery while retaining
+      // ancestor folder context for matches) and renders indented rows into treeListEl.
+      // <~>
+      function renderTree() {
+        // reset visibleOrder array and clear treeListEl
+        // if filterQuery is non-empty
+          // collect matching node ids (case-insensitive substring match on label or "l<line+1>")
+          // collect ancestor ids of every match into includedIds Set so folder paths stay intact
+        // recursive depth-first walk starting from root children (parentKey = null, depth = 0):
+          // skip node if filterQuery is active and node.id is not in includedIds
+          // push node.id to visibleOrder
+          // render div.tree-row (role="treeitem", data-tree-id, aria-expanded for folders, aria-selected for selectedId)
+          // indent row by (depth * 14 + 6)px
+          // if node.hasChildren
+            // render clickable chevron ("▾" when expanded or filtering, "▸" when collapsed) and folder icon
+          // else
+            // render aligned spacer and leaf tag icon
+          // render node.label and right-aligned muted "L<node.line + 1>"
+          // recurse into childrenByParent.get(node.id) when expandedIds.has(node.id) or filterQuery is non-empty
+        // if visibleOrder is empty and treeNodes is non-empty
+          // render muted .tree-empty message: 'No elements match "<filterQuery>"'
+        // if selectedId is rendered, scroll its row into view with block: "nearest"
+      }
+
+      // <~>
+      // Switches active preview selection to nodeId without rebuilding shadowRoot HTML
+      // when markup is unchanged, updates breadcrumbs and tree highlight, and optionally
+      // jumps the OpenIDEA text editor to that element's line and column.
+      // <~>
+      function selectNodeById(nodeId, jumpEditor, scrollPreview) {
+        // set selectedId = nodeId (or null when missing)
+        // build ancestor labels and ancestor ids by walking treeById parentId links
+        // call renderBreadcrumbs(ancestorLabels, ancestorIds)
+        // call applyActiveSelectionToShadow(selectedId, Boolean(currentSnapshot && currentSnapshot.isolateMode), scrollPreview)
+        // update active highlight class on .tree-row elements (or re-render tree if ancestors needed expansion)
+        // if jumpEditor is true and node exists in treeById
+          // record pendingTreeSelect = { id: node.id, expiresAt: Date.now() + 500 } so same-line caret echo does not overwrite selection
+          // postToHost({ type: "select-element", line: node.line, col: node.col })
+      }
+
+      // <~>
+      // Applies active outline, isolate dimming, and optional scrollIntoView directly
+      // on existing ShadowRoot nodes so switching elements across the folder tree is
+      // instant with zero DOM rebuild flicker.
+      // <~>
+      function applyActiveSelectionToShadow(nodeId, isolated, scrollPreview) {
+        // remove [data-oi-active] and [data-oi-isolated-dim] from all existing elements in shadowRoot
+        // look up activeEl = shadowRoot.querySelector('[data-oi-id="' + escapedId + '"]') when nodeId != null
+        // if activeEl exists
+          // set activeEl data-oi-active="true"
+          // if isolated, call applyIsolateDimming(shadowRoot, activeEl)
+          // if scrollPreview, scroll activeEl into view ({ behavior: "smooth", block: "nearest", inline: "nearest" })
+        // schedule requestAnimationFrame(updateOverlayGeometry)
+      }
+
+      // <~>
+      // Toggles between horizontal side-by-side split (>= 560px) and vertical top/bottom
+      // stack (< 560px) as the user resizes the OpenIDEA Div Inspector tool window.
+      // <~>
+      function updateWorkspaceLayout() {
+        // check workspaceEl.clientWidth < 560 -> stacked mode
+        // toggle .stacked class on workspaceEl
+        // apply clamped flex-basis on treePaneEl (treeHeightPx when stacked, treeSizePx when side-by-side)
+        // call updateOverlayGeometry() after layout adjusts
       }
 
       function setModeButtons(isolateMode) {
@@ -530,12 +665,10 @@
         const relTop = rect.top - stageRect.top + stageEl.scrollTop;
         const relLeft = rect.left - stageRect.left + stageEl.scrollLeft;
 
-        const crumbs = currentSnapshot && Array.isArray(currentSnapshot.breadcrumb)
-          ? currentSnapshot.breadcrumb
-          : [];
-        const badgeLabel = crumbs.length > 0
-          ? String(crumbs[crumbs.length - 1])
-          : activeEl.tagName.toLowerCase();
+        const badgeLabel =
+          selectedId !== null && treeById.has(selectedId)
+            ? treeById.get(selectedId).label
+            : activeEl.tagName.toLowerCase();
         activeBadgeEl.textContent = badgeLabel;
         activeBadgeEl.style.top = Math.max(stageEl.scrollTop + 4, relTop - 20) + "px";
         activeBadgeEl.style.left = Math.max(stageEl.scrollLeft + 4, relLeft) + "px";
@@ -582,54 +715,36 @@
         });
       }
 
-      function renderShadowPreview(snapshot) {
+      // <~>
+      // Rebuilds ShadowRoot markup only when annotatedHtml, inlineCss, or isolateMode
+      // changed, then delegates active-element highlighting to applyActiveSelectionToShadow.
+      // <~>
+      function renderShadowPreview(snapshot, targetId) {
         const prevScrollTop = stageEl.scrollTop;
         const prevScrollLeft = stageEl.scrollLeft;
         const isolated = Boolean(snapshot.isolateMode);
+        const rawHtml = snapshot.annotatedHtml || "";
+        const rawCss = snapshot.inlineCss || "";
 
-        const inspectorCss = [
-          ".oi-preview-body { display: block; min-height: 100%; position: relative;" +
-            (isolated ? " background: transparent !important;" : "") +
-            " }",
-          "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }",
-          isolated ? "[data-oi-isolated-dim='true'] { opacity: 0.06 !important; }" : ""
-        ].join("\n");
-
-        const scopedCss = scopeCssForShadow(snapshot.inlineCss || "");
-        const safeHtml = sanitizePreviewHtml(snapshot.annotatedHtml || "");
-
-        shadowRoot.innerHTML =
-          "<style>" + scopedCss + "</style>" +
-          "<style>" + inspectorCss + "</style>" +
-          '<div class="oi-preview-body">' + safeHtml + "</div>";
-
-        activeEl = null;
-        if (snapshot.activeId !== null && snapshot.activeId !== undefined) {
-          const escapedId = String(snapshot.activeId).replace(/["\\]/g, "\\$&");
-          activeEl = shadowRoot.querySelector('[data-oi-id="' + escapedId + '"]');
-        }
-
-        if (activeEl) {
-          activeEl.setAttribute("data-oi-active", "true");
-          if (isolated) {
-            applyIsolateDimming(shadowRoot, activeEl);
-          }
-          activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
-        } else {
-          stageEl.scrollTop = prevScrollTop;
-          stageEl.scrollLeft = prevScrollLeft;
-        }
-
-        requestAnimationFrame(updateOverlayGeometry);
+        // if rawHtml !== renderedHtmlKey || rawCss !== renderedCssKey || isolated !== renderedIsolateKey
+          // rebuild shadowRoot.innerHTML with scopeCssForShadow(rawCss), inspectorCss, and sanitizePreviewHtml(rawHtml)
+          // update renderedHtmlKey, renderedCssKey, renderedIsolateKey
+        // call applyActiveSelectionToShadow(targetId, isolated, targetId !== null && targetId !== undefined)
+        // if activeEl is null, restore prevScrollTop and prevScrollLeft
       }
 
       function clearPreviewAndOverlays() {
         shadowRoot.innerHTML = "";
+        renderedHtmlKey = null;
+        renderedCssKey = null;
+        renderedIsolateKey = null;
         activeEl = null;
+        selectedId = null;
         dimLayerEl.textContent = "";
         activeBadgeEl.classList.add("hidden");
         breadcrumbsEl.textContent = "";
         sizePillEl.textContent = "";
+        // clear treeNodes, treeById, childrenByParent, treeListEl, treeCountEl, and reset treeFileRowEl
       }
 
       function handleSnapshot(raw) {
@@ -668,8 +783,18 @@
         }
 
         emptyStateEl.classList.add("hidden");
-        renderBreadcrumbs(snapshot.breadcrumb || []);
-        renderShadowPreview(snapshot);
+
+        // <~>
+        // Updates the DOM folder tree, reconciles any recent tree-click selection against
+        // OpenIDEA's caret echo, expands ancestors of the active node, and refreshes the preview.
+        // <~>
+        // call indexTreeFromSnapshot(snapshot)
+        // choose resolvedId: if pendingTreeSelect is still within 500ms and exists in treeById, keep pendingTreeSelect.id; otherwise use snapshot.activeId (or first root node id if null)
+        // set selectedId = resolvedId
+        // if selectedId != null, call expandAncestorsOf(selectedId)
+        // call renderTree()
+        // build ancestor labels + ids from treeById (falling back to snapshot.breadcrumb) and call renderBreadcrumbs(...)
+        // call renderShadowPreview(snapshot, selectedId)
       }
 
       shadowRoot.addEventListener("click", function (ev) {
@@ -679,12 +804,32 @@
           return;
         }
         ev.preventDefault();
-        const line = Number(target.getAttribute("data-oi-line"));
-        const col = Number(target.getAttribute("data-oi-col"));
-        if (Number.isFinite(line) && Number.isFinite(col)) {
-          postToHost({ type: "select-element", line: line, col: col });
-        }
+        // parse clicked data-oi-id; if present in treeById, expandAncestorsOf(id), renderTree(), and call selectNodeById(id, true, false)
+        // fallback when data-oi-id is not in treeById: postToHost({ type: "select-element", line, col })
       });
+
+      // <~>
+      // Wires folder-tree interactions (click to select, chevron/double-click to toggle,
+      // filter input, expand/collapse all, keyboard navigation, Tree button toggle, and
+      // pointer-drag resizing on the splitter bar).
+      // <~>
+      // bind click on treeListEl (event delegation):
+        // if click hit .tree-chevron -> toggle node id in expandedIds and call renderTree() without changing selection
+        // else if click hit .tree-row -> call selectNodeById(rowId, true, true)
+      // bind dblclick on treeListEl:
+        // if row hasChildren -> toggle node id in expandedIds and call renderTree()
+      // bind keydown on treeListEl:
+        // ArrowDown / ArrowUp -> move selectedId to next/previous id in visibleOrder and call selectNodeById(nextId, false, true)
+        // ArrowRight -> if selected folder is collapsed, expand it; else move to its first child
+        // ArrowLeft -> if selected folder is expanded, collapse it; else move to its parentId
+        // Enter -> jump editor to selectedId via selectNodeById(selectedId, true, true)
+      // bind input on treeFilterEl -> update filterQuery (trimmed lowercase) and call renderTree()
+      // bind click on btnExpandAll -> add every node with hasChildren to expandedIds and call renderTree()
+      // bind click on btnCollapseAll -> clear expandedIds (keeping selectedId ancestors collapsed unless user expands) and call renderTree()
+      // bind click on btnTree -> toggle treeVisible, toggle .collapsed on treePaneEl and .hidden on splitterEl, update btnTree .active class, and call updateOverlayGeometry()
+      // bind pointerdown / pointermove / pointerup on splitterEl:
+        // drag horizontally (clamped 160px..55% of workspace width) when side-by-side, or vertically (clamped 110px..65% of workspace height) when stacked
+        // call updateWorkspaceLayout() during drag so preview overlay stays aligned
 
       btnRefresh.addEventListener("click", function () {
         requestRefreshNow();
@@ -707,10 +852,15 @@
 
       stageEl.addEventListener("scroll", updateOverlayGeometry, { passive: true });
       if (typeof ResizeObserver === "function") {
-        const ro = new ResizeObserver(updateOverlayGeometry);
+        const ro = new ResizeObserver(function () {
+          // call updateWorkspaceLayout() and updateOverlayGeometry() on workspace/stage resize
+        });
         ro.observe(stageEl);
+        // also observe workspaceEl when ResizeObserver is available
       } else {
-        window.addEventListener("resize", updateOverlayGeometry);
+        window.addEventListener("resize", function () {
+          // call updateWorkspaceLayout() and updateOverlayGeometry()
+        });
       }
 
       if (window.openidea && typeof window.openidea.onMessage === "function") {

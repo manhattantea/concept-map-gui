@@ -1,3 +1,5 @@
+use serde::Serialize;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ElementSpan {
     pub id: usize,
@@ -11,6 +13,22 @@ pub struct ElementSpan {
     pub parent_id: Option<usize>,
 }
 
+// <~>
+// Flat parent-linked tree record serialized to the Div Inspector webview so the
+// folder-style element explorer can build nested rows without re-parsing HTML.
+// <~>
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeNode {
+    pub id: usize,
+    pub parent_id: Option<usize>,
+    pub label: String,
+    pub tag: String,
+    pub line: u32,
+    pub col: u32,
+    pub has_children: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedPreview {
     pub annotated_html: String,
@@ -19,6 +37,7 @@ pub struct ParsedPreview {
     pub active_id: Option<usize>,
     pub breadcrumb: Vec<String>,
     pub active_tag_summary: String,
+    pub tree: Vec<TreeNode>,
 }
 
 pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> ParsedPreview {
@@ -237,6 +256,12 @@ pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> Pa
         None => "No element under caret".to_string(),
     };
 
+    // <~>
+    // Converts the parsed element spans into the flat folder-tree payload sent to the
+    // Div Inspector webview alongside the annotated HTML preview.
+    // <~>
+    // call build_tree_nodes(&spans) to produce ordered TreeNode records with has_children flags
+    // return ParsedPreview including the built tree vector
     ParsedPreview {
         annotated_html,
         inline_css,
@@ -244,7 +269,28 @@ pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> Pa
         active_id,
         breadcrumb,
         active_tag_summary,
+        // tree: built tree vector
     }
+}
+
+// <~>
+// Converts extracted ElementSpan records from either HTML or JS parsing into
+// display-ready TreeNode entries for the Div Inspector folder tree, preserving
+// source order and marking parent containers with has_children.
+// <~>
+pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
+    // allocate a HashSet (or boolean lookup table keyed by span id) of parent ids for O(n) child checks
+    // for each span in spans
+    // if span.parent_id is Some(pid)
+    // record pid as having at least one child
+
+    // allocate output Vec<TreeNode> with capacity spans.len()
+    for span in spans {
+        // format display label via format_tag_label(span)
+        // set has_children true when span.id is present in the parent id set
+        // push TreeNode with id, parent_id, label, tag, line = open_line, col = open_col, has_children
+    }
+    // return output Vec<TreeNode>
 }
 
 pub(crate) fn parse_html_fragment_at_offset(
@@ -828,5 +874,14 @@ mod tests {
         );
         assert_eq!(bare_spans.len(), 1);
         assert_eq!(bare_spans[0].id_attr.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn builds_parent_child_tree_nodes_with_folder_flags() {
+        // parse nested HTML containing container elements (section, div) and leaf elements (span, img)
+        // assert parsed.tree length equals 4 in source order
+        // assert root section has parent_id None and has_children true
+        // assert nested div has parent_id Some(0) and has_children true
+        // assert leaf span and self-closing img have has_children false and accurate 0-based line/col
     }
 }
