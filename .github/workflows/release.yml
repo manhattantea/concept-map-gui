@@ -1,0 +1,37 @@
+# <~>
+# Builds and publishes the minimal-click Windows release artifacts to GitHub Releases:
+# concept-map-studio.exe (Go single binary with embedded web/ UI) and
+# concept-map-sample.zip (packaged data-indexing-concept-map/ folder).
+# Triggers on version tags (v*) or manual workflow_dispatch from the Actions tab.
+# <~>
+name: Release Concept Map Studio
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # step 1: checkout repository with actions/checkout@v4
+      # step 2: setup Go toolchain (go-version-file: go.mod) with actions/setup-go@v5
+      # step 3: run go test ./... to verify parser, tree builder, and loader before packaging
+      # step 4: cross-compile Windows executable:
+      #   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
+      # step 5: package data-indexing-concept-map/ into dist/concept-map-sample.zip using zip -r (excluding hidden/cache files)
+      # step 6: resolve release tag (GITHUB_REF_NAME for tag push, or inputs.tag for workflow_dispatch)
+      # step 7: publish GitHub Release via softprops/action-gh-release@v2 attaching:
+      #   - dist/concept-map-studio.exe
+      #   - dist/concept-map-sample.zip
+      #   with concise release notes explaining 1-click usage (download .exe, optionally drop concept-map-sample.zip next to it or onto the window)

@@ -1303,3 +1303,12 @@ select {
     background: var(--surface-bg);
   }
 }
+
+/* <~>
+Styles the Open Map dropdown menu, full-window drag-and-drop overlay, and
+empty-state upload CTA buttons using the existing dark/paper CSS custom properties.
+<~> */
+/* style .open-map-wrap (position relative) and .open-map-dropdown matching .view-menu-dropdown above panes (z-index 60) */
+/* style .drop-overlay as fixed full-viewport backdrop (inset 0, z-index 1000, translucent dark scrim, centered flex) */
+/* style .drop-overlay-card with 2px dashed var(--accent) border, rounded 14px corners, surface-bg fill, 36px 48px padding */
+/* style .reader-empty-actions as centered flex row with 10px gap and primary accent button styling */

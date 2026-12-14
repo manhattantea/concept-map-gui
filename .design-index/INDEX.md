@@ -1,2 +1,4 @@
 - concept-map-gui | concept map visualizer, python imgui, imgui-bundle, dockable windows, locked-root prerequisite tree, outermost basics layering, json concept cards, sidebar file browser, tier sorting, longest-path tier, lesson reader, font settings, gear button, performance, d3d12, manual reload | app/
 - data-indexing-lessons | data indexing lessons, concept-map lessons, index branch, by-hand lessons, imgui_md markdown | data-indexing-concept-map/
+- release-launcher | release workflow, downloadable exe, go launcher, concept-map-sample.zip, modular js, auto-load maps, drag-and-drop zip | .github/workflows/
+- web-viewer | web viewer, html prototype, fast launch, android portable, movable panes, web/build.py, run-web.sh | web/
