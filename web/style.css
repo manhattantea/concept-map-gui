@@ -1304,11 +1304,83 @@ select {
   }
 }
 
-/* <~>
-Styles the Open Map dropdown menu, full-window drag-and-drop overlay, and
-empty-state upload CTA buttons using the existing dark/paper CSS custom properties.
-<~> */
-/* style .open-map-wrap (position relative) and .open-map-dropdown matching .view-menu-dropdown above panes (z-index 60) */
-/* style .drop-overlay as fixed full-viewport backdrop (inset 0, z-index 1000, translucent dark scrim, centered flex) */
-/* style .drop-overlay-card with 2px dashed var(--accent) border, rounded 14px corners, surface-bg fill, 36px 48px padding */
-/* style .reader-empty-actions as centered flex row with 10px gap and primary accent button styling */
+.open-map-wrap {
+  position: relative;
+}
+
+.open-map-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 190px;
+  z-index: 60;
+  background: var(--surface-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.open-map-dropdown[hidden] {
+  display: none;
+}
+
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(10, 11, 14, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drop-overlay[hidden] {
+  display: none;
+}
+
+.drop-overlay-card {
+  background: var(--surface-bg);
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  padding: 36px 48px;
+  text-align: center;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+}
+
+.drop-overlay-title {
+  font-size: 1.35em;
+  font-weight: 700;
+  color: var(--text-heading);
+  margin-bottom: 8px;
+}
+
+.drop-overlay-subtitle {
+  font-size: 0.95em;
+  color: var(--text-secondary);
+}
+
+.reader-empty-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chrome-btn.primary-btn {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chrome-btn.primary-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--paper-bg);
+}

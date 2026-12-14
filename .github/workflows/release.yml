@@ -1,9 +1,3 @@
-# <~>
-# Builds and publishes the minimal-click Windows release artifacts to GitHub Releases:
-# concept-map-studio.exe (Go single binary with embedded web/ UI) and
-# concept-map-sample.zip (packaged data-indexing-concept-map/ folder).
-# Triggers on version tags (v*) or manual workflow_dispatch from the Actions tab.
-# <~>
 name: Release Concept Map Studio
 
 on:
@@ -24,14 +18,51 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      # step 1: checkout repository with actions/checkout@v4
-      # step 2: setup Go toolchain (go-version-file: go.mod) with actions/setup-go@v5
-      # step 3: run go test ./... to verify parser, tree builder, and loader before packaging
-      # step 4: cross-compile Windows executable:
-      #   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
-      # step 5: package data-indexing-concept-map/ into dist/concept-map-sample.zip using zip -r (excluding hidden/cache files)
-      # step 6: resolve release tag (GITHUB_REF_NAME for tag push, or inputs.tag for workflow_dispatch)
-      # step 7: publish GitHub Release via softprops/action-gh-release@v2 attaching:
-      #   - dist/concept-map-studio.exe
-      #   - dist/concept-map-sample.zip
-      #   with concise release notes explaining 1-click usage (download .exe, optionally drop concept-map-sample.zip next to it or onto the window)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go tests
+        run: go test -v ./...
+
+      - name: Build Windows executable
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
+
+      - name: Package sample concept map
+        run: |
+          zip -r dist/concept-map-sample.zip data-indexing-concept-map \
+            -x "*/.*" "*/__pycache__/*" "*.pyc"
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: Concept Map Studio ${{ steps.tag.outputs.name }}
+          body: |
+            ## Quick Start (Windows)
+
+            1. Download **`concept-map-studio.exe`** (and optionally **`concept-map-sample.zip`**).
+            2. Place `concept-map-sample.zip` in the same folder as `concept-map-studio.exe` — or simply double-click `concept-map-studio.exe` and drag-and-drop any concept map `.zip` onto the browser window.
+            3. Use **Open Map ▾** in the top bar to load a `.zip`, pick an unzipped concept map folder, or reload maps from disk.
+          files: |
+            dist/concept-map-studio.exe
+            dist/concept-map-sample.zip

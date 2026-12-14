@@ -8,6 +8,7 @@ Map:
   - JSON & wire models -> models.go :: RawConceptCard, CompiledCard, LessonBlock, PrereqTreeGraph, MapBundle, BundlePayload
   - Lesson & tree compiler -> parser.go :: ParseLessonBlocks, ComputeTiersAndUsedBy, BuildPrereqTree, CompileMap
   - Disk/zip/upload loader -> loader.go :: DiscoverAndLoadDir, LoadFolder, LoadZipBytes, LoadUploadedJSONs
+  - Unit tests -> cmap_test.go :: TestParseLessonBlocks, TestCompileMapTiersAndHasse, TestLoadZipAndFolder
 - web/js/
   - Entry & map loader -> main.js :: applyBundle, init; loader.js :: fetchInitialBundle, uploadZipFile, uploadFolderFiles, wireMapLoaderControls
   - Split studio modules -> state.js, layout.js, browser.js, widgets.js, reader.js, tree.js

@@ -14,14 +14,17 @@
         <button id="view-menu-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">View &#9662;</button>
         <div id="view-menu-dropdown" class="view-menu-dropdown" hidden role="menu"></div>
       </div>
-      <!-- <~>
-      Adds the Open Map dropdown menu next to View in the top bar so users can load
-      a .zip archive, pick a concept-map folder, or reload maps next to the .exe.
-      Wired by web/js/loader.js.
-      <~> -->
-      <!-- add .open-map-wrap container with button #open-map-btn labeled "Open Map ▾" -->
-      <!-- add #open-map-dropdown menu with 3 menuitem buttons: #open-zip-btn ("Open .zip..."), #open-folder-btn ("Open Folder..."), #reload-maps-btn ("Reload Local Maps") -->
-      <!-- add hidden file inputs #zip-file-input (accept=".zip") and #folder-file-input (webkitdirectory multiple) -->
+      <div class="open-map-wrap">
+        <button id="open-map-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">Open Map &#9662;</button>
+        <div id="open-map-dropdown" class="open-map-dropdown" hidden role="menu">
+          <button id="open-zip-btn" class="view-menu-item" type="button" role="menuitem">Open .zip...</button>
+          <button id="open-folder-btn" class="view-menu-item" type="button" role="menuitem">Open Folder...</button>
+          <div class="view-menu-sep"></div>
+          <button id="reload-maps-btn" class="view-menu-item" type="button" role="menuitem">Reload Local Maps</button>
+        </div>
+        <input id="zip-file-input" type="file" accept=".zip" hidden>
+        <input id="folder-file-input" type="file" webkitdirectory multiple hidden>
+      </div>
     </div>
     <div class="top-bar-right">
       <button id="theme-toggle-btn" class="chrome-btn" type="button">Paper</button>
@@ -170,15 +173,13 @@
     <span id="status-text">Ready</span>
   </footer>
 
-  <!-- <~>
-  Full-window drag-and-drop overlay shown above all panes when dragging a .zip
-  file over the browser window. Toggled by web/js/loader.js.
-  <~> -->
-  <!-- add #drop-overlay (hidden by default) with centered dashed card: title "Drop Concept Map .zip" and subtitle "Release to load into Concept Map Studio" -->
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-overlay-card">
+      <div class="drop-overlay-title">Drop Concept Map .zip</div>
+      <div class="drop-overlay-subtitle">Release to load into Concept Map Studio</div>
+    </div>
+  </div>
 
-  <!-- switch from monolithic data.js + app.js scripts to native ES module entry point -->
-  <!-- replace script tags with: <script type="module" src="js/main.js"></script> -->
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

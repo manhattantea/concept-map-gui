@@ -1,9 +1,3 @@
-// <~>
-// Holds shared application constants, mutable studio state, DOM helpers, and
-// preference persistence/theme application. Extracted from the top section of
-// web/app.js so all sibling ES modules share one source of truth.
-// <~>
-
 export const STORAGE_KEY = "concept_map_studio_prefs_v1";
 export const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -44,6 +38,15 @@ export const DEFAULT_PREFS = {
 	useHasse: true,
 };
 
+export function cloneDefaultPrefs() {
+	return {
+		...DEFAULT_PREFS,
+		paneOrder: [...DEFAULT_PREFS.paneOrder],
+		paneVisible: { ...DEFAULT_PREFS.paneVisible },
+		paneWidths: { ...DEFAULT_PREFS.paneWidths },
+	};
+}
+
 export const state = {
 	maps: [],
 	activeMapIndex: 0,
@@ -62,35 +65,119 @@ export const state = {
 	panX: 0,
 	panY: 0,
 	zoom: 1.0,
-	prefs: null,
+	prefs: cloneDefaultPrefs(),
 };
 
 export const $ = (id) => document.getElementById(id);
 
-export function cloneDefaultPrefs() {
-	// move exact implementation from web/app.js :: cloneDefaultPrefs
-}
-
 export function escapeHtml(text) {
-	// move exact implementation from web/app.js :: escapeHtml
+	return String(text ?? "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
 }
 
 export function statusCode(card) {
-	// move exact implementation from web/app.js :: statusCode
+	if (card.is_external || card.status === "external_stub") return "X";
+	if (card.status === "edited") return "E";
+	if (card.status === "generated") return "G";
+	return "S";
 }
 
 export function truncateText(text, maxChars) {
-	// move exact implementation from web/app.js :: truncateText
+	if (!text || text.length <= maxChars) return text || "";
+	return `${text.slice(0, Math.max(1, maxChars - 1))}…`;
 }
 
 export function loadPrefs() {
-	// move exact implementation from web/app.js :: loadPrefs
+	try {
+		const raw = window.localStorage.getItem(STORAGE_KEY);
+		if (!raw) return;
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object") return;
+
+		const merged = {
+			...cloneDefaultPrefs(),
+			...parsed,
+			paneVisible: {
+				...DEFAULT_PREFS.paneVisible,
+				...(parsed.paneVisible || {}),
+			},
+			paneWidths: {
+				...DEFAULT_PREFS.paneWidths,
+				...(parsed.paneWidths || {}),
+			},
+		};
+
+		const validOrder =
+			Array.isArray(merged.paneOrder) &&
+			merged.paneOrder.length === 3 &&
+			["browser", "reader", "tree"].every((id) =>
+				merged.paneOrder.includes(id),
+			);
+		if (!validOrder) {
+			merged.paneOrder = [...DEFAULT_PREFS.paneOrder];
+		}
+
+		state.prefs = merged;
+	} catch {
+		state.prefs = cloneDefaultPrefs();
+	}
 }
 
 export function savePrefs() {
-	// move exact implementation from web/app.js :: savePrefs
+	try {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.prefs));
+	} catch {
+		// Ignore storage quota or private-mode restrictions.
+	}
 }
 
 export function applyThemeAndTypography() {
-	// move exact implementation from web/app.js :: applyThemeAndTypography
+	const root = document.documentElement;
+	const prefs = state.prefs;
+	root.dataset.theme = prefs.theme === "paper" ? "paper" : "dark";
+
+	root.style.setProperty(
+		"--ui-font",
+		UI_FONTS[prefs.uiFont] || UI_FONTS.system,
+	);
+	root.style.setProperty(
+		"--lesson-font",
+		LESSON_FONTS[prefs.lessonFont] || LESSON_FONTS.serif,
+	);
+	root.style.setProperty("--ui-size", `${prefs.uiSize}px`);
+	root.style.setProperty("--lesson-size", `${prefs.lessonSize}px`);
+	root.style.setProperty("--tree-size", `${prefs.treeSize}px`);
+	root.style.setProperty("--lesson-max-width", `${prefs.lessonMaxWidth}px`);
+
+	const themeBtn = $("theme-toggle-btn");
+	if (themeBtn) {
+		themeBtn.textContent = prefs.theme === "paper" ? "Dark" : "Paper";
+	}
+
+	const uiFontEl = $("pref-ui-font");
+	const lessonFontEl = $("pref-lesson-font");
+	const uiSizeEl = $("pref-ui-size");
+	const lessonSizeEl = $("pref-lesson-size");
+	const treeSizeEl = $("pref-tree-size");
+	const widthEl = $("pref-lesson-width");
+
+	if (uiFontEl) uiFontEl.value = prefs.uiFont;
+	if (lessonFontEl) lessonFontEl.value = prefs.lessonFont;
+	if (uiSizeEl) uiSizeEl.value = String(prefs.uiSize);
+	if (lessonSizeEl) lessonSizeEl.value = String(prefs.lessonSize);
+	if (treeSizeEl) treeSizeEl.value = String(prefs.treeSize);
+	if (widthEl) widthEl.value = String(prefs.lessonMaxWidth);
+
+	const valUi = $("val-ui-size");
+	const valLesson = $("val-lesson-size");
+	const valTree = $("val-tree-size");
+	const valWidth = $("val-lesson-width");
+	if (valUi) valUi.textContent = `${prefs.uiSize}px`;
+	if (valLesson) valLesson.textContent = `${prefs.lessonSize}px`;
+	if (valTree) valTree.textContent = `${prefs.treeSize}px`;
+	if (valWidth) valWidth.textContent = `${prefs.lessonMaxWidth}px`;
 }

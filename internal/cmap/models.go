@@ -1,8 +1,3 @@
-// <~>
-// Defines the raw concept card JSON input schema and the compiled JSON wire format
-// served by /api/data to the browser UI. Keeps field names identical to web/build.py
-// so all existing lesson widgets, tree graphs, and file browser filters work unchanged.
-// <~>
 package cmap
 
 type RawConceptCard struct {

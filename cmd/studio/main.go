@@ -1,14 +1,12 @@
-// <~>
-// Entry point for the single-binary Concept Map Studio launcher. Serves the web UI
-// (using a local web/ folder next to the exe when present, or the embedded web/ assets
-// otherwise), exposes /api/data, /api/upload, and /api/reload, and opens the default browser.
-// <~>
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -17,12 +15,18 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	webassets "concept-map-studio"
 	"concept-map-studio/internal/cmap"
+)
+
+const (
+	maxUploadBytes       int64 = 64 << 20 // 64 MiB upload cap
+	multipartMemoryBytes int64 = 32 << 20 // 32 MiB multipart form buffer
 )
 
 type ServerState struct {
@@ -32,131 +36,282 @@ type ServerState struct {
 	uploadedMaps []cmap.MapBundle
 }
 
-// <~>
-// Parses CLI flags, resolves the maps directory and web asset source (disk vs embedded),
-// starts the localhost HTTP server on an ephemeral port, opens the user's browser,
-// and waits for Ctrl+C to shut down cleanly.
-// <~>
 func main() {
-	// define CLI flags: --port (default 0), --web-dir (default ""), --maps-dir (default ""), --no-open (default false)
-	// resolve mapsDir: use --maps-dir if provided, else directory of os.Executable() (falling back to os.Getwd() when running under go run / temp build dir)
-	// resolve webFS and isDiskWeb via resolveWebFS(webDirFlag, mapsDir)
+	portFlag := flag.Int("port", 0, "Localhost HTTP port (0 selects an ephemeral port)")
+	webDirFlag := flag.String("web-dir", "", "Optional local web/ directory override")
+	mapsDirFlag := flag.String("maps-dir", "", "Directory to scan for concept map folders and .zip archives")
+	noOpenFlag := flag.Bool("no-open", false, "Do not automatically open the system browser")
+	flag.Parse()
 
-	// initialize ServerState with mapsDir and perform initial disk scan via state.reloadDiskMaps()
-	// register HTTP handlers on a new ServeMux:
-	//   GET  /api/data   -> handleGetData
-	//   POST /api/upload -> handleUpload (max 64 MiB multipart or raw zip body)
-	//   POST /api/reload -> handleReload
-	//   GET  /           -> static file server over webFS (with Cache-Control: no-store when isDiskWeb is true)
+	mapsDir := resolveMapsDir(*mapsDirFlag)
+	webFS, isDiskWeb, webLabel := resolveWebFS(*webDirFlag, mapsDir)
 
-	// bind TCP listener on "127.0.0.1:<port>" so the app is local-only by default
-	// print startup banner with local URL, web asset mode (local disk vs embedded), and loaded map count
-	// start http.Server in a background goroutine
-	// if --no-open is false
-	// call openBrowser(url)
-	// wait for SIGINT or SIGTERM, then call server.Shutdown with a 3 second timeout
+	state := &ServerState{mapsDir: mapsDir}
+	state.reloadDiskMaps()
 
-	_ = flag.Parse
-	_ = fmt.Println
-	_ = net.Listen
-	_ = os.Getwd
-	_ = signal.Notify
-	_ = syscall.SIGINT
-	_ = time.Second
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/data", state.handleGetData)
+	mux.HandleFunc("/api/upload", state.handleUpload)
+	mux.HandleFunc("/api/reload", state.handleReload)
+
+	fileServer := http.FileServer(http.FS(webFS))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isDiskWeb {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		fileServer.ServeHTTP(w, r)
+	}))
+
+	addr := fmt.Sprintf("127.0.0.1:%d", *portFlag)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to bind %s: %v\n", addr, err)
+		os.Exit(1)
+	}
+
+	url := fmt.Sprintf("http://%s/", ln.Addr().String())
+	payload := state.buildPayload()
+	webMode := "embedded"
+	if isDiskWeb {
+		webMode = fmt.Sprintf("local disk (%s)", webLabel)
+	}
+	fmt.Printf("Concept Map Studio running at %s\n", url)
+	fmt.Printf("  Web assets : %s\n", webMode)
+	fmt.Printf("  Maps folder: %s (%d map(s) loaded)\n", mapsDir, len(payload.Maps))
+	fmt.Printf("Press Ctrl+C to stop.\n")
+
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "Server error: %v\n", serveErr)
+		}
+	}()
+
+	if !*noOpenFlag {
+		openBrowser(url)
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
 }
 
-// <~>
-// Chooses whether to serve web/ from disk (live-editable mode) or from the binary's
-// embedded filesystem. Explicit --web-dir wins, then <mapsDir>/web/index.html, then embedded.
-// <~>
+func resolveMapsDir(explicit string) string {
+	if strings.TrimSpace(explicit) != "" {
+		abs, err := filepath.Abs(explicit)
+		if err == nil {
+			return abs
+		}
+		return explicit
+	}
+	exePath, err := os.Executable()
+	if err == nil {
+		exeDir := filepath.Dir(exePath)
+		tempDir := filepath.Clean(os.TempDir())
+		// Fall back to working directory when launched via `go run` from a temp build dir.
+		if !strings.HasPrefix(filepath.Clean(exeDir), tempDir) && !strings.Contains(exeDir, "go-build") {
+			return exeDir
+		}
+	}
+	cwd, err := os.Getwd()
+	if err == nil {
+		return cwd
+	}
+	return "."
+}
+
+func hasIndexHTML(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, "index.html"))
+	return err == nil && !info.IsDir()
+}
+
 func resolveWebFS(explicitWebDir string, mapsDir string) (fs.FS, bool, string) {
-	// if explicitWebDir is non-empty and contains index.html
-	// return os.DirFS(explicitWebDir), true, explicitWebDir
-	// check candidate := filepath.Join(mapsDir, "web")
-	// if candidate contains index.html
-	// return os.DirFS(candidate), true, candidate
-	// extract "web" subtree from webassets.FS via fs.Sub
-	// return embeddedSubFS, false, "embedded"
-	_ = webassets.FS
-	_ = filepath.Join
-	return nil, false, ""
+	if strings.TrimSpace(explicitWebDir) != "" && hasIndexHTML(explicitWebDir) {
+		return os.DirFS(explicitWebDir), true, explicitWebDir
+	}
+	candidate := filepath.Join(mapsDir, "web")
+	if hasIndexHTML(candidate) {
+		return os.DirFS(candidate), true, candidate
+	}
+	sub, err := fs.Sub(webassets.FS, "web")
+	if err != nil {
+		panic(fmt.Sprintf("embedded web assets missing: %v", err))
+	}
+	return sub, false, "embedded"
 }
 
-// <~>
-// Builds the JSON BundlePayload combining auto-discovered disk maps and any maps
-// uploaded via drag-and-drop or the Open button during the current session.
-// <~>
 func (s *ServerState) buildPayload() cmap.BundlePayload {
-	// acquire read lock on s.mu
-	// merge diskMaps and uploadedMaps (if an uploaded map shares a Name with a disk map, the uploaded copy wins)
-	// return BundlePayload{Version: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339), Maps: merged}
-	return cmap.BundlePayload{}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	uploadedByName := make(map[string]cmap.MapBundle, len(s.uploadedMaps))
+	for _, m := range s.uploadedMaps {
+		uploadedByName[m.Name] = m
+	}
+
+	merged := make([]cmap.MapBundle, 0, len(s.diskMaps)+len(s.uploadedMaps))
+	seen := make(map[string]bool, len(s.diskMaps)+len(s.uploadedMaps))
+	for _, m := range s.diskMaps {
+		if up, ok := uploadedByName[m.Name]; ok {
+			merged = append(merged, up)
+		} else {
+			merged = append(merged, m)
+		}
+		seen[m.Name] = true
+	}
+	for _, m := range s.uploadedMaps {
+		if !seen[m.Name] {
+			merged = append(merged, m)
+			seen[m.Name] = true
+		}
+	}
+
+	return cmap.BundlePayload{
+		Version:     1,
+		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Maps:        merged,
+	}
 }
 
-// <~>
-// Rescans s.mapsDir for concept map folders and .zip archives under a write lock.
-// <~>
 func (s *ServerState) reloadDiskMaps() {
-	// call cmap.DiscoverAndLoadDir(s.mapsDir) outside the lock
-	// acquire write lock on s.mu and replace s.diskMaps
+	loaded := cmap.DiscoverAndLoadDir(s.mapsDir)
+	s.mu.Lock()
+	s.diskMaps = loaded
+	s.mu.Unlock()
 }
 
-// <~>
-// Serves GET /api/data with the current compiled BundlePayload JSON.
-// <~>
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
 func (s *ServerState) handleGetData(w http.ResponseWriter, r *http.Request) {
-	// reject non-GET methods with 405 Method Not Allowed
-	// set Content-Type: application/json and Cache-Control: no-store
-	// encode s.buildPayload() as JSON to w
-	_ = json.NewEncoder
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildPayload())
 }
 
-// <~>
-// Handles POST /api/upload for both single .zip uploads and multi-file folder uploads
-// from the browser UI, compiles the map in memory, stores it in s.uploadedMaps,
-// and returns the updated BundlePayload JSON.
-// <~>
 func (s *ServerState) handleUpload(w http.ResponseWriter, r *http.Request) {
-	// reject non-POST methods with 405 Method Not Allowed
-	// wrap r.Body with http.MaxBytesReader capped at 64 MiB
-	// parse multipart form (32 MiB memory buffer)
-	// if a single ".zip" file field ("file") is present
-	// read zip bytes and call cmap.LoadZipBytes(filename, data)
-	// else if multiple JSON files ("files") are present
-	// read each file keyed by its relative path (from form field or filename)
-	// infer mapName from form field "mapName" or common root folder
-	// call cmap.LoadUploadedJSONs(mapName, fileMap)
-	// else
-	// return 400 Bad Request JSON error
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 
-	// if compilation returned an error
-	// return 400 Bad Request JSON error with message
-	// acquire write lock on s.mu, replace existing uploaded map with same Name or append new MapBundle
-	// return 200 OK JSON with { "bundle": s.buildPayload(), "selectedMapName": compiled.Name }
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("failed to parse upload: %v", err))
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+
+	var compiled cmap.MapBundle
+	var compileErr error
+
+	if file, header, err := r.FormFile("file"); err == nil {
+		defer file.Close()
+		data, readErr := io.ReadAll(file)
+		if readErr != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("failed to read zip file: %v", readErr))
+			return
+		}
+		compiled, compileErr = cmap.LoadZipBytes(header.Filename, data)
+	} else if r.MultipartForm != nil && len(r.MultipartForm.File["files"]) > 0 {
+		headers := r.MultipartForm.File["files"]
+		fileMap := make(map[string][]byte, len(headers))
+		inferredName := strings.TrimSpace(r.FormValue("mapName"))
+		for _, fh := range headers {
+			f, openErr := fh.Open()
+			if openErr != nil {
+				continue
+			}
+			data, readErr := io.ReadAll(f)
+			_ = f.Close()
+			if readErr != nil {
+				continue
+			}
+			relPath := strings.ReplaceAll(fh.Filename, "\\", "/")
+			fileMap[relPath] = data
+			if inferredName == "" {
+				parts := strings.Split(relPath, "/")
+				if len(parts) > 1 && parts[0] != "" {
+					inferredName = parts[0]
+				}
+			}
+		}
+		if inferredName == "" {
+			inferredName = "Uploaded Map"
+		}
+		compiled, compileErr = cmap.LoadUploadedJSONs(inferredName, fileMap)
+	} else {
+		writeJSONError(w, http.StatusBadRequest, "no zip or concept JSON files uploaded")
+		return
+	}
+
+	if compileErr != nil {
+		writeJSONError(w, http.StatusBadRequest, compileErr.Error())
+		return
+	}
+
+	s.mu.Lock()
+	replaced := false
+	for i := range s.uploadedMaps {
+		if s.uploadedMaps[i].Name == compiled.Name {
+			s.uploadedMaps[i] = compiled
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.uploadedMaps = append(s.uploadedMaps, compiled)
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"bundle":          s.buildPayload(),
+		"selectedMapName": compiled.Name,
+	})
 }
 
-// <~>
-// Handles POST /api/reload by rescanning s.mapsDir from disk and returning the fresh BundlePayload.
-// <~>
 func (s *ServerState) handleReload(w http.ResponseWriter, r *http.Request) {
-	// reject non-POST methods with 405 Method Not Allowed
-	// call s.reloadDiskMaps()
-	// return 200 OK JSON with s.buildPayload()
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	s.reloadDiskMaps()
+	writeJSON(w, http.StatusOK, s.buildPayload())
 }
 
-// <~>
-// Opens the local studio URL in the user's default system browser across Windows,
-// macOS, and Linux/WSL without blocking the HTTP server.
-// <~>
 func openBrowser(url string) {
-	// switch on runtime.GOOS
-	// if "windows"
-	// launch "rundll32 url.dll,FileProtocolHandler <url>" via exec.Command(...).Start()
-	// else if "darwin"
-	// launch "open <url>"
-	// else (Linux / WSL)
-	// if explorer.exe exists in PATH (WSL) -> launch "explorer.exe <url>"
-	// else if xdg-open exists in PATH -> launch "xdg-open <url>"
-	_ = runtime.GOOS
-	_ = exec.Command
+	switch runtime.GOOS {
+	case "windows":
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	case "darwin":
+		_ = exec.Command("open", url).Start()
+	default:
+		if _, err := exec.LookPath("explorer.exe"); err == nil {
+			_ = exec.Command("explorer.exe", url).Start()
+		} else if _, err := exec.LookPath("xdg-open"); err == nil {
+			_ = exec.Command("xdg-open", url).Start()
+		}
+	}
 }
