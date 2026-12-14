@@ -13,5 +13,163 @@
 	"prerequisites": [],
 	"composed_of": [],
 	"related": ["arithmetic", "byte", "offset", "file-id", "equality"],
-	"lesson": "An integer is a whole number with no fractional part (`..., -2, -1, 0, 1, 2, ...`), used to count discrete items, assign IDs, and pinpoint exact byte positions.\n\n### Why Storage and Indexing Rely on Integers\n\nSuppose a book catalog file holds `1,250` book records, each `64` bytes long. You cannot sit at record `3.5` or jump to byte `128.4`. Storage positions, record counts, and numeric [[file-id|file IDs]] change in indivisible whole steps.\n\nIntegers model discrete steps exactly. Unlike floating-point numbers, integers never round off or drift by tiny decimals when you add, subtract, or compare them for [[equality]].\n\n### Mathematical Integers vs Fixed-Width Stored Integers\n\nOn paper, integers go on forever in both directions. Inside a computer, every stored integer occupies a fixed number of [[byte|bytes]], which caps the smallest and largest value it can hold.\n\nAssume binary two's-complement encoding for signed values, which modern hardware uses universally.\n\n| Width | Bytes | Unsigned range (`uN`) | Signed range (`iN`) | Typical indexing use |\n| --- | --- | --- | --- | --- |\n| 8-bit | 1 | `0` to `255` | `-128` to `127` | Small flags, tiny lengths |\n| 16-bit | 2 | `0` to `65,535` | `-32,768` to `32,767` | Record lengths, small [[file-id|file IDs]] |\n| 32-bit | 4 | `0` to `4,294,967,295` | `-2,147,483,648` to `2,147,483,647` | Medium file IDs, small offsets (up to 4 GiB) |\n| 64-bit | 8 | `0` to `18,446,744,073,709,551,615` | `-9.22 * 10^18` to `9.22 * 10^18` | File [[offset|offsets]] in large files |\n\n**Choosing between unsigned and signed:** Use unsigned integers (`u16`, `u32`, `u64`) for quantities that can never be negative, such as file sizes and absolute byte [[offset|offsets]]. Use signed integers (`i32`, `i64`) only when a direction matters, such as jumping backward `-64` bytes from the current position.\n\n### Worked Example by Hand: Storing a 2-Byte Unsigned Integer\n\nSuppose book `BK-207` sits at byte offset `520` inside `books_01.dat`, and the index stores offsets in a 2-byte unsigned integer (`u16`, range `0` to `65,535`).\n\nBreak `520` into base-256 digits (one digit per byte, since each byte holds `256` values):\n\n1. Divide `520` by `256`: quotient is `2`, remainder is `520 - (2 * 256) = 520 - 512 = 8`.\n2. High byte (the `256`s place) is `2` (`0x02`).\n3. Low byte (the `1`s place) is `8` (`0x08`).\n4. Check by multiplying back: `(2 * 256) + 8 = 512 + 8 = 520`.\n\nOn disk, you must agree on byte order (**endianness**):\n\n- **Big-endian** (most significant byte first, like normal reading order): `0x02 0x08`.\n- **Little-endian** (least significant byte first, native to x86/ARM CPUs): `0x08 0x02`.\n\nNotice the silent failure if writer and reader disagree: writing `520` as big-endian `0x02 0x08` and reading it as little-endian gives `(8 * 256) + 2 = 2,050`, pointing to the wrong record without raising any error.\n\n### Overflow: What Happens Past the Maximum\n\nAssume a 2-byte unsigned integer (`u16`, max `65,535`) holds a file offset, and your catalog grows to byte `65,536`.\n\n- Adding `1` to `65,535` (`0xFFFF`) needs bit 16 (`65,536`), which does not fit in 16 bits.\n- In wrapping binary arithmetic, the 16 kept bits become `0x0000` (`0`), silently jumping back to the start of the file.\n- **Rule of thumb:** Pick an integer width whose maximum comfortably exceeds your largest real file size or ID count (for file offsets, default to `u64`).\n\n### Invariants That Always Hold\n\n- **Zero fractional part:** Every integer sits on an exact whole step; `n + 1` is always the immediate next integer with nothing between `n` and `n + 1`.\n- **Exact comparison:** Two integers are equal if and only if they represent the exact same whole number.\n- **Finite hardware bounds:** An `N`-bit unsigned integer holds `2^N` distinct values from `0` to `(2^N) - 1`.\n- **Discrete span counting:** The number of integers from `a` to `b` inclusive is `b - a + 1` (for example, bytes `0` through `63` contain `63 - 0 + 1 = 64` bytes).\n\n### Try It by Hand\n\n1. Encode the unsigned 16-bit integer `1,000` into its high byte and low byte (decimal and hex).\n2. A catalog file stores records of `64` bytes each, and a 16-bit unsigned integer stores the byte offset. How many complete records can fit before the offset overflows `65,535`?\n\n### Verify Your Hand Work\n\n1. Divide `1,000` by `256`: `3 * 256 = 768`, leaving `1,000 - 768 = 232`. High byte is `3` (`0x03`), low byte is `232` (`0xE8`, since `14 * 16 + 8 = 224 + 8 = 232`). Midpoint check: `(3 * 256) + 232 = 1,000`.\n2. Divide `65,536` total addressable byte positions (`0` through `65,535`) by `64`: `65,536 / 64 = 1,024` records. Record `0` starts at `0`, and record `1,023` starts at `1,023 * 64 = 65,472` (ending at byte `65,535`). Record `1,024` would start at `65,536`, which overflows `u16`.\n"
+	"lesson": "An integer is an exact whole number with no fractional part (`..., -2, -1, 0, 1, 2, ...`), used to count records, assign IDs, and pinpoint byte addresses.\n\n## Why Storage and Indexing Rely on Integers\n\nStorage addresses require exact whole numbers because rounding even a single byte lands a file seek in the wrong record.\n\nA catalog file holds whole [[byte|bytes]] and whole [[record|records]], never `14.3` bytes or `2.7` books. Floating-point numbers round large values and lose exact `1`-byte precision past $2^{53}$, whereas integers stay exact at every step. When `books_01.dat` holds `3` records at bytes `0`, `14`, and `34`, every count, [[file-id]], and [[offset]] is an integer.\n\n## Mathematical Integers vs Fixed-Width Stored Integers\n\nEarlier, we treated integers as extending forever in both directions. That mathematical picture holds on paper, yet on disk a program allocates a fixed number of [[byte|bytes]] per field, imposing a hard ceiling where values past the maximum wrap around silently.\n\nLet $n$ be the number of bits in the field. Assuming unsigned storage where all $n$ bits count upward from `0`, the representable range is:\n\n$$\\text{unsigned } n\\text{-bit range} = 0 \\text{ to } 2^{n} - 1$$\n\n| Width | Bits | Unsigned Range | Signed Range | Typical Indexing Use |\n| --- | --- | --- | --- | --- |\n| `1` byte (`uint8`) | `8` | `0` to `255` | `-128` to `127` | Small flags, tiny key lengths |\n| `2` bytes (`uint16`) | `16` | `0` to `65,535` | `-32,768` to `32,767` | Record payload length, page slot index |\n| `4` bytes (`uint32`) | `32` | `0` to `4,294,967,295` | `-2.14B` to `+2.14B` | [[file-id]], `4` GiB file offset |\n| `8` bytes (`uint64`) | `64` | `0` to $1.84 \\times 10^{19}$ | $-9.22 \\times 10^{18}$ to $+9.22 \\times 10^{18}$ | Large-file byte [[offset]] |\n\n> [!TIP] Choosing Signed vs Unsigned\n> Pick an **unsigned** integer as the default for lengths, counts, and byte offsets that never go negative. Switch to a **signed** integer only when negative numbers carry real meaning, such as a backward relative jump (`-16` bytes) or a `-1` sentinel for \"not found\".\n\n## Packing a 2-Byte Integer and Watching Overflow\n\nTo store `1,025` across `2` bytes in big-endian order (most-significant byte first), divide by `256` for the high byte and take the remainder for the low byte. Step through both a valid encoding and what happens when a `uint16` crosses `65,535`. Before stepping to step 4, predict what `65,540` wraps to inside a `uint16` field:\n\n::widget[int-pack-stepper]\n\n> [!WALKTHROUGH] Packing and Unpacking 1,025 by Hand\n> Suppose `books_01.dat` stores a record offset of `1,025` inside a big-endian `uint16` field.\n>\n> High byte: `1025 // 256 = 4` (`0x04`). Low byte: `1025 % 256 = 1` (`0x01`), giving bytes `[4, 1]` on disk.\n>\n> Reversing the calculation confirms the value: `4 * 256 + 1 = 1025`.\n>\n> At the `uint16` ceiling, `65,535` encodes as `[255, 255]`. Adding `1` produces `65,536`, which requires a 17th bit (`1 00000000 00000000`); a `2`-byte field drops that bit and wraps silently to `0` (`[0, 0]`).\n\n> [!WARNING] Silent Overflow Corrupts Offsets\n> If `books_01.dat` uses a `uint16` offset field, the first `65,535` bytes work normally, then appending a book at byte `65,540` wraps the stored offset to `4`. The next lookup jumps to byte `4` inside the first book instead of raising an error. Storage engines avoid this silent corruption by defaulting to `uint64` for file offsets.\n\n## Invariants Every Integer Obeys\n\nDiscrete indexing logic rests on three strict properties:\n\n- No integer sits between consecutive whole numbers (`14` and `15` have zero values between them).\n- Any two integers $a$ and $b$ satisfy a total order: exactly one of $a < b$, $a == b$, or $a > b$ holds.\n- Integer [[equality]] is exact with zero rounding tolerance: two integers match if and only if they represent the exact same whole number.\n\n::widget[int-quiz]\n",
+	"widgets": {
+		"int-pack-stepper": {
+			"type": "stepper",
+			"title": "2-Byte Unsigned Integer (uint16, Big-Endian): Valid Value vs Overflow",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["High byte (x256)", "Low byte (x1)"],
+			"steps": [
+				{
+					"label": "Store 1,025 in uint16",
+					"items": [
+						{ "label": "0x04", "sub": "dec 4" },
+						{ "label": "0x01", "sub": "dec 1" }
+					],
+					"states": { "0": "active", "1": "active" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "4 x 256 = 1024",
+							"position": "bottom",
+							"tone": "accent"
+						},
+						{
+							"index": 1,
+							"label": "1 x 1 = 1",
+							"position": "bottom",
+							"tone": "blue"
+						}
+					],
+					"note": "1,025 splits into high byte 4 and low byte 1. Recombining gives 1024 + 1 = 1025."
+				},
+				{
+					"label": "Reach uint16 maximum (65,535)",
+					"items": [
+						{ "label": "0xFF", "sub": "dec 255" },
+						{ "label": "0xFF", "sub": "dec 255" }
+					],
+					"states": { "0": "compare", "1": "compare" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "255 x 256",
+							"position": "bottom",
+							"tone": "accent"
+						},
+						{
+							"index": 1,
+							"label": "+ 255 = 65535",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Every bit in both bytes is 1. This is the largest number a 2-byte unsigned field can hold."
+				},
+				{
+					"label": "Add 1 -> 65,536 overflows to 0",
+					"items": [
+						{ "label": "0x00", "sub": "dec 0" },
+						{ "label": "0x00", "sub": "dec 0" }
+					],
+					"states": { "0": "warning", "1": "warning" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "carry dropped!",
+							"position": "top",
+							"tone": "warning"
+						},
+						{
+							"index": 1,
+							"label": "wraps to 0",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "65,536 needs a 17th bit that does not fit in 2 bytes. Fixed-width wraparound resets the value to 0."
+				},
+				{
+					"label": "Store 65,540 -> wraps silently to 4",
+					"items": [
+						{ "label": "0x00", "sub": "dec 0" },
+						{ "label": "0x04", "sub": "dec 4" }
+					],
+					"states": { "0": "muted", "1": "warning" },
+					"pointers": [
+						{
+							"index": 1,
+							"label": "65540 mod 65536 = 4",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Appending past 65 KiB with a uint16 offset silently points lookups back to byte 4."
+				}
+			]
+		},
+		"int-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Test how fixed-width integer bounds affect file offsets and record fields.",
+			"questions": [
+				{
+					"prompt": "A 2-byte big-endian unsigned integer holds the bytes [0x01, 0x20] (decimal [1, 32]). What value does it represent?",
+					"options": [
+						{
+							"label": "33 (1 + 32)",
+							"explain": "The high byte carries a weight of 256, not 1."
+						},
+						{
+							"label": "288 (1 * 256 + 32)",
+							"explain": "High byte 1 contributes 256 and low byte 32 contributes 32, totaling 288."
+						},
+						{
+							"label": "132 (concatenating digits 1 and 32)",
+							"explain": "Binary storage uses base 256 per byte, not base 10 digit concatenation."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "A data file will eventually grow to 20 GiB. What is the narrowest standard unsigned integer width that can address every byte in that file?",
+					"options": [
+						{
+							"label": "4-byte unsigned integer (uint32)",
+							"explain": "uint32 tops out at 4,294,967,295 bytes (~4 GiB), so a 20 GiB file overflows it."
+						},
+						{
+							"label": "8-byte unsigned integer (uint64)",
+							"explain": "uint64 addresses up to ~18 exabytes, comfortably covering 20 GiB with room to grow."
+						},
+						{
+							"label": "2-byte unsigned integer (uint16)",
+							"explain": "uint16 only reaches 65,535 bytes (~64 KiB)."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "When should you choose a signed integer instead of an unsigned integer in an index format?",
+					"options": [
+						{
+							"label": "Whenever the field stores a byte count or record length.",
+							"explain": "Counts and lengths cannot be negative, so unsigned is the cleaner default."
+						},
+						{
+							"label": "When the field must represent negative values, such as a backward relative jump.",
+							"explain": "Signed integers give up half their positive ceiling specifically to encode negative numbers cleanly."
+						},
+						{
+							"label": "When you need fractional byte offsets like 14.5.",
+							"explain": "Integers never store fractions; both signed and unsigned integers represent whole numbers only."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

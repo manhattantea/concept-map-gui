@@ -16,6 +16,7 @@ Active:
 - Keep the main lesson reading view restrained in color: avoid multi-colored callout cards and AI-feeling bordered/left-stripe card boxes; reserve color accents for functional emphasis such as interactive lesson widgets.
 - Clicking a concept in the left File Browser is the default root-locking mechanism (selects the lesson and locks it as the Prerequisite Tree root); the Prerequisite Tree pane also provides a "Lock as Root" button to promote the currently selected node.
 - Left File Browser includes a "Collapse All" / "Expand All" toggle for tier folders.
+- Prerequisite Tree toolbar provides "Copy Prompt", "Copy Files" (filenames), and "Copy Paths" (full paths) buttons exporting all reachable nodes root-to-leaf (deduplicated) for targeted lesson generation.
 
 Tentative:
 - Future LLM-safe lesson authoring format (Markdown + YAML frontmatter + validated widget blocks) and deterministic validation gate to prevent broken links or invalid animations.

@@ -18,5 +18,227 @@
 	"prerequisites": ["byte"],
 	"composed_of": [],
 	"related": ["byte", "offset", "file-id", "record", "index-segment"],
-	"lesson": "A file is a persistent, named, one-dimensional array of [[byte|bytes]] on disk indexed from `0` to `size - 1`.\n\n### Why Thinking of a File as a Byte Array Clarifies Indexing\n\nPeople often imagine a file as lines of text or rows in a spreadsheet. The operating system knows nothing about lines, rows, or book records. To the OS, `books_01.dat` is simply one flat tape of numbered bytes starting at byte `0`.\n\nEvery higher structure—a [[record]], an [[index-entry]], or a whole [[index]]—exists only because programs agree on how to slice that flat byte sequence.\n\n### The Four Operations Every File Exposes\n\nWhen a program opens a file, the OS maintains a **cursor** (current byte position, starting at `0`) and provides four core operations:\n\n1. **`open(name)`** locates the file by name and returns a handle pointing to byte `0`.\n2. **`seek(pos)`** moves the cursor directly to byte `pos` without reading bytes `0` through `pos - 1`.\n3. **`read(n)`** copies the next `n` bytes starting at the cursor and advances the cursor by `n`.\n4. **`write(bytes)`** overwrites (or appends at end-of-file) bytes starting at the cursor and advances the cursor by the written length.\n\n```text\nFile: books_01.dat   (size = 48 bytes, valid byte indices 0..47)\n\nByte index:  0              15 16             31 32             47\n            +-----------------+-----------------+-----------------+\nContents:   | BK-104 | Hobbit | BK-207 | Dune   | BK-319 | 1984   |\n            +-----------------+-----------------+-----------------+\n            ^                 ^\n         cursor=0         seek(16) jumps straight here\n```\n\n`seek(pos)` is the hardware capability that makes indexing worthwhile. Without direct seeking, finding `BK-207` requires scanning from byte `0`. With `seek(16)` followed by `read(16)`, the program reads only the `16` bytes it wants.\n\n### Minimal Code Model\n\n```python\nwith open(\"books_01.dat\", \"rb\") as f:\n    f.seek(16)          # jump straight to byte 16\n    chunk = f.read(16)  # read bytes 16..31; cursor is now at 32\n```\n\n### Worked Example by Hand: Trace Cursor State Through Four Calls\n\nStart with `books_01.dat` above (`48` bytes total, three `16`-byte records at `0`, `16`, and `32`). Trace each operation and track the cursor after it finishes:\n\n1. `open(\"books_01.dat\")` -> cursor is `0`.\n2. `seek(32)` -> cursor jumps directly to `32` (0 bytes read).\n3. `read(16)` -> returns bytes `32..47` (`\"BK-319 | 1984   \"`); cursor advances to `32 + 16 = 48` (end of file).\n4. `read(16)` -> cursor is already at `48` (file size), so the OS returns `0` bytes (EOF).\n5. `seek(0)` followed by `read(6)` -> cursor moves to `0`, reads bytes `0..5` (`\"BK-104\"`), cursor ends at `6`.\n\nNotice a subtle physical rule: you **cannot insert bytes into the middle of a file** the way a word processor inserts a letter. Writing `16` bytes at `seek(16)` overwrites bytes `16..31` in place. To truly insert new bytes between byte `15` and byte `16`, a program must copy bytes `16..47` rightward to `32..63`, which invalidates every saved byte [[offset]] past byte `15`. That is why many indexed storage engines append new records to the end of a file instead of inserting in the middle.\n\n### Try It by Hand\n\nA file `books_02.dat` has size `60` bytes containing three `20`-byte records starting at bytes `0`, `20`, and `40`.\n\n1. Starting from `open()`, trace `seek(20)`, `read(8)`, `read(12)`. Which exact byte range does each `read` return, and where does the cursor rest at the end?\n2. If you append one new `20`-byte record at the end of `books_02.dat`, what is the new record's starting byte index, and what is the new total file size?\n\n### Verify Your Hand Work\n\n1. `seek(20)` moves cursor to `20`. `read(8)` returns bytes `20..27` and leaves cursor at `28`. `read(12)` returns bytes `28..39` and leaves cursor at `28 + 12 = 40` (right at the start of the third record).\n2. Appending starts at the previous end-of-file byte index `60`, occupying bytes `60..79`. The new total file size is `60 + 20 = 80` bytes.\n"
+	"lesson": "A file is a named, persistent, one-dimensional array of [[byte|bytes]] on disk indexed from `0` to `size - 1`.\n\n## Why a File Is a Flat Byte Tape\n\nText editors display lines and spreadsheets display rows, yet the operating system stores only one flat sequence of numbered bytes.\n\nTo the OS, `books_01.dat` contains numbered bytes starting at `0` with zero built-in markers for lines, columns, or book records. Every higher structure (a [[record]], an [[index-entry]], or a full [[index]]) works because programs agree on how to slice that flat byte array.\n\n::widget[file-layer-diagram]\n\n## The Four Operations Every File Exposes\n\nOpening a file creates a handle with a **cursor** (the next unread byte position, initialized to `0`) controlled by four primitive calls:\n\n- `open(name)` resolves the filename and returns a handle with `cursor = 0`.\n- `seek(pos)` moves the cursor straight to byte `pos` without reading bytes `0` through `pos - 1`.\n- `read(n)` copies up to `n` bytes starting at the cursor and advances the cursor by the number of bytes returned.\n- `write(bytes)` overwrites bytes starting at the cursor (or appends at end-of-file) and advances the cursor by the written length.\n\n`seek(pos)` hands an exact starting position to `read(n)`, which is what makes indexing pay off. Without direct seeking, locating `BK-207` scans from byte `0`; calling `seek(16)` followed by `read(16)` touches only the `16` target bytes.\n\nThis snippet assumes binary mode (`\"rb\"`) so the OS returns raw bytes without newline translation:\n\n```python\nwith open(\"books_01.dat\", \"rb\") as f:\n    f.seek(16)          # jump straight to byte 16\n    chunk = f.read(16)  # read bytes 16..31; cursor is now at 32\n```\n\n## Tracing Cursor State Step by Step\n\nStep through five calls on `books_01.dat` (`48` bytes holding three `16`-byte records at offsets `0`, `16`, and `32`). Before advancing to the final step, predict what `read(16)` returns once the cursor reaches byte `48`:\n\n::widget[cursor-stepper]\n\n> [!WALKTHROUGH] Tracing Cursor Movement by Hand\n> Suppose you open `books_01.dat` (`48` bytes total), placing `cursor = 0`.\n>\n> Calling `seek(32)` jumps directly to the third record with `0` bytes read. Calling `read(16)` returns bytes `32..47` (`\"BK-319 | 1984\"`) and advances `cursor` to `48` (end of file).\n>\n> Calling `read(16)` again sees `cursor == 48 == file_size`, so the OS returns `0` bytes (`b\"\"`) and leaves `cursor` at `48`.\n\n> [!WARNING] Why Files Cannot Insert Bytes in the Middle\n> Calling `write()` with `16` bytes after `seek(16)` overwrites bytes `16..31` in place. Inserting new bytes between byte `15` and byte `16` forces copying bytes `16..47` rightward to `32..63`, breaking every saved byte [[offset]] past byte `15`. Indexed storage engines avoid that shift by appending new records at end-of-file.\n\n::widget[file-quiz]\n",
+	"widgets": {
+		"file-layer-diagram": {
+			"type": "diagram",
+			"title": "How Indexing Slices One Flat File",
+			"caption": "The OS only sees numbered bytes; your storage format assigns record boundaries and index pointers on top.",
+			"nodes": [
+				{
+					"id": "os",
+					"title": "1. OPERATING SYSTEM FILE",
+					"subtitle": "Flat byte array 0..N-1 + cursor",
+					"tone": "primary",
+					"row": 0,
+					"col": 0,
+					"span": 2
+				},
+				{
+					"id": "records",
+					"title": "2. DATA RECORDS",
+					"subtitle": "Fixed or length-prefixed slices (e.g. 16 bytes each)",
+					"tone": "highlight",
+					"row": 1,
+					"col": 0,
+					"span": 1
+				},
+				{
+					"id": "index",
+					"title": "3. INDEX ENTRIES",
+					"subtitle": "Key -> byte offset pairs pointing into the file",
+					"tone": "blue",
+					"row": 1,
+					"col": 1,
+					"span": 1
+				},
+				{
+					"id": "lookup",
+					"title": "4. DIRECT SEEK LOOKUP",
+					"subtitle": "seek(offset) + read(length) skips unrelated bytes",
+					"tone": "default",
+					"row": 2,
+					"col": 0,
+					"span": 2
+				}
+			],
+			"edges": [
+				{ "from": "os", "to": "records", "label": "slice" },
+				{ "from": "os", "to": "index", "label": "offset" },
+				{
+					"from": "index",
+					"to": "records",
+					"label": "points to",
+					"style": "dashed"
+				},
+				{ "from": "records", "to": "lookup" },
+				{ "from": "index", "to": "lookup" }
+			]
+		},
+		"cursor-stepper": {
+			"type": "stepper",
+			"title": "Interactive Cursor Trace: books_01.dat (48 bytes)",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["0..15", "16..31", "32..47", "48 (EOF)"],
+			"steps": [
+				{
+					"label": "open(\"books_01.dat\")",
+					"items": [
+						{ "label": "BK-104", "sub": "Hobbit" },
+						{ "label": "BK-207", "sub": "Dune" },
+						{ "label": "BK-319", "sub": "1984" },
+						{ "label": "EOF", "sub": "end" }
+					],
+					"states": { "0": "active", "3": "muted" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "cursor = 0",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Opening the file places the cursor at byte 0. No bytes have been read yet."
+				},
+				{
+					"label": "seek(16)",
+					"items": [
+						{ "label": "BK-104", "sub": "Hobbit" },
+						{ "label": "BK-207", "sub": "Dune" },
+						{ "label": "BK-319", "sub": "1984" },
+						{ "label": "EOF", "sub": "end" }
+					],
+					"states": { "1": "compare", "3": "muted" },
+					"pointers": [
+						{
+							"index": 1,
+							"label": "cursor = 16",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "seek(16) jumps directly over bytes 0..15 with zero reads, landing at the start of BK-207."
+				},
+				{
+					"label": "read(16) -> \"BK-207 | Dune\"",
+					"items": [
+						{ "label": "BK-104", "sub": "Hobbit" },
+						{ "label": "BK-207", "sub": "Dune" },
+						{ "label": "BK-319", "sub": "1984" },
+						{ "label": "EOF", "sub": "end" }
+					],
+					"states": { "1": "found", "2": "active", "3": "muted" },
+					"pointers": [
+						{
+							"index": 2,
+							"label": "cursor = 32",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "read(16) copies bytes 16..31 and advances the cursor to 16 + 16 = 32."
+				},
+				{
+					"label": "read(16) -> \"BK-319 | 1984\"",
+					"items": [
+						{ "label": "BK-104", "sub": "Hobbit" },
+						{ "label": "BK-207", "sub": "Dune" },
+						{ "label": "BK-319", "sub": "1984" },
+						{ "label": "EOF", "sub": "end" }
+					],
+					"states": { "2": "found", "3": "warning" },
+					"pointers": [
+						{
+							"index": 3,
+							"label": "cursor = 48",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Reading bytes 32..47 advances the cursor to 48, which equals the file size (EOF)."
+				},
+				{
+					"label": "read(16) -> b\"\" (0 bytes)",
+					"items": [
+						{ "label": "BK-104", "sub": "Hobbit" },
+						{ "label": "BK-207", "sub": "Dune" },
+						{ "label": "BK-319", "sub": "1984" },
+						{ "label": "EOF", "sub": "0 bytes" }
+					],
+					"states": { "3": "warning" },
+					"pointers": [
+						{
+							"index": 3,
+							"label": "cursor = 48 (EOF)",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Because cursor is already at EOF (48), read(16) returns an empty byte string without moving the cursor."
+				}
+			]
+		},
+		"file-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "A file books_02.dat is 60 bytes long and holds three 20-byte records at bytes 0, 20, and 40.",
+			"questions": [
+				{
+					"prompt": "Starting from open(), you call seek(20), then read(8), then read(12). Where does the cursor rest afterward?",
+					"options": [
+						{
+							"label": "Byte 28 (only the first read advances the cursor).",
+							"explain": "Every read(n) call advances the cursor by the number of bytes returned, so both reads move it."
+						},
+						{
+							"label": "Byte 40 (right at the start of the third record).",
+							"explain": "seek(20) jumps to 20, read(8) consumes bytes 20..27 (cursor 28), and read(12) consumes bytes 28..39 (cursor 40)."
+						},
+						{
+							"label": "Byte 39 (the last byte index returned by read(12)).",
+							"explain": "The cursor always points to the next unread byte, which is 28 + 12 = 40."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "If you append one new 20-byte record to the end of books_02.dat, what is its starting offset and the new file size?",
+					"options": [
+						{
+							"label": "Starts at offset 60; new file size is 80 bytes.",
+							"explain": "Existing bytes occupy 0..59, so appending starts at byte 60 (occupying 60..79) and brings total size to 80."
+						},
+						{
+							"label": "Starts at offset 59; new file size is 79 bytes.",
+							"explain": "Byte 59 is the last byte of the third record; writing at 59 overwrites that byte."
+						},
+						{
+							"label": "Starts at offset 61; new file size is 81 bytes.",
+							"explain": "Byte offsets are 0-based, so the first free byte after 0..59 is byte 60."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why do storage engines append new records at the end of a file instead of inserting them at byte 16?",
+					"options": [
+						{
+							"label": "Operating systems forbid calling write() anywhere except end-of-file.",
+							"explain": "You can write at any offset, but writing at byte 16 overwrites existing bytes rather than shifting them."
+						},
+						{
+							"label": "Inserting mid-file requires shifting all trailing bytes, which breaks saved byte offsets.",
+							"explain": "Shifting bytes 16..N rightward moves every subsequent record, invalidating index entries pointing to old offsets."
+						},
+						{
+							"label": "Appending avoids needing a file cursor altogether.",
+							"explain": "Appending still writes at the end-of-file offset; it just avoids rewriting and shifting earlier bytes."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

@@ -19,5 +19,170 @@
 		"hash-bucket",
 		"index-segment"
 	],
-	"lesson": "An index entry is one stored `(key, target)` pair inside an [[index]] that connects a searchable [[key]] to the [[record-locator]] (or extra metadata) of its matching [[record]].\n\n### Why Indexes Store Entries Instead of Full Records\n\nIn our book catalog, a full [[record]] in `books_01.dat` might hold 200 bytes (code, title, author, year, description). Scanning or sorting full 200-byte records fills disk pages quickly and forces every search to drag along data it does not inspect.\n\nAn **index entry** strips a record down to the minimum pair needed for navigation:\n\n- **[[key]]:** The compact value you match against (such as `\"BK-207\"`, 6 bytes).\n- **[[record-locator]]:** The exact physical address `(file_id, offset)` where the full record lives (such as `(1, 0)`, 12 bytes).\n\nTogether, one entry occupies only ~18–20 bytes instead of 200. Ten times as many entries fit into the same disk block or RAM page, which makes searching dramatically faster.\n\n### Anatomy of an Index Entry on Disk\n\nBecause keys can vary in length (for example, a title key vs a fixed 6-byte book code), on-disk index entries usually prefix the key with its byte length, followed by the fixed-width [[record-locator]].\n\n```text\nStandard Index Entry (length-prefixed key + 12-byte locator)\n+------------+--------------+--------------+------------------+\n| key_len(2B)| key bytes    | file_id (4B) | offset (8B)      |\n+------------+--------------+--------------+------------------+\n|   0x0006   | B K - 2 0 7  |  0x00000001  | 0x00000000000000 |\n+------------+--------------+--------------+------------------+\n0            2              8              12                 20  (20 bytes total)\n```\n\nTwo common variations extend this basic pair:\n\n- **Inline metadata ([[covering-index]]):** Appending a small hot field like `year` (`2` bytes) right onto the entry lets queries that only need `(code, year)` answer directly from the index entry without ever touching the data file.\n- **Tombstone flag:** Adding a 1-byte status flag (`0 = live`, `1 = deleted`) lets append-only indexes mark a deleted key without rewriting earlier blocks.\n\n### Minimal Code Model\n\n```python\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass IndexEntry:\n    key: bytes        # canonical encoded key, e.g. b\"BK-207\"\n    file_id: int      # target file identifier\n    offset: int       # target byte offset inside that file\n\ndef encode_entry(entry: IndexEntry) -> bytes:\n    return (\n        len(entry.key).to_bytes(2, \"big\")\n        + entry.key\n        + entry.file_id.to_bytes(4, \"big\")\n        + entry.offset.to_bytes(8, \"big\")\n    )\n```\n\n### Worked Example by Hand: Build Index Entries from Two Data Files\n\nSuppose our two catalog files contain four books:\n\n- `books_01.dat` (`file_id = 1`): `BK-207` at offset `0`, `BK-104` at offset `14`, `BK-319` at offset `34`.\n- `books_02.dat` (`file_id = 2`): `BK-412` at offset `0`.\n\nCreate one index entry per record, then compute each entry's byte size using the 2-byte `key_len` + `key` + 4-byte `file_id` + 8-byte `offset` layout:\n\n| Entry # | Key | Locator `(file_id, offset)` | Encoded size (`2 + len(key) + 12`) |\n| --- | --- | --- | --- |\n| 0 | `\"BK-207\"` (6 B) | `(1, 0)` | `2 + 6 + 12 = 20` bytes |\n| 1 | `\"BK-104\"` (6 B) | `(1, 14)` | `2 + 6 + 12 = 20` bytes |\n| 2 | `\"BK-319\"` (6 B) | `(1, 34)` | `2 + 6 + 12 = 20` bytes |\n| 3 | `\"BK-412\"` (6 B) | `(2, 0)` | `2 + 6 + 12 = 20` bytes |\n\nTotal size of all 4 entries is `4 * 20 = 80` bytes.\n\nNotice what happens if you sort those 4 entries by key before saving them into an index file: `BK-104 -> (1, 14)`, `BK-207 -> (1, 0)`, `BK-319 -> (1, 34)`, `BK-412 -> (2, 0)`. The records stay untouched in their original insertion order inside `books_01.dat` and `books_02.dat`, while the index entries are neatly ordered for fast lookup.\n\n### Silent Mistake to Watch: Duplicate Keys vs Overwritten Entries\n\n**Assumption contract:** Decide up front whether one key maps to *at most one* entry (unique index) or *many* entries (non-unique index).\n\n- On a unique primary key (`\"BK-207\"`), updating the book writes a new entry `(\"BK-207\", (1, 48))` that **replaces** `(\"BK-207\", (1, 0))`.\n- On a non-unique secondary key (`year = 1965`), two different books share the same key, so the index keeps both entries `(\"1965\", (1, 0))` and `(\"1965\", (2, 16))` (or groups their locators into a [[posting-list]]). Accidentally treating a secondary key as unique silently drops every book after the first.\n\n### Try It by Hand\n\n1. A new book `BK-508` is appended to `books_02.dat` (`file_id = 2`) at byte offset `16`. Write its exact `IndexEntry` tuple and its 20-byte hex encoding (ASCII: `'B'=42, 'K'=4B, '-'=2D, '5'=35, '0'=30, '8'=38`).\n2. If every book record on disk averages `256` bytes and every index entry takes `20` bytes, how many bytes does the index take for `5,000` books compared to the full data files?\n\n### Verify Your Hand Work\n\n1. Tuple: `(\"BK-508\", (2, 16))`. Hex: `key_len = 00 06`, `key = 42 4B 2D 35 30 38`, `file_id = 00 00 00 02`, `offset = 00 00 00 00 00 00 00 10`. Count check: `2 + 6 + 4 + 8 = 20` bytes.\n2. Index entries: `5,000 * 20 = 100,000` bytes (~100 KB). Data files: `5,000 * 256 = 1,280,000` bytes (~1.28 MB)—over 12x larger.\n"
+	"lesson": "An index entry stores one `(key, target)` pair inside an [[index]], linking a searchable [[key]] to the [[record-locator]] (or extra inline fields) of a stored [[record]].\n\n## Why Indexes Store Entries Instead of Full Records\n\nPacking small entries instead of full records multiplies how many keys fit on a single disk page, which cuts disk reads per lookup.\n\nIn `books_01.dat` and `books_02.dat`, each book record averages `512` bytes of title, author bio, and synopsis. Copying entire `512`-byte records into a lookup structure fits only `8` books inside one `4,096`-byte disk page.\n\nReplacing each full record with one compact **index entry** (`2`-byte key length + `6`-byte key + `12`-byte locator = `20` bytes) packs `204` entries into the exact same `4,096`-byte page. Higher density lets every disk read inspect over `25` times as many keys.\n\n## Anatomy of One Index Entry on Disk\n\nOne standard index entry joins a framed key and a fixed-width locator into a single contiguous binary slice.\n\nFour fields sit back to back in big-endian byte order:\n\n- `key_len` (`2` bytes, `uint16`) states how many key bytes follow.\n- `key` (variable length; `6` bytes for `\"BK-319\"`) stores the canonical search key.\n- `file_id` (`4` bytes, `uint32`) names the target data file.\n- `offset` (`8` bytes, `uint64`) names the starting byte inside that file.\n\nFor `\"BK-319\"`, those four fields total `2 + 6 + 12 = 20` bytes. Some indexes append extra frequently queried fields (such as publication year `1949`) directly inside the entry so queries answer without opening the data file, forming a [[covering-index]].\n\n::widget[entry-anatomy-diagram]\n\n## Minimal Code Model\n\nThe encoder assumes every key fits inside `65,535` bytes (`uint16`) and both writer and reader agree on big-endian layout (`>H` and `>IQ`).\n\n```python\nfrom dataclasses import dataclass\nimport struct\n\n@dataclass(frozen=True)\nclass IndexEntry:\n    key: bytes        # canonical key bytes, e.g. b\"BK-319\"\n    file_id: int      # uint32 file ID, e.g. 1\n    offset: int       # uint64 byte offset, e.g. 34\n\n    def pack(self) -> bytes:\n        # >H = 2B key_len, >I = 4B file_id, >Q = 8B offset\n        return struct.pack(\">H\", len(self.key)) + self.key + struct.pack(\">IQ\", self.file_id, self.offset)\n\n    @classmethod\n    def unpack(cls, buf: bytes, pos: int = 0) -> tuple[\"IndexEntry\", int]:\n        (key_len,) = struct.unpack_from(\">H\", buf, pos)\n        key = buf[pos + 2 : pos + 2 + key_len]\n        file_id, offset = struct.unpack_from(\">IQ\", buf, pos + 2 + key_len)\n        next_pos = pos + 2 + key_len + 12\n        return cls(key, file_id, offset), next_pos\n```\n\nNotice how `unpack` hands `next_pos` back to the caller so a scanner can step straight to the next entry without guessing byte boundaries.\n\n## Building Index Entries From Two Data Files\n\nStep through scanning records in `books_01.dat` (`file_id = 1`) and `books_02.dat` (`file_id = 2`) to emit compact index entries, then watch what happens when a second book shares publication year `1965`:\n\n::widget[entry-build-stepper]\n\n> [!WALKTHROUGH] Tracing Entry Extraction by Hand\n> Suppose you scan `books_01.dat` (`file_id = 1`) and `books_02.dat` (`file_id = 2`) from byte `0`.\n>\n> In `books_01.dat`, offset `0` yields key `\"BK-207\"`, emitting `(b\"BK-207\", (1, 0))` (`20` bytes). Offset `14` yields key `\"BK-104\"`, emitting `(b\"BK-104\", (1, 14))` (`20` bytes).\n>\n> In `books_02.dat`, offset `0` yields key `\"BK-412\"`, emitting `(b\"BK-412\", (2, 0))` (`20` bytes).\n>\n> All three entries consume `60` bytes total regardless of how large the full book records grow.\n\nEarlier, every book code like `\"BK-207\"` identified one unique record. That assumption holds for primary IDs, but breaks for secondary attributes such as publication year (`1965`) or author name where multiple records share the exact same key.\n\n> [!WARNING] Silent Data Loss From Duplicate Keys\n> If an index stores entries in a unique map (`key -> single locator`), inserting a second `1965` book silently overwrites the first book's locator while both records stay intact on disk. For non-unique keys, store either multiple `(key, locator)` entries or map `key ->` [[posting-list]] of locators.\n\n::widget[entry-quiz]\n",
+	"widgets": {
+		"entry-anatomy-diagram": {
+			"type": "diagram",
+			"title": "On-Disk Layout of One 20-Byte Index Entry",
+			"caption": "Each entry pairs a framed canonical key with a fixed 12-byte record locator.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "klen",
+					"title": "KEY_LEN (2B)",
+					"subtitle": "uint16 = 6",
+					"tone": "muted"
+				},
+				{
+					"id": "kbytes",
+					"title": "KEY BYTES (6B)",
+					"subtitle": "\"BK-319\"",
+					"tone": "primary"
+				},
+				{
+					"id": "fid",
+					"title": "FILE_ID (4B)",
+					"subtitle": "uint32 = 1",
+					"tone": "blue"
+				},
+				{
+					"id": "off",
+					"title": "OFFSET (8B)",
+					"subtitle": "uint64 = 34",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{ "from": "klen", "to": "kbytes", "label": "frames" },
+				{ "from": "kbytes", "to": "fid", "label": "maps to" },
+				{ "from": "fid", "to": "off", "label": "locator" }
+			]
+		},
+		"entry-build-stepper": {
+			"type": "stepper",
+			"title": "Emitting Index Entries Across books_01.dat and books_02.dat",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Read record at (file_id=1, offset=0)",
+					"action": "scan books_01.dat @ 0 -> \"BK-207|Dune|1965\" (14 B)",
+					"state": {
+						"source_record": "(file 1, off 0): BK-207 | Dune | 1965",
+						"emitted_entry": "(b\"BK-207\", file_id=1, offset=0)",
+						"entry_size": "2 + 6 + 12 = 20 bytes",
+						"index_entries": "1 entry (20 bytes total)"
+					},
+					"changed": [
+						"source_record",
+						"emitted_entry",
+						"entry_size",
+						"index_entries"
+					],
+					"note": "Extract canonical key b\"BK-207\" and pair it with locator (1, 0)."
+				},
+				{
+					"label": "Read record at (file_id=1, offset=14)",
+					"action": "scan books_01.dat @ 14 -> \"BK-104|The Hobbit|1937\" (20 B)",
+					"state": {
+						"source_record": "(file 1, off 14): BK-104 | The Hobbit | 1937",
+						"emitted_entry": "(b\"BK-104\", file_id=1, offset=14)",
+						"entry_size": "2 + 6 + 12 = 20 bytes",
+						"index_entries": "2 entries (40 bytes total)"
+					},
+					"changed": ["source_record", "emitted_entry", "index_entries"],
+					"note": "Notice the data record is 6 bytes longer, yet its index entry stays 20 bytes."
+				},
+				{
+					"label": "Read record at (file_id=2, offset=0)",
+					"action": "scan books_02.dat @ 0 -> \"BK-412|Foundation|1951\" (16 B)",
+					"state": {
+						"source_record": "(file 2, off 0): BK-412 | Foundation | 1951",
+						"emitted_entry": "(b\"BK-412\", file_id=2, offset=0)",
+						"entry_size": "2 + 6 + 12 = 20 bytes",
+						"index_entries": "3 entries (60 bytes total)"
+					},
+					"changed": ["source_record", "emitted_entry", "index_entries"],
+					"note": "Both BK-207 and BK-412 sit at offset 0, cleanly distinguished by file_id 1 vs 2."
+				},
+				{
+					"label": "Contrast: duplicate secondary key (year=1965)",
+					"action": "second 1965 book at (2, 48): unique map OVERWRITES (1, 0)!",
+					"state": {
+						"source_record": "(file 2, off 48): BK-601 | Another 1965 Book",
+						"unique_map[1965]": "(2, 48) -- LOST (1, 0)!",
+						"multi_entry / posting": "1965 -> [(1, 0), (2, 48)] (SAFE)",
+						"index_entries": "needs duplicate-key support"
+					},
+					"changed": [
+						"source_record",
+						"unique_map[1965]",
+						"multi_entry / posting",
+						"index_entries"
+					],
+					"note": "Non-unique keys must allow multiple locators per key; otherwise the second write hides the first book."
+				}
+			]
+		},
+		"entry-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply index entry binary layout and key-to-locator design rules.",
+			"questions": [
+				{
+					"prompt": "Using the layout [2B key_len][key bytes][4B file_id][8B offset], how many bytes does an entry with a 10-byte UTF-8 key occupy?",
+					"options": [
+						{
+							"label": "22 bytes (10 + 4 + 8)",
+							"explain": "22 bytes forgets the 2-byte key_len header."
+						},
+						{
+							"label": "24 bytes (2 + 10 + 4 + 8)",
+							"explain": "2 bytes for key_len + 10 key bytes + 4 bytes for file_id + 8 bytes for offset = 24 bytes."
+						},
+						{
+							"label": "20 bytes (entries are always fixed at 20 bytes)",
+							"explain": "Only the locator (12 bytes) and key_len header (2 bytes) are fixed; total entry size grows with key_len."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "Why does keeping index entries small speed up disk-based searches?",
+					"options": [
+						{
+							"label": "More entries fit inside each disk page and RAM cache line, reducing the number of I/O reads needed to find a key.",
+							"explain": "Higher entry density increases fanout and keeps more of the index resident in memory."
+						},
+						{
+							"label": "Smaller entries eliminate the need to open data files completely.",
+							"explain": "A standard index entry still requires one seek to the data file unless it is a covering index carrying all queried columns."
+						},
+						{
+							"label": "Operating systems refuse to cache entries larger than 32 bytes.",
+							"explain": "The OS page cache caches entire 4 KiB pages regardless of entry size; smaller entries just pack more keys per cached page."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "You build a secondary index on book author name using a plain key -> single locator table. Two books by Frank Herbert are inserted. What goes wrong?",
+					"options": [
+						{
+							"label": "The second book overwrites the first book's locator, making the first book invisible to author searches.",
+							"explain": "A single-locator table assumes unique keys; secondary attributes need duplicate entries or a posting list."
+						},
+						{
+							"label": "Both books are corrupted inside the data file.",
+							"explain": "The data file keeps both records intact, but the index loses track of the first locator."
+						},
+						{
+							"label": "The index automatically merges both records into one record.",
+							"explain": "Indexes never merge data records; you must design the entry value to hold multiple locators."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

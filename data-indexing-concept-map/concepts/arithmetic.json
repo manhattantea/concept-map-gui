@@ -18,5 +18,140 @@
 	"prerequisites": ["integer"],
 	"composed_of": [],
 	"related": ["integer", "offset", "relative-offset", "equality"],
-	"lesson": "Integer arithmetic combines whole numbers with addition, subtraction, multiplication, integer division, and remainder to compute exact storage addresses and sizes.\n\n### Why Storage Math Uses Five Operations\n\nSuppose a book catalog stores a `32`-byte file header followed by fixed-width `64`-byte book records. You want to jump straight to record `4` without reading records `0` through `3`, or figure out which `256`-byte block holds byte `590`.\n\nStandard decimal division gives `590 / 256 = 2.3046875`, which does not tell you a whole block number or a byte position inside that block. Storage addressing uses five discrete [[integer]] operations instead:\n\n- **Addition (`+`)** shifts forward from a base position (`base + distance`).\n- **Subtraction (`-`)** measures the byte gap between two positions (`end - start`).\n- **Multiplication (`*`)** skips over `n` equal-sized items in one jump (`n * stride`).\n- **Floor integer division (`//`)** counts how many complete blocks fit before a position.\n- **Remainder / modulo (`%`)** finds how many bytes spill past the start of the current block.\n\n### Core Storage Formulas\n\nAssume all records have the same byte width `record_size` (`> 0`), positions start at `0`, and `header_size`, `record_index`, `pos`, and `block_size` (`> 0`) are non-negative integers.\n\n```text\n1. Fixed-width record start:\n   start_offset = header_size + (record_index * record_size)\n\n2. Half-open byte span [start, end) length:\n   span_bytes = end_offset - start_offset\n\n3. Block number and position inside a fixed block:\n   block_index  = pos // block_size\n   inner_offset = pos % block_size\n\n4. Reassembly identity (always true for block_size > 0):\n   pos = (block_index * block_size) + inner_offset\n   with 0 <= inner_offset < block_size\n```\n\nNotice formula 2 uses a **half-open range** `[start, end)`: `start` is the first byte included, and `end` is the first byte *excluded* (which is also the start of the next item). Because `end` is excluded, `end - start` gives the exact byte count without adding `1`. Compare with inclusive ranges: bytes `32` through `95` inclusive have `(95 - 32) + 1 = 64` bytes, while the same span written half-open as `[32, 96)` gives `96 - 32 = 64` directly.\n\n### Worked Example by Hand: Locate Record 4 and Find Its Block\n\nGiven `header_size = 32` bytes, `record_size = 64` bytes, `block_size = 256` bytes, and target `record_index = 4` (the fifth record, counting `0, 1, 2, 3, 4`):\n\n1. Compute the distance past the header: `4 * 64 = 256` bytes.\n2. Add the header size: `start_offset = 32 + 256 = 288`.\n3. Compute the exclusive end of record 4: `end_offset = 288 + 64 = 352`.\n   - Record 4 occupies bytes `[288, 352)`, which is bytes `288` through `351` inclusive.\n   - Check span length: `352 - 288 = 64` bytes.\n4. Find which `256`-byte block holds byte `288`:\n   - `block_index = 288 // 256 = 1` (because `1 * 256 = 256 <= 288`, while `2 * 256 = 512 > 288`).\n   - `inner_offset = 288 % 256 = 288 - 256 = 32`.\n5. Midpoint reassembly check: `(1 * 256) + 32 = 256 + 32 = 288`. Exact match.\n\n### Silent Mistake to Watch: Zero-Based vs One-Based Counting\n\nIf you forget that record numbering starts at `0` and treat the fifth record as `record_index = 5`, you compute `32 + (5 * 64) = 352`, landing one full record too late (at the start of the sixth record). Always confirm whether an index starts at `0` before multiplying.\n\n### Invariants That Always Hold\n\nAssume non-negative [[integer|integers]] with no fixed-width overflow and divisor `d > 0`.\n\n- **Division-remainder identity:** For every dividend `a` and divisor `d > 0`, `a == (a // d) * d + (a % d)` and `0 <= (a % d) < d`.\n- **Adjacent half-open spans tile with zero gaps:** `[a, b)` followed by `[b, c)` covers `[a, c)` with total length `(b - a) + (c - b) = c - a`.\n- **Subtraction reverses addition:** `(base + delta) - base == delta`.\n- **Division by zero is undefined:** Never compute `a // 0` or `a % 0`; always guard `record_size > 0` and `block_size > 0` before dividing.\n\n### Try It by Hand\n\n1. A catalog file has a `16`-byte header and `48`-byte fixed records. Compute the half-open byte range `[start, end)` of record `7` (zero-based).\n2. Which `128`-byte block holds byte `400`, and what is its byte offset inside that block?\n\n### Verify Your Hand Work\n\n1. `start = 16 + (7 * 48) = 16 + 336 = 352`. `end = 352 + 48 = 400`. The half-open range is `[352, 400)` (inclusive bytes `352` to `399`). Check: `400 - 352 = 48`.\n2. `400 // 128 = 3` (since `3 * 128 = 384` and `4 * 128 = 512`). `400 % 128 = 400 - 384 = 16`. Reassembly check: `(3 * 128) + 16 = 384 + 16 = 400`.\n"
+	"lesson": "Integer arithmetic combines whole numbers using addition, subtraction, multiplication, integer division, and remainder to compute exact byte addresses and disk block locations.\n\n## Why Storage Math Needs Five Operations\n\nExact [[integer]] arithmetic turns a slot number into a byte offset and a disk block position without scanning earlier records.\n\nWhen `books_01.dat` stores `64`-byte book [[record|records]] packed back to back inside `256`-byte disk blocks, locating zero-based record `4` by reading records `0`, `1`, `2`, and `3` wastes four reads. Five integer operations compute the destination directly:\n\n- Addition (`+`) advances an address forward by a byte span (`start + length`).\n- Subtraction (`-`) measures the byte distance between two addresses (`end - start`).\n- Multiplication (`*`) converts a slot number into a byte jump (`index * record_size`).\n- Integer division (`//`) drops any remainder to identify which disk block holds a byte (`offset // block_size`).\n- Remainder (`%`) returns the leftover bytes inside that block (`offset % block_size`).\n\n## Core Storage Formulas Unpacked\n\nTwo compact formulas locate any fixed-width record and split its byte address into a block number and an intra-block position.\n\nLet $i$ be the zero-based slot number and $S$ be the uniform byte width of one record. Assuming every record has the exact same width $S$ bytes and slots start at `0`, multiplication gives the starting [[offset]]:\n\n$$\\text{offset} = i \\times S$$\n\nHere $i$ counts how many complete $S$-byte records precede the target slot, so multiplying $i$ by $S$ lands on its first byte.\n\nNext, let $B > 0$ be the byte size of one disk block and let $\\text{offset} \\ge 0$ be any byte address in the file. Two paired operations split that offset into a block index and an in-block byte position:\n\n$$\\text{block} = \\lfloor \\text{offset} / B \\rfloor \\quad \\text{in\\_block} = \\text{offset} \\bmod B$$\n\nReading the pair from the inside out: `block` counts how many full $B$-byte blocks come before the byte, and `in_block` counts how many extra bytes remain inside that block.\n\n## Tracing Record 4 Into Its Exact Block\n\nStep through locating zero-based record `4` ($S = 64$ bytes, $B = 256$ bytes per block), then watch how accidentally counting from `1` shifts every calculation off by a full record. Before stepping past step 2, predict which block holds byte `256`:\n\n::widget[slot-math-stepper]\n\n> [!WALKTHROUGH] Computing Record 4 by Hand\n> Suppose `books_01.dat` uses $S = 64$ bytes per record, $B = 256$ bytes per block, and target zero-based index $i = 4$.\n>\n> First, compute the starting byte: `offset = 4 * 64 = 256`. The record occupies bytes `256` through `256 + 64 - 1 = 319`.\n>\n> Next, find which block holds byte `256`: `block = 256 // 256 = 1` (block `0` holds bytes `0..255`).\n>\n> Finally, find the position inside block `1`: `in_block = 256 % 256 = 0`, placing record `4` right at the start of block `1`.\n>\n> To verify the calculation before reading disk, recombine `block * B + in_block` = `1 * 256 + 0 = 256`; matching the original `offset` confirms both division steps.\n\n> [!WARNING] Zero-Based vs One-Based Off-by-One Bugs\n> Humans call the first book \"record 1\", while byte offsets start at `0`. Plugging `i = 1` into `i * 64` jumps to byte `64` (the second record) and silently skips the first record. Subtract `1` from any human `1`-based count (`i = human_num - 1`) before multiplying.\n\n## Invariants That Always Hold\n\nFor any non-negative `offset` and block size $B > 0$, every valid address calculation satisfies three exact laws:\n\n$$\\text{offset} = (\\lfloor \\text{offset} / B \\rfloor) \\times B + (\\text{offset} \\bmod B)$$\n\n- Recombining `block * B + in_block` always recovers the exact starting `offset`.\n- The intra-block remainder always satisfies $0 \\le \\text{in\\_block} < B$, so it stays strictly inside one block.\n- An inclusive byte range from `start` through `end` contains `end - start + 1` bytes, whereas a half-open range `[start, end)` contains `end - start` bytes.\n\n::widget[arithmetic-quiz]\n",
+	"widgets": {
+		"slot-math-stepper": {
+			"type": "stepper",
+			"title": "State Trace: Locate Record 4 (S = 64 bytes, Block B = 256 bytes)",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Initialize inputs",
+					"action": "inputs: i = 4 (0-based), S = 64, B = 256",
+					"state": {
+						"index (i)": "4 (5th record)",
+						"record_size (S)": "64 bytes",
+						"block_size (B)": "256 bytes",
+						"offset": "pending",
+						"block / in_block": "pending"
+					},
+					"changed": ["index (i)", "record_size (S)", "block_size (B)"],
+					"note": "Start with zero-based slot 4, meaning four 64-byte records (slots 0, 1, 2, 3) sit ahead of it."
+				},
+				{
+					"label": "Compute byte offset",
+					"action": "offset = i * S = 4 * 64 = 256",
+					"state": {
+						"index (i)": "4",
+						"record_size (S)": "64 bytes",
+						"block_size (B)": "256 bytes",
+						"offset": "256 (bytes 256..319)",
+						"block / in_block": "pending"
+					},
+					"changed": ["offset"],
+					"note": "Multiplying 4 * 64 lands at byte 256. The record spans 64 bytes through byte 319."
+				},
+				{
+					"label": "Split into block and in-block offset",
+					"action": "block = 256 // 256 = 1; in_block = 256 % 256 = 0",
+					"state": {
+						"index (i)": "4",
+						"record_size (S)": "64 bytes",
+						"block_size (B)": "256 bytes",
+						"offset": "256",
+						"block / in_block": "block 1, byte 0"
+					},
+					"changed": ["block / in_block"],
+					"note": "Block 0 holds bytes 0..255, so byte 256 is byte 0 of block 1."
+				},
+				{
+					"label": "Verify reconstruction invariant",
+					"action": "check: block * B + in_block = 1 * 256 + 0 == 256",
+					"state": {
+						"index (i)": "4",
+						"record_size (S)": "64 bytes",
+						"block_size (B)": "256 bytes",
+						"offset": "256 (verified)",
+						"block / in_block": "block 1, byte 0"
+					},
+					"changed": ["offset"],
+					"note": "Recombining block * B + in_block matches 256 exactly, confirming the split."
+				},
+				{
+					"label": "Contrast: 1-based off-by-one mistake",
+					"action": "BUG: passing 5 (human '5th') -> 5 * 64 = 320 (block 1, byte 64)",
+					"state": {
+						"index (i)": "5 (WRONG: 1-based)",
+						"record_size (S)": "64 bytes",
+						"block_size (B)": "256 bytes",
+						"offset": "320 (reads 6th record!)",
+						"block / in_block": "block 1, byte 64"
+					},
+					"changed": ["index (i)", "offset", "block / in_block"],
+					"note": "Forgetting to subtract 1 from a 1-based human count silently reads the next record instead of throwing an error."
+				}
+			]
+		},
+		"arithmetic-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "A catalog file stores fixed 32-byte book records inside 128-byte disk blocks.",
+			"questions": [
+				{
+					"prompt": "What is the starting byte offset of zero-based record index 5?",
+					"options": [
+						{
+							"label": "128",
+							"explain": "128 = 4 * 32 is the start of zero-based index 4, not index 5."
+						},
+						{
+							"label": "160",
+							"explain": "Five complete 32-byte records (indices 0..4) precede index 5, so 5 * 32 = 160."
+						},
+						{
+							"label": "192",
+							"explain": "192 = 6 * 32 would place you at zero-based index 6."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "Using 128-byte blocks, which block and intra-block offset hold byte 160?",
+					"options": [
+						{
+							"label": "Block 1, byte 32",
+							"explain": "160 // 128 = 1 and 160 % 128 = 32. Check: 1 * 128 + 32 = 160."
+						},
+						{
+							"label": "Block 1, byte 60",
+							"explain": "1 * 128 + 60 = 188, not 160."
+						},
+						{
+							"label": "Block 2, byte 32",
+							"explain": "Block 2 starts at byte 256; byte 160 sits inside block 1 (bytes 128..255)."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "A book record spans bytes 34 through 47 inclusive. How many bytes long is the record?",
+					"options": [
+						{
+							"label": "13 bytes (47 - 34)",
+							"explain": "Subtracting inclusive endpoints drops one endpoint; you must add 1."
+						},
+						{
+							"label": "14 bytes (47 - 34 + 1)",
+							"explain": "Inclusive bounds [34, 47] contain 47 - 34 + 1 = 14 bytes (half-open [34, 48))."
+						},
+						{
+							"label": "15 bytes (47 - 34 + 2)",
+							"explain": "Counting 34..47 gives 14 bytes, so the next record starts at byte 48."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

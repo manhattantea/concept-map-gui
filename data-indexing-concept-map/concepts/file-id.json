@@ -18,5 +18,158 @@
 		"secondary-index",
 		"reindexing"
 	],
-	"lesson": "A file ID is a compact, unique identifier (usually a small [[integer]] or short [[string]]) that names which data [[file]] holds a referenced record.\n\n### Why Indexes Avoid Storing Full File Paths on Every Entry\n\nSuppose a book catalog grows beyond one data file and splits across `data/catalog/2026/books_01.dat`, `books_02.dat`, and `books_03.dat`.\n\nIf an index stores the full path string `\"data/catalog/2026/books_01.dat\"` (30 bytes) inside every one of `1,000,000` index entries, two problems appear immediately:\n\n1. **Space waste:** Repeating a 30-byte path a million times burns `30 MB` just to name three files.\n2. **Rename fragility:** Moving the folder from `data/catalog/2026/` to `/mnt/archive/` breaks all one million entries.\n\nA **file ID** replaces the repeated path with one tiny token—for example, a 4-byte unsigned integer (`u32`) such as `1`, `2`, or `3`—backed by one small **file manifest** mapping each file ID to its current path on disk.\n\n### Two-Part Resolution Model\n\nLooking up a file from a file ID takes one tiny table lookup:\n\n```text\nFile Manifest (stored once for the whole catalog)\n+---------+--------------------------------+\n| file_id | path on disk                   |\n+---------+--------------------------------+\n|    1    | data/catalog/2026/books_01.dat |\n|    2    | data/catalog/2026/books_02.dat |\n|    3    | data/catalog/2026/books_03.dat |\n+---------+--------------------------------+\n```\n\nNow each [[record-locator]] stores just `file_id = 2` (4 bytes instead of 30). Moving all files to a new directory requires updating only 3 rows in the manifest instead of rebuilding one million index entries.\n\n### Numeric vs String File IDs\n\n- **Unsigned integer (`u32`, default pick):** Fixed 4-byte width, fast exact [[equality]] check, zero padding, and trivial to pack inside binary index entries. Use this for almost all internal storage engines.\n- **Short string (`\"seg-002\"` or UUID):** Human-readable in logs and easier to merge across independent machines without a central counter, at the cost of extra bytes per entry.\n\n### Minimal Code Model\n\n```python\nFILE_MANIFEST: dict[int, str] = {\n    1: \"data/catalog/2026/books_01.dat\",\n    2: \"data/catalog/2026/books_02.dat\",\n    3: \"data/catalog/2026/books_03.dat\",\n}\n\ndef resolve_file_path(file_id: int) -> str:\n    if file_id not in FILE_MANIFEST:\n        raise KeyError(f\"Dangling file_id: {file_id}\")\n    return FILE_MANIFEST[file_id]\n```\n\n### Worked Example by Hand: Compare Space and Handle a File Move\n\nSuppose you have `10,000` index entries distributed across three files whose paths average `30` bytes each.\n\n1. **Storing full paths in every entry:** `10,000 * 30 = 300,000` bytes.\n2. **Storing a 4-byte `u32` file ID + 3-row manifest:**\n   - Index entries: `10,000 * 4 = 40,000` bytes.\n   - Manifest: `3 * (4 + 30) = 102` bytes.\n   - Total: `40,102` bytes (saving `259,898` bytes, over 86%).\n3. **Moving `books_02.dat` to `archive/books_02.dat`:**\n   - Update manifest row `2` from `\"data/catalog/2026/books_02.dat\"` to `\"archive/books_02.dat\"`.\n   - Index entries holding `file_id = 2` need **0 edits**.\n\n### Silent Mistake to Avoid: Reusing Retired File IDs\n\n**Assumption contract:** Once a file ID is assigned to a data file, never assign that same ID number to a different newly created file while old index entries might still reference it.\n\nIf you delete `books_02.dat` (`file_id = 2`) and immediately reuse `file_id = 2` for a brand-new file `books_new.dat`, any stale [[record-locator]] still pointing to `(file_id = 2, offset = 64)` will silently read unrelated bytes from the new file instead of failing cleanly. Always assign monotonically increasing IDs (`1, 2, 3, 4, ...`) so deleted IDs raise a clear missing-file error and protect [[referential-integrity]].\n\n### Try It by Hand\n\n1. You have `50,000` index entries pointing into `4` files whose average path length is `40` bytes. Compute the total bytes saved by replacing full paths with 4-byte integer file IDs (including the 4-row manifest).\n2. Suppose `books_01.dat` (`file_id = 1`) and `books_02.dat` (`file_id = 2`) are merged into a new file `books_merged.dat`. Should `books_merged.dat` receive `file_id = 1`, `file_id = 2`, or `file_id = 3`, and why?\n\n### Verify Your Hand Work\n\n1. Full paths: `50,000 * 40 = 2,000,000` bytes. With 4-byte IDs: `(50,000 * 4) + 4 * (4 + 40) = 200,000 + 176 = 200,176` bytes. Savings: `2,000,000 - 200,176 = 1,799,824` bytes.\n2. Assign `file_id = 3`. Reusing `1` or `2` risks having an un-updated index entry silently seek to a stale byte offset inside the merged file and return corrupt bytes.\n"
+	"lesson": "A file ID is a compact, unique [[integer]] or short [[string]] that identifies which data [[file]] holds a referenced record without repeating filesystem paths inside every index entry.\n\n## Why Indexes Avoid Storing Full File Paths\n\nReplacing repeated path strings with a `4`-byte ID shrinks index size dramatically and lets you move data files without rewriting the index.\n\nOnce a bookstore catalog spans `books_01.dat`, `books_02.dat`, and later segments, storing `\"/var/lib/bookstore/catalog/books_01.dat\"` (`39` bytes) inside `1,000,000` index entries burns `39 MB` on identical path text. Worse, moving the directory from `/var/lib/bookstore/` to `/mnt/archive/bookstore/` forces rewriting all `1,000,000` entries.\n\nAssigning a `4`-byte **file ID** (`1` for `books_01.dat`, `2` for `books_02.dat`) drops that footprint to `4 MB` and isolates every directory move to one small lookup table.\n\n## How Two-Part File Resolution Works\n\nThree components hand a compact ID forward until it becomes an open file handle:\n\n- The [[index-entry]] stores only the small `file_id` (such as `1`).\n- The catalog table maps each live `file_id` to its current filesystem path (`1 -> \"/data/books_01.dat\"`).\n- The file opener tests [[equality]] on `file_id` inside the catalog and opens the returned path.\n\nThe entry hands `file_id = 1` to the catalog, and the catalog hands `\"/data/books_01.dat\"` to the file opener, keeping physical paths out of every index page.\n\n::widget[file-id-resolution-diagram]\n\n## Choosing Numeric vs String File IDs\n\nStorage engines choose between integer IDs and short string IDs based on entry count and whether humans inspect raw entries directly.\n\n| Choice | Size per Entry | Comparison Cost | Best Fit |\n| --- | --- | --- | --- |\n| Unsigned `uint32` [[integer]] (`1`, `2`, `3`) | Fixed `4` bytes | One CPU integer compare | High-volume binary indexes where space and speed matter |\n| Short [[string]] (`\"seg_001\"`, `\"2026-q4\"`) | Variable (`7`+ bytes plus length) | Byte-sequence compare | Small human-readable manifests or JSON metadata |\n\n> [!TIP] Everyday Default Rule\n> Pick a monotonically increasing `uint32` integer (`1, 2, 3, ...`) as the default file ID inside binary indexes. Switch to string IDs only when humans read raw entries directly and entry counts stay small.\n\n## Minimal Code Model\n\nThe resolver assumes every active `file_id` lives in `catalog` and raises `KeyError` immediately for any retired or unknown ID.\n\n```python\ncatalog = {\n    1: \"/data/books_01.dat\",\n    2: \"/data/books_02.dat\",\n}\n\ndef resolve_path(file_id: int) -> str:\n    if file_id not in catalog:\n        raise KeyError(f\"unknown file_id: {file_id}\")\n    return catalog[file_id]\n\n# Moving books_01.dat updates one table entry, zero index entries:\ncatalog[1] = \"/archive/books_01.dat\"\n```\n\n## Tracing a File Move and a Retired ID\n\nStep through resolving `file_id = 1` before and after relocating `books_01.dat`, then compare retiring ID `1` cleanly against reusing it for a new segment:\n\n::widget[file-id-trace-stepper]\n\n> [!WALKTHROUGH] Space Saved Across 1,000,000 Index Entries\n> Suppose an index holds `1,000,000` entries and each filesystem path takes `40` bytes.\n>\n> Storing full paths consumes `1,000,000 * 40 = 40,000,000` bytes (`~38.1 MiB`).\n>\n> Storing `4`-byte `uint32` file IDs consumes `1,000,000 * 4 = 4,000,000` bytes (`~3.8 MiB`) plus `40` bytes inside the catalog table. That cuts `36,000,000` bytes (`90%`) and turns a directory move into one catalog edit.\n\n> [!WARNING] Never Reuse a Retired File ID\n> When `books_01.dat` (`file_id = 1`) is retired and deleted, assigning `file_id = 1` to a new `books_03.dat` turns every stale [[record-locator]] holding `(1, 34)` into a silent bug: it opens `books_03.dat` and reads unrelated bytes at offset `34` instead of failing loudly. Always increment a monotonic counter (`next_file_id += 1`) and leave retired IDs absent from the catalog so stale lookups raise an immediate error (preserving [[referential-integrity]]).\n\n::widget[file-id-quiz]\n",
+	"widgets": {
+		"file-id-resolution-diagram": {
+			"type": "diagram",
+			"title": "Indirection Through a File Catalog Table",
+			"caption": "Index entries stay compact and path-independent; only the catalog table knows where files live on disk.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "entry",
+					"title": "INDEX ENTRY",
+					"subtitle": "key=\"BK-319\" -> file_id=1, off=34",
+					"tone": "primary"
+				},
+				{
+					"id": "catalog",
+					"title": "FILE CATALOG TABLE",
+					"subtitle": "1 -> /archive/books_01.dat\n2 -> /data/books_02.dat",
+					"tone": "blue"
+				},
+				{
+					"id": "disk",
+					"title": "TARGET DATA FILE",
+					"subtitle": "open(/archive/books_01.dat) + seek(34)",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{ "from": "entry", "to": "catalog", "label": "lookup id=1" },
+				{ "from": "catalog", "to": "disk", "label": "current path" }
+			]
+		},
+		"file-id-trace-stepper": {
+			"type": "stepper",
+			"title": "Resolving file_id = 1 Across a Move and a Retirement",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Initial lookup for (file_id=1, offset=34)",
+					"action": "resolve_path(1) -> \"/data/books_01.dat\"",
+					"state": {
+						"catalog[1]": "\"/data/books_01.dat\"",
+						"index_entry": "BK-319 -> (1, 34)",
+						"resolved_path": "\"/data/books_01.dat\"",
+						"status": "OK: reads BK-319"
+					},
+					"changed": ["catalog[1]", "resolved_path", "status"],
+					"note": "Catalog maps file_id 1 to /data/books_01.dat. Reader seeks to byte 34 and fetches BK-319."
+				},
+				{
+					"label": "Move books_01.dat to /archive/",
+					"action": "catalog[1] = \"/archive/books_01.dat\" (0 index entries rewritten)",
+					"state": {
+						"catalog[1]": "\"/archive/books_01.dat\"",
+						"index_entry": "BK-319 -> (1, 34) [unchanged]",
+						"resolved_path": "\"/archive/books_01.dat\"",
+						"status": "OK: reads BK-319 from new path"
+					},
+					"changed": ["catalog[1]", "resolved_path"],
+					"note": "Updating one row in the catalog table keeps every saved (1, offset) locator working immediately."
+				},
+				{
+					"label": "Retire file_id 1 and assign next ID 3 to new segment",
+					"action": "del catalog[1]; catalog[3] = \"/data/books_03.dat\"",
+					"state": {
+						"catalog[1]": "<retired / absent>",
+						"catalog[3]": "\"/data/books_03.dat\"",
+						"stale_lookup(1)": "raises KeyError(1)",
+						"status": "SAFE: stale pointer caught loudly"
+					},
+					"changed": ["catalog[1]", "catalog[3]", "stale_lookup(1)", "status"],
+					"note": "Leaving ID 1 retired ensures any forgotten pointer fails immediately instead of reading the wrong file."
+				},
+				{
+					"label": "Contrast BUG: reusing retired ID 1 for books_03.dat",
+					"action": "BUG: catalog[1] = \"/data/books_03.dat\"; stale lookup(1, 34)",
+					"state": {
+						"catalog[1]": "\"/data/books_03.dat\" (REUSED!)",
+						"stale_lookup(1)": "opens books_03.dat at byte 34",
+						"returned_bytes": "garbage / wrong book",
+						"status": "CORRUPTION: silent wrong read"
+					},
+					"changed": [
+						"catalog[1]",
+						"stale_lookup(1)",
+						"returned_bytes",
+						"status"
+					],
+					"note": "Reusing ID 1 tricks stale locators into reading random bytes from an unrelated file."
+				}
+			]
+		},
+		"file-id-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply file ID indirection and monotonic ID assignment to multi-file storage.",
+			"questions": [
+				{
+					"prompt": "You move books_02.dat (file_id = 2) from /ssd/books_02.dat to /hdd/books_02.dat. What must you update?",
+					"options": [
+						{
+							"label": "Only the single row for file_id = 2 in the file catalog table.",
+							"explain": "Because index entries store file_id = 2 rather than the path, updating the catalog row redirects every entry at once."
+						},
+						{
+							"label": "Every index entry that points to a record in books_02.dat.",
+							"explain": "Avoiding full index rewrites on path moves is one of the main reasons file IDs exist."
+						},
+						{
+							"label": "Every byte offset inside books_02.dat.",
+							"explain": "Moving a file as a whole does not change byte offsets inside it."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why should retired file IDs never be reassigned to newly created files?",
+					"options": [
+						{
+							"label": "Because uint32 integers run out after 255 files.",
+							"explain": "A uint32 holds over 4.29 billion unique file IDs, which rarely exhausts."
+						},
+						{
+							"label": "Because stale locators holding the old ID would silently open the new file and read wrong bytes.",
+							"explain": "Leaving retired IDs unused turns stale-pointer bugs into immediate, detectable missing-ID errors."
+						},
+						{
+							"label": "Because operating systems lock file IDs permanently in the kernel.",
+							"explain": "File IDs in your storage catalog are application-level numbers; monotonic assignment is a safety invariant you enforce."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "An index holds 500,000 entries. Replacing a 44-byte file path with a 4-byte uint32 file ID saves how many bytes across the index?",
+					"options": [
+						{
+							"label": "2,000,000 bytes (~2 MB)",
+							"explain": "2,000,000 bytes is the total size of the 4-byte IDs, not the savings."
+						},
+						{
+							"label": "20,000,000 bytes (~19 MiB)",
+							"explain": "Each entry saves 44 - 4 = 40 bytes, and 500,000 * 40 = 20,000,000 bytes."
+						},
+						{
+							"label": "22,000,000 bytes (~21 MiB)",
+							"explain": "22,000,000 bytes is 500,000 * 44; you must subtract the 4 bytes spent per file ID."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

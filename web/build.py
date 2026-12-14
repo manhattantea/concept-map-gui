@@ -153,6 +153,7 @@ def compile_concept_map(map_dir: Path) -> dict[str, Any]:
             "used_by": list(card.used_by),
             "widgets": card.widgets,
             "blocks": serialized_blocks,
+            "file_path": str(card.file_path) if card.file_path is not None else None,
         }
 
         graph = build_prereq_tree(

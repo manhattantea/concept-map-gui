@@ -19,5 +19,181 @@
 		"chunk-skipping",
 		"data-locality"
 	],
-	"lesson": "An offset is a non-negative [[integer]] measuring how many [[byte|bytes]] forward to step from a fixed origin (usually byte `0` of a file or buffer) to reach a target item.\n\n### Why Offsets Count Distance Instead of Slot Numbers\n\nThink of a ruler placed at the very start of `books_01.dat`. The first byte sits at distance `0` from the start, so its offset is `0`. The second byte sits `1` byte past the start, so its offset is `1`.\n\nWhy not just say \"go to record #3\"? Because records often have different lengths: `\"Dune\"` takes `14` bytes while `\"The Hobbit\"` takes `20` bytes. Without scanning earlier records, you cannot guess where record #3 starts. Storing its exact byte **offset** lets the OS `seek(offset)` directly to the right byte in one step, regardless of how many variable-length records sit before it.\n\n```text\nOrigin (byte 0 of books_01.dat)\n|\nv\n0             14                    34             48\n+-------------+---------------------+--------------+\n| BK-207 (14B)| BK-104 (20B)        | BK-319 (14B) |\n+-------------+---------------------+--------------+\n              ^                     ^\n        offset = 14           offset = 34\n```\n\n### Formulas for Computing Offsets\n\nAssume zero-based byte counting from a fixed origin `base` (`base = 0` for the start of a file), and all lengths are in bytes.\n\n```text\n1. Sequential (variable-length) records:\n   offset[0]     = header_size\n   offset[i + 1] = offset[i] + size[i]\n\n2. Fixed-width records (every record has identical width W > 0):\n   offset[i] = header_size + (i * W)\n\n3. Field inside a record (combining an absolute offset with a field offset):\n   field_offset = record_offset + field_delta\n```\n\nNotice the assumption behind formula 2: it holds *only* when every record has the exact same byte width `W`. The moment a single record is `20` bytes instead of `14`, multiplication breaks, and you must track each record's offset via formula 1 (or record it in an [[index]]).\n\n### Worked Example by Hand: Build an Offset Table for Variable-Length Records\n\nSuppose `books_01.dat` begins with a `16`-byte file header, followed by four variable-length book records with on-disk sizes `14`, `20`, `14`, and `26` bytes.\n\nCompute each record's starting offset and half-open byte span `[start, end)` using [[arithmetic]]:\n\n1. Header occupies `[0, 16)` (bytes `0..15`).\n2. Record 0 (`BK-207`, size `14`): `offset[0] = 16`. Ends at `16 + 14 = 30` -> occupies `[16, 30)` (bytes `16..29`).\n3. Record 1 (`BK-104`, size `20`): `offset[1] = 30`. Ends at `30 + 20 = 50` -> occupies `[30, 50)` (bytes `30..49`).\n4. Record 2 (`BK-319`, size `14`): `offset[2] = 50`. Ends at `50 + 14 = 64` -> occupies `[50, 64)` (bytes `50..63`).\n5. Record 3 (`BK-412`, size `26`): `offset[3] = 64`. Ends at `64 + 26 = 90` -> occupies `[64, 90)` (bytes `64..89`).\n\nMidpoint check: sum all sizes plus header: `16 + 14 + 20 + 14 + 26 = 90`, which matches the end of Record 3 exactly.\n\nNow find the exact byte offset of the `year` field inside Record 1 (`BK-104`, `offset = 30`). If `year` always sits at the last 2 bytes of the 20-byte record, its inner delta is `20 - 2 = 18`. Therefore:\n\n`year_offset = 30 + 18 = 48` (bytes `48..49`).\n\n### Absolute Offset vs Relative Offset\n\nEvery offset is meaningless without naming its **origin**:\n\n- An **absolute (file) offset** measures from byte `0` of the file (`offset = 48` means byte `48` of `books_01.dat`).\n- A [[relative-offset]] measures from a local anchor such as the start of the current record or block (`field_delta = 18` means `18` bytes past the start of Record 1).\n\nMixing the two is a classic silent bug: seeking to `18` instead of `30 + 18 = 48` reads the middle of Record 0 instead of Record 1's year.\n\n### Try It by Hand\n\n1. A file starts with a `24`-byte header followed by three records of sizes `18`, `30`, and `12` bytes. Write the starting byte offset of each record and the final file size.\n2. Inside the third record, a 6-byte book code starts at relative offset `2` (right after a 2-byte length prefix). What is the book code's absolute byte offset in the file?\n\n### Verify Your Hand Work\n\n1. Header: `[0, 24)`. Record 0 starts at `24` (`[24, 42)`). Record 1 starts at `24 + 18 = 42` (`[42, 72)`). Record 2 starts at `42 + 30 = 72` (`[72, 84)`). Final file size is `84` bytes. Check: `24 + 18 + 30 + 12 = 84`.\n2. Record 2 starts at absolute offset `72`, so the book code starts at `72 + 2 = 74` (occupying bytes `74..79`).\n"
+	"lesson": "An offset is a non-negative [[integer]] counting how many [[byte|bytes]] forward to step from a fixed origin (usually byte `0` of a file or buffer) to reach a target item.\n\n## Why Offsets Count Bytes Instead of Record Numbers\n\nOperating systems address files by byte count because they do not know where variable-length records start or end.\n\nIn `books_01.dat`, three variable-length book records sit back to back: `\"BK-207|Dune\"` (`14` bytes), `\"BK-104|The Hobbit\"` (`20` bytes), and `\"BK-319|1984\"` (`14` bytes). Asking the OS for \"book number 3\" fails because the OS has no way to know the sizes of books 1 and 2.\n\nAn **offset** supplies the exact byte distance from byte `0`. Calling `seek(34)` skips the first `34` bytes (`14 + 20`) and lands on the first byte of `\"BK-319|1984\"`.\n\n## Two Formulas for Computing Offsets\n\nThe offset calculation depends on whether every record shares one uniform byte width or varies in size.\n\nFor fixed-width files, this formula assumes every record has the exact same width $S$ bytes and slot index $i$ starts at `0`:\n\n$$\\text{offset}_i = i \\times S$$\n\nHere $i$ counts how many complete records sit ahead of the target slot, and $S$ is the byte width of one record; [[arithmetic]] multiplies them to yield the starting byte.\n\nFor variable-length files, let $k$ be the zero-based record index and let $L_j$ be the total byte size of record $j$ (including any length header). Assuming records sit back to back starting at byte `0`, each record begins immediately after the cumulative sum of every earlier record:\n\n$$\\text{offset}_0 = 0 \\quad \\text{offset}_k = \\text{offset}_{k-1} + L_{k-1} = \\sum_{j=0}^{k-1} L_j$$\n\nReading that formula plainly: $\\text{offset}_0$ starts at byte `0`, and each next offset adds the previous record's total byte size $L_{k-1}$ to its starting offset.\n\n## Building an Offset Table for Variable-Length Records\n\nStep through appending `14`-byte, `20`-byte, and `14`-byte book records into `books_01.dat` and watch each starting offset and end-of-file position update. Before advancing to step 3, predict the starting offset of `BK-319`:\n\n::widget[offset-tape-stepper]\n\n> [!WALKTHROUGH] Tracing Cumulative Offsets by Hand\n> Suppose `books_01.dat` starts empty, so the next free byte is `0`.\n>\n> Appending `BK-207` (`14` bytes) places it at offset `0` (bytes `0..13`) and moves the next free byte to `0 + 14 = 14`.\n>\n> Appending `BK-104` (`20` bytes) places it at offset `14` (bytes `14..33`) and moves the next free byte to `14 + 20 = 34`.\n>\n> Appending `BK-319` (`14` bytes) places it at offset `34` (bytes `34..47`), bringing total file size to `34 + 14 = 48` bytes.\n\n## Absolute Offset vs Relative Offset\n\nEarlier, we anchored every offset to byte `0` of the entire [[file]]. That picture holds while bytes stay put in the file, yet breaks whenever background compaction copies a whole disk page to a new file position; anchoring internal pointers to the start of the page keeps them valid after the move.\n\n| Offset Kind | Origin (Byte 0) | When It Moves With Data | Everyday Use |\n| --- | --- | --- | --- |\n| Absolute file offset | Start of the [[file]] (byte `0`) | Breaks if earlier bytes shift | Top-level [[record-locator]] pointing into a data file |\n| [[relative-offset|Relative offset]] | Start of a local page, block, or header | Stays valid when the whole block moves | Fields or entries packed inside one movable disk page |\n\n> [!TIP] Everyday Default Rule\n> Store an **absolute file offset** in top-level index entries that call `seek(offset)` directly on a data file. Switch to a **[[relative-offset]]** inside self-contained blocks or pages that compaction may relocate to a different file position later.\n\n> [!WARNING] Offsets Measure Distance, Not 1-Based Position\n> The first byte of a file has offset `0` because you step `0` bytes from the origin to reach it. Passing offset `1` for the first byte skips byte `0` and misaligns every multi-byte header and key read afterward.\n\n::widget[offset-quiz]\n",
+	"widgets": {
+		"offset-tape-stepper": {
+			"type": "stepper",
+			"title": "Appending Variable-Length Records Into books_01.dat",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["offset 0", "offset 14", "offset 34", "EOF 48"],
+			"steps": [
+				{
+					"label": "Start with empty file (EOF = 0)",
+					"items": [
+						{ "label": "empty", "sub": "0 B" },
+						{ "label": "-", "sub": "" },
+						{ "label": "-", "sub": "" },
+						{ "label": "-", "sub": "" }
+					],
+					"states": { "0": "active", "1": "muted", "2": "muted", "3": "muted" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "next = 0",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "An empty file has size 0, so the first appended record will begin at offset 0."
+				},
+				{
+					"label": "Append BK-207 (14 bytes) at offset 0",
+					"items": [
+						{ "label": "BK-207", "sub": "14 B (0..13)" },
+						{ "label": "free", "sub": "at 14" },
+						{ "label": "-", "sub": "" },
+						{ "label": "-", "sub": "" }
+					],
+					"states": { "0": "found", "1": "active", "2": "muted", "3": "muted" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "off = 0",
+							"position": "top",
+							"tone": "highlight"
+						},
+						{
+							"index": 1,
+							"label": "next = 14",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "BK-207 occupies bytes 0..13. Adding its 14-byte length advances the next write offset to 14."
+				},
+				{
+					"label": "Append BK-104 (20 bytes) at offset 14",
+					"items": [
+						{ "label": "BK-207", "sub": "14 B (0..13)" },
+						{ "label": "BK-104", "sub": "20 B (14..33)" },
+						{ "label": "free", "sub": "at 34" },
+						{ "label": "-", "sub": "" }
+					],
+					"states": {
+						"0": "sorted",
+						"1": "found",
+						"2": "active",
+						"3": "muted"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "off = 14",
+							"position": "top",
+							"tone": "highlight"
+						},
+						{
+							"index": 2,
+							"label": "next = 34",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "BK-104 starts at 14 and spans 20 bytes (14..33). Next write offset becomes 14 + 20 = 34."
+				},
+				{
+					"label": "Append BK-319 (14 bytes) at offset 34",
+					"items": [
+						{ "label": "BK-207", "sub": "14 B (0..13)" },
+						{ "label": "BK-104", "sub": "20 B (14..33)" },
+						{ "label": "BK-319", "sub": "14 B (34..47)" },
+						{ "label": "EOF", "sub": "48 B total" }
+					],
+					"states": {
+						"0": "sorted",
+						"1": "sorted",
+						"2": "found",
+						"3": "warning"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "off = 34",
+							"position": "top",
+							"tone": "highlight"
+						},
+						{
+							"index": 3,
+							"label": "EOF = 48",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "BK-319 sits at 34..47. Total file size is 48 bytes, and every earlier offset stayed untouched."
+				}
+			]
+		},
+		"offset-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Calculate offsets for variable-length and movable book records.",
+			"questions": [
+				{
+					"prompt": "A file already ends at byte 48. You append a 16-byte record for BK-412, then a 22-byte record for BK-508. What is the starting offset of BK-508?",
+					"options": [
+						{
+							"label": "48",
+							"explain": "Byte 48 is the starting offset of BK-412, which occupies bytes 48..63."
+						},
+						{
+							"label": "64",
+							"explain": "BK-412 starts at 48 and takes 16 bytes (48..63), so BK-508 starts at 48 + 16 = 64."
+						},
+						{
+							"label": "86",
+							"explain": "86 = 64 + 22 is the new end-of-file after BK-508, not BK-508's starting byte."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "A 4,096-byte disk page holds an entry at relative offset 120 from the page start. The page moves from file offset 8,192 to file offset 16,384. What changes?",
+					"options": [
+						{
+							"label": "Its absolute file offset changes from 8,312 to 16,504, while its relative offset stays 120.",
+							"explain": "Relative offsets are anchored to the start of the page, so moving the page whole keeps them valid."
+						},
+						{
+							"label": "Both the relative offset and the absolute offset double.",
+							"explain": "The entry did not move inside its page, so its relative offset remains 120."
+						},
+						{
+							"label": "Neither offset changes because pages track their own file IDs.",
+							"explain": "The absolute offset measured from byte 0 of the file increases by 8,192 bytes."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why does deleting 14 bytes from the start of books_01.dat by rewriting the file break saved offsets?",
+					"options": [
+						{
+							"label": "Because the operating system forbids files from shrinking.",
+							"explain": "Files can shrink, but shifting remaining bytes leftward changes every surviving record's distance from byte 0."
+						},
+						{
+							"label": "Because every surviving record shifts 14 bytes earlier, making old saved offsets point 14 bytes too far.",
+							"explain": "Record BK-104 moves from byte 14 to byte 0, so seeking to saved offset 14 now lands in the wrong place."
+						},
+						{
+							"label": "Because offsets must always be multiples of 16.",
+							"explain": "Offsets can be any non-negative integer; the breakage comes from shifting bytes under saved addresses."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

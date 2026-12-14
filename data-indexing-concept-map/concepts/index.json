@@ -27,5 +27,215 @@
 		"secondary-index",
 		"covering-index"
 	],
-	"lesson": "An index is a separate, organized lookup structure storing [[index-entry|index entries]] (`key -> record locator`) so you can jump straight to a matching [[record]] without reading every byte of your data files.\n\n### The Problem an Index Solves\n\nSuppose a bookstore appends `100,000` book [[record|records]] across `books_01.dat` and `books_02.dat` in the order books arrive at the warehouse. When a customer asks for `\"BK-319\"`, the records sit in arrival order, not book-code order.\n\nWithout an index, finding `\"BK-319\"` forces a **full scan**: open `books_01.dat` at byte `0`, read record after record, check [[equality]] on each book code, and stop only when you hit a match (or reach the end of every file). On average you read half the catalog; if the code does not exist, you read 100% of it.\n\nAn **index** works like the back-of-book index in a textbook. Instead of rearranging the chapters (your data files), you maintain a small, neatly organized auxiliary structure holding only compact keys and exact physical addresses.\n\n### How the Pieces Work Together\n\nFour components collaborate during every indexed lookup:\n\n- **[[key]]:** The normalized value you search by (`\"BK-319\"`).\n- **[[index-entry]]:** One `key -> locator` pair stored inside the index.\n- **[[record-locator]]:** The `(file_id, offset)` address telling you which [[file]] and byte position hold the full payload.\n- **Data [[file]]:** The storage file holding the complete [[record]] bytes.\n\nA lookup passes clean values across two boundaries: **query key -> index search -> record locator -> file seek & read -> full record**.\n\n```text\nQuery: \"BK-319\"\n   |\n   v\n+-----------------------------------+      Data Files (unsorted arrival order)\n| Sorted Index (books.idx)          |\n|-----------------------------------|      books_01.dat (file_id = 1)\n| key      | locator (file, offset) |      +----+----------------------+------+\n|----------|------------------------|      | 0  | BK-207 | Dune        | 1965 |\n| BK-104   | (1, 14)                |      | 14 | BK-104 | The Hobbit  | 1937 |\n| BK-207   | (1, 0)                 |  +-->| 34 | BK-319 | 1984        | 1949 |\n| BK-319   | (1, 34) ---------------+--+   +----+----------------------+------+\n| BK-412   | (2, 0)                 |\n| BK-508   | (2, 16)                |      books_02.dat (file_id = 2)\n+-----------------------------------+      +----+----------------------+------+\n                                           | 0  | BK-412 | Foundation  | 1951 |\n                                           | 16 | BK-508 | Solaris     | 1961 |\n                                           +----+----------------------+------+\n```\n\n### Worked Example by Hand: Full Scan vs Sorted Index Lookup\n\nUsing the 5-book catalog above, trace finding `\"BK-319\"` both ways by hand.\n\n**Method 1: Full scan (no index)**\n\n1. Open `books_01.dat` at byte `0`, read `BK-207`: `\"BK-207\" == \"BK-319\"` is `false`.\n2. Read next record at byte `14` (`BK-104`): `\"BK-104\" == \"BK-319\"` is `false`.\n3. Read next record at byte `34` (`BK-319`): `\"BK-319\" == \"BK-319\"` is `true` -> return `1984`.\n\nCost on 5 records: 3 full record reads. Cost on `100,000` records: ~`50,000` full record reads on average, `100,000` for a missing key.\n\n**Method 2: Sorted index (binary search on 5 index entries, indices `0..4`)**\n\n1. Inspect middle entry `mid = (0 + 4) // 2 = 2`: key is `\"BK-319\"`.\n2. Check [[equality]]: `\"BK-319\" == \"BK-319\"` is `true` -> extract locator `(1, 34)`.\n3. Resolve `file_id = 1` -> `books_01.dat`, `seek(34)`, read 14 bytes -> return `\"BK-319 | 1984 | 1949\"`.\n\nNow test a *missing* key `\"BK-350\"` on the same sorted index:\n\n1. `low = 0, high = 4` -> `mid = 2` (`\"BK-319\"`). Since `\"BK-350\" > \"BK-319\"`, narrow to `low = 3, high = 4`.\n2. `mid = (3 + 4) // 2 = 3` (`\"BK-412\"`). Since `\"BK-350\" < \"BK-412\"`, narrow to `low = 3, high = 2`.\n3. `low > high`: stop immediately and return **not found** after **0 data-file reads**.\n\nEven at `100,000` books, binary search checks at most `17` tiny entries (`2^17 = 131,072`) plus `1` single seek into the data file.\n\n### Full Scan vs Index: Trade-Offs to Weigh\n\nAn index is never free. Every write to a data file must also update every index built over that data, and every index consumes extra disk and RAM space.\n\n| Dimension | Full Scan (No Index) | Indexed Lookup |\n| --- | --- | --- |\n| **Point read (`key == X`)** | Slow: scales linearly with total records (`O(N)`) | Fast: `O(1)` in a [[hash-index]] or `O(log N)` in a [[b-tree-index]] |\n| **Missing key proof** | Must read 100% of every data file | Proven absent from the index with 0 data-file reads |\n| **Write / insert cost** | Minimal: append record to data file once | Higher: write data record *plus* update each index entry |\n| **Storage space** | Data files only | Data files + auxiliary index bytes |\n| **Best default choice** | Tiny datasets or queries reading >20–30% of all records | Selective lookups returning one or a few records out of many |\n\n### How Different Index Families Organize Their Entries\n\nAll indexes share the same core contract (`key -> record locator`), differing only in *how* they arrange their entries:\n\n- **[[hash-index]]:** Hashes the key straight to a bucket for `O(1)` exact-equality lookups, but cannot do range scans.\n- **[[b-tree-index]]:** Keeps entries sorted in balanced disk pages for fast exact lookups *and* ordered range scans (`BK-200` through `BK-400`).\n- **[[lsm-tree-index]]:** Buffers writes in memory and flushes sorted immutable files to maximize write speed.\n- **[[inverted-index]]:** Maps each word or tag inside text to a list of matching record locators.\n\n### The Fundamental Index Invariant\n\n**Assumption contract:** An index is a *derived* copy of truth; the data files remain the source of truth.\n\nEvery live record in the data files must have a matching index entry pointing to its current `(file_id, offset)`, and no index entry may point to a deleted or overwritten slot. If a crash or bug breaks that sync, you can always discard the index and rebuild it from scratch by scanning the data files once ([[reindexing]]).\n\n### Try It by Hand\n\nUsing the 5-entry sorted index `[(0: BK-104 -> (1, 14)), (1: BK-207 -> (1, 0)), (2: BK-319 -> (1, 34)), (3: BK-412 -> (2, 0)), (4: BK-508 -> (2, 16))]`:\n\n1. Trace binary search step by step (`low`, `high`, `mid`, key compared) to find `\"BK-508\"`, and state which file and byte offset you seek to.\n2. Suppose you append a new book `BK-250` to `books_02.dat` at offset `38`. List the two exact writes required to keep the catalog and index in sync.\n\n### Verify Your Hand Work\n\n1. Start `low = 0, high = 4` -> `mid = 2` (`\"BK-319\"` < `\"BK-508\"`, so `low = 3`). Next `low = 3, high = 4` -> `mid = 3` (`\"BK-412\"` < `\"BK-508\"`, so `low = 4`). Next `low = 4, high = 4` -> `mid = 4` (`\"BK-508\" == \"BK-508\"` -> hit!). Locator is `(2, 16)`: open `books_02.dat` and `seek(16)`.\n2. First, append the `BK-250` record bytes to `books_02.dat` at byte `38`. Second, insert the new index entry `(\"BK-250\", (2, 38))` into `books.idx` in sorted position between `BK-207` and `BK-319`.\n"
+	"lesson": "An index stores compact [[index-entry|index entries]] (`key -> record locator`) in a separate lookup structure so queries jump straight to matching [[record|records]] instead of scanning entire data files.\n\n## Why Queries Outgrow Full Scans\n\nAppending records in arrival order makes writes fast, yet leaves every search with no shortcut to a target book.\n\nWhen a bookstore appends `100,000` book records across `books_01.dat` and `books_02.dat` as shipments arrive, the bytes sit in arrival order rather than book-code order. Searching for `\"BK-412\"` without an auxiliary structure forces a **full scan**: the reader opens `books_01.dat` at byte `0`, reads record after record, and tests [[equality]] on every code until it finds a match or exhausts every file. On average, a hit inspects `50,000` full records, and proving a code absent reads all `100,000`.\n\nAn **index** closes that gap without rearranging the data files. It keeps a compact copy of sorted or hashed [[key|keys]] paired with exact physical addresses inside `books.idx`.\n\n## How Four Parts Collaborate on Every Lookup\n\nAn indexed lookup passes a canonical query key across two boundaries to return a full record without touching unrelated files.\n\nFour parts divide the work:\n\n- [[key]] holds the canonical search value (`\"BK-412\"`).\n- [[index-entry]] stores one compact `(key, locator)` pair inside `books.idx`.\n- [[record-locator]] carries the `(file_id, offset)` address returned on a hit (`(2, 0)`).\n- The data [[file]] holds the full [[record]] bytes (`books_02.dat` starting at byte `0`).\n\nThe query hands `\"BK-412\"` to `books.idx`, which resolves the key to locator `(2, 0)`. The reader then hands `(2, 0)` to the file layer, which opens `books_02.dat`, seeks to byte `0`, and returns the full record.\n\n::widget[index-architecture-diagram]\n\n## Tracing a Sorted Lookup (Hit and Miss)\n\nBinary search assumes the entries inside `books.idx` stay in strict sorted key order; if even one entry sits out of order, binary search can discard the half holding the target.\n\nStep through `5` sorted entries in `books.idx` (`indices 0..4`) to locate `\"BK-412\"`, then watch missing key `\"BK-350\"` prove absence with `0` data-file reads. Before advancing to step 3, predict which entry binary search compares first when looking up `\"BK-350\"`:\n\n::widget[index-lookup-stepper]\n\n> [!WALKTHROUGH] Full Scan vs Binary Search on 100,000 Books\n> Suppose `books_01.dat` and `books_02.dat` hold `100,000` unsorted book records.\n>\n> A full scan averages `50,000` full record reads for a hit and reads all `100,000` records to prove a key absent.\n>\n> Binary search over `100,000` sorted index entries halves the remaining range on every comparison ($2^{17} = 131,072$). It checks at most `17` compact entries in `books.idx` plus `1` direct seek into the target data file. For a missing key, it stops after at most `17` index checks and `0` data-file reads.\n\n## Weighing Full Scans Against Indexed Lookups\n\nAn index accelerates selective reads at the cost of extra writes and storage space, because every insert, update, or delete on a data file must update every index over that file.\n\n| Dimension | Full Scan (No Index) | Indexed Lookup |\n| --- | --- | --- |\n| Exact point read (`key == X`) | Scales linearly with total records ($O(N)$) | $O(1)$ in a [[hash-index]] or $O(\\log N)$ in a [[b-tree-index]] |\n| Missing key proof | Reads `100%` of every data file | Proves absence in `books.idx` with `0` data-file reads |\n| Write and insert cost | Appends once to the data file | Writes the data record and updates each index |\n| Storage footprint | Data files only | Data files plus auxiliary index bytes |\n| Everyday default pick | Tiny tables or queries reading more than `20%` to `30%` of all records | Selective lookups returning one or a few records out of many |\n\n## Choosing an Index Family\n\nEvery index family implements the same `key -> record locator` contract, yet each organizes entries for a distinct access pattern.\n\n| Index Family | Entry Organization | Best For | Limitation |\n| --- | --- | --- | --- |\n| [[hash-index]] | Maps each hashed key directly to a bucket | $O(1)$ exact-equality lookups (`key == \"BK-412\"`) | Cannot answer sorted range queries |\n| [[b-tree-index]] | Balanced sorted tree aligned to disk pages | Both exact lookups and ordered ranges (`BK-200..BK-400`) | Random page updates under heavy write loads |\n| [[lsm-tree-index]] | In-memory write buffer flushed to sorted immutable runs | Write-heavy workloads needing sequential disk appends | Reads may check multiple runs until compaction merges them |\n| [[inverted-index]] | Maps each token or tag to a list of matching locators | Full-text keyword and tag search | Higher maintenance cost per multi-word document |\n\n> [!TIP] Choosing a Default Index Structure\n> Pick a **[[b-tree-index]]** as the everyday default because it handles both exact lookups and ordered range scans reliably. Switch to a **[[hash-index]]** for pure exact-match workloads, an **[[lsm-tree-index]]** when write throughput dominates, or an **[[inverted-index]]** when searching individual words inside text.\n\nEarlier, we treated `books.idx` as the authority answering every query. That picture holds only while writes keep `books.idx` synchronized with `books_01.dat` and `books_02.dat`; the data files remain the source of truth, and any broken index is discarded and rebuilt from them.\n\n> [!WARNING] Keeping Derived Indexes Synchronized\n> Every live record in `books_01.dat` and `books_02.dat` must have a matching entry pointing to its current `(file_id, offset)`, and no entry may point to a deleted or overwritten slot. If a crash corrupts `books.idx` while the data files remain intact, discard the index and rebuild it from scratch via [[reindexing]].\n\n::widget[index-quiz]\n",
+	"widgets": {
+		"index-architecture-diagram": {
+			"type": "diagram",
+			"title": "End-to-End Indexed Lookup Architecture",
+			"caption": "The index stays sorted and compact while data files stay in fast append-only arrival order.",
+			"nodes": [
+				{
+					"id": "query",
+					"title": "1. QUERY KEY",
+					"subtitle": "Canonical key \"BK-412\"",
+					"tone": "primary",
+					"row": 0,
+					"col": 0,
+					"span": 2
+				},
+				{
+					"id": "idx",
+					"title": "2. SORTED INDEX (books.idx)",
+					"subtitle": "BK-104->(1,14) | BK-207->(1,0) | BK-319->(1,34) | BK-412->(2,0) | BK-508->(2,16)",
+					"tone": "blue",
+					"row": 1,
+					"col": 0,
+					"span": 2
+				},
+				{
+					"id": "f1",
+					"title": "DATA FILE 1 (books_01.dat)",
+					"subtitle": "0: BK-207 | 14: BK-104 | 34: BK-319 (skipped!)",
+					"tone": "muted",
+					"row": 2,
+					"col": 0,
+					"span": 1
+				},
+				{
+					"id": "f2",
+					"title": "DATA FILE 2 (books_02.dat)",
+					"subtitle": "0: BK-412 Foundation | 16: BK-508 Solaris",
+					"tone": "highlight",
+					"row": 2,
+					"col": 1,
+					"span": 1
+				}
+			],
+			"edges": [
+				{ "from": "query", "to": "idx", "label": "binary search" },
+				{ "from": "idx", "to": "f2", "label": "locator (2, 0)" },
+				{ "from": "idx", "to": "f1", "label": "not read", "style": "dashed" }
+			]
+		},
+		"index-lookup-stepper": {
+			"type": "stepper",
+			"title": "Binary Search on books.idx: Hit (\"BK-412\") and Miss (\"BK-350\")",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["idx 0", "idx 1", "idx 2", "idx 3", "idx 4"],
+			"steps": [
+				{
+					"label": "Search \"BK-412\": check mid = (0 + 4) // 2 = 2",
+					"items": [
+						{ "label": "BK-104", "sub": "(1, 14)" },
+						{ "label": "BK-207", "sub": "(1, 0)" },
+						{ "label": "BK-319", "sub": "(1, 34)" },
+						{ "label": "BK-412", "sub": "(2, 0)" },
+						{ "label": "BK-508", "sub": "(2, 16)" }
+					],
+					"states": { "2": "compare" },
+					"pointers": [
+						{ "index": 0, "label": "low", "position": "top", "tone": "blue" },
+						{
+							"index": 2,
+							"label": "mid",
+							"position": "bottom",
+							"tone": "accent"
+						},
+						{ "index": 4, "label": "high", "position": "top", "tone": "blue" }
+					],
+					"note": "\"BK-412\" > \"BK-319\", so discard indices 0..2 in one step and set low = 3."
+				},
+				{
+					"label": "Search \"BK-412\": check mid = (3 + 4) // 2 = 3 -> HIT",
+					"items": [
+						{ "label": "BK-104", "sub": "(1, 14)" },
+						{ "label": "BK-207", "sub": "(1, 0)" },
+						{ "label": "BK-319", "sub": "(1, 34)" },
+						{ "label": "BK-412", "sub": "(2, 0)" },
+						{ "label": "BK-508", "sub": "(2, 16)" }
+					],
+					"states": { "0": "muted", "1": "muted", "2": "muted", "3": "found" },
+					"pointers": [
+						{
+							"index": 3,
+							"label": "HIT -> (2, 0)",
+							"position": "bottom",
+							"tone": "highlight"
+						}
+					],
+					"note": "\"BK-412\" == \"BK-412\"! Extract locator (2, 0), open books_02.dat, seek(0), and read Foundation."
+				},
+				{
+					"label": "Now search missing \"BK-350\": mid = 2 (\"BK-319\")",
+					"items": [
+						{ "label": "BK-104", "sub": "(1, 14)" },
+						{ "label": "BK-207", "sub": "(1, 0)" },
+						{ "label": "BK-319", "sub": "(1, 34)" },
+						{ "label": "BK-412", "sub": "(2, 0)" },
+						{ "label": "BK-508", "sub": "(2, 16)" }
+					],
+					"states": { "2": "compare" },
+					"pointers": [
+						{ "index": 0, "label": "low", "position": "top", "tone": "blue" },
+						{
+							"index": 2,
+							"label": "mid",
+							"position": "bottom",
+							"tone": "accent"
+						},
+						{ "index": 4, "label": "high", "position": "top", "tone": "blue" }
+					],
+					"note": "\"BK-350\" > \"BK-319\", so narrow search to low = 3, high = 4."
+				},
+				{
+					"label": "Search \"BK-350\": mid = 3 (\"BK-412\") -> MISS (0 file reads)",
+					"items": [
+						{ "label": "BK-104", "sub": "(1, 14)" },
+						{ "label": "BK-207", "sub": "(1, 0)" },
+						{ "label": "BK-319", "sub": "(1, 34)" },
+						{ "label": "BK-412", "sub": "(2, 0)" },
+						{ "label": "BK-508", "sub": "(2, 16)" }
+					],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "muted",
+						"3": "warning",
+						"4": "muted"
+					},
+					"pointers": [
+						{
+							"index": 3,
+							"label": "350 < 412 -> stop",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "\"BK-350\" < \"BK-412\" sets high = 2 < low (3). Stop immediately: absent, with 0 data-file reads."
+				}
+			]
+		},
+		"index-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply index architecture, trade-offs, and invariants to catalog queries.",
+			"questions": [
+				{
+					"prompt": "Using the 5-entry sorted index books.idx, how many data-file reads are required to prove that \"BK-350\" does not exist in the bookstore?",
+					"options": [
+						{
+							"label": "Zero: the sorted index proves absence without opening books_01.dat or books_02.dat.",
+							"explain": "Once binary search narrows past \"BK-319\" and \"BK-412\" with low > high, the key is proven absent with 0 data-file reads."
+						},
+						{
+							"label": "Two: you must read the records on both sides (BK-319 and BK-412) to be sure.",
+							"explain": "Because the index stays in sync with the data files, missing from the index means missing from the dataset."
+						},
+						{
+							"label": "Five: you must verify every data record when a key is missing.",
+							"explain": "Reading all records is the full-scan cost that an index eliminates."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "A monthly report needs to sum the price of 80% of all books in the catalog. Which access method is usually faster?",
+					"options": [
+						{
+							"label": "A sequential full scan of the data files.",
+							"explain": "When reading most of a dataset, sequential scanning beats hopping across random offsets through an index."
+						},
+						{
+							"label": "Looking up each of the 80% of books one by one through a secondary index.",
+							"explain": "Randomly seeking to 80% of records causes far more random I/O than streaming the files once from start to end."
+						},
+						{
+							"label": "Both take the exact same time because the same bytes exist on disk.",
+							"explain": "Sequential reads stream whole disk blocks efficiently, while index lookups add index traversal plus random seeks."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "A crash corrupts books.idx, while books_01.dat and books_02.dat remain intact. How do you recover?",
+					"options": [
+						{
+							"label": "The catalog data is permanently lost because the index held the only copy.",
+							"explain": "Data files hold the complete source-of-truth records; the index is a derived structure."
+						},
+						{
+							"label": "Discard books.idx and rebuild it from scratch by scanning books_01.dat and books_02.dat (reindexing).",
+							"explain": "Because every index entry is derived from keys and offsets in the data files, reindexing restores books.idx completely."
+						},
+						{
+							"label": "Copy books_01.dat directly over books.idx.",
+							"explain": "Data files are unsorted full records, not formatted index entries."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

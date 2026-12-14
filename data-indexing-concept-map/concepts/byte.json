@@ -18,5 +18,226 @@
 	"prerequisites": [],
 	"composed_of": [],
 	"related": ["integer", "string", "file", "record", "offset"],
-	"lesson": "A byte is one numbered 8-switch slot in memory or on disk that holds a single whole number from `0` to `255`.\n\n### Why Storage Groups Bits into Bytes\n\nHardware stores electricity as individual on/off switches called bits (`0` or `1`). Pointing directly to one bit at a time wastes address space and makes reading text or numbers awkward, because one switch can only express two states.\n\nStorage systems solve this by bundling 8 bits together into one addressable unit: a **byte**. Every position in a [[file]] or [[record]] has a byte address, not a bit address. When you ask a disk for data at position `64`, you start at byte `64`.\n\n### How the 8 Bits Form a Number\n\nEach of the 8 positions inside a byte carries a fixed power-of-two weight, doubling from right to left. To read the value of a byte, add the weights of every bit set to `1`.\n\n```text\nBit position:    7    6    5    4    3    2    1    0\nPlace weight:  128   64   32   16    8    4    2    1\n              +----+----+----+----+----+----+----+----+\nExample byte: |  0 |  1 |  0 |  0 |  0 |  0 |  1 |  0 |\n              +----+----+----+----+----+----+----+----+\nActive weights:      64                         + 2   = 66\n```\n\nThe leftmost bit (weight `128`) is the **most significant bit** (MSB). The rightmost bit (weight `1`) is the **least significant bit** (LSB).\n\nBecause reading 8 binary digits by eye invites copying errors, engineers write bytes in **hexadecimal** (base 16). Split the 8 bits into two 4-bit halves (called **nibbles**). Each 4-bit half holds a value from `0` to `15`, written as `0-9` then `A-F` (`A=10`, `B=11`, `C=12`, `D=13`, `E=14`, `F=15`).\n\n```text\nUpper nibble (bits 7..4):  0 1 0 0  ->  0*8 + 1*4 + 0*2 + 0*1 = 4   -> '4'\nLower nibble (bits 3..0):  0 0 1 0  ->  0*8 + 0*4 + 1*2 + 0*1 = 2   -> '2'\nHex representation:        0x42     ->  (4 * 16) + 2          = 66\n```\n\n### Worked Example by Hand: Encode and Decode `\"BK\"`\n\nSuppose a book catalog stores the prefix `\"BK\"` from book code `\"BK-207\"`. In ASCII text encoding, `'B'` is `66` and `'K'` is `75`.\n\nConvert `75` into binary and hex by subtracting the largest place weights that fit:\n\n1. Compare `75` against `128`: does not fit -> bit 7 is `0` (remainder `75`).\n2. Compare `75` against `64`: fits -> bit 6 is `1` (remainder `75 - 64 = 11`).\n3. Compare `11` against `32`: does not fit -> bit 5 is `0` (remainder `11`).\n4. Compare `11` against `16`: does not fit -> bit 4 is `0` (remainder `11`).\n5. Compare `11` against `8`: fits -> bit 3 is `1` (remainder `11 - 8 = 3`).\n6. Compare `3` against `4`: does not fit -> bit 2 is `0` (remainder `3`).\n7. Compare `3` against `2`: fits -> bit 1 is `1` (remainder `3 - 2 = 1`).\n8. Compare `1` against `1`: fits -> bit 0 is `1` (remainder `0`).\n\nResulting bits for `75`: `0100 1011`.\n\nConvert to hex one nibble at a time:\n\n- Upper nibble `0100` = `4`.\n- Lower nibble `1011` = `8 + 2 + 1 = 11` = `B`.\n- Hex byte: `0x4B`.\n- Check: `(4 * 16) + 11 = 64 + 11 = 75`. Matches.\n\nOn disk, the two characters `\"BK\"` occupy two consecutive bytes: `0x42` followed by `0x4B`.\n\n### Same Bytes, Different Meanings\n\nA byte has no built-in label saying what it represents. Context supplies the meaning:\n\n| Raw byte (hex) | Binary | Unsigned [[integer]] | ASCII [[string]] character |\n| --- | --- | --- | --- |\n| `0x42` | `0100 0010` | `66` | `'B'` |\n| `0x30` | `0011 0000` | `48` | `'0'` (the text digit) |\n| `0x00` | `0000 0000` | `0` | NUL (zero byte) |\n\nNotice the near-miss between `0x30` and `0x00`: the text character `'0'` is byte `48` (`0x30`), while the numeric value zero is byte `0` (`0x00`). Confusing raw numeric bytes with ASCII digit bytes is one of the most common silent bugs when inspecting binary dumps.\n\n### Invariants That Always Hold\n\nAssume standard 8-bit bytes (octets), which all modern filesystems, networks, and CPUs use.\n\n- **Fixed width:** One byte always holds exactly 8 bits, giving `2^8 = 256` distinct bit patterns.\n- **Unsigned range:** Interpreted as an unsigned count, a single byte ranges from `0` (`0000 0000`, `0x00`) to `255` (`1111 1111`, `0xFF`).\n- **Two hex digits per byte:** Every byte maps 1-to-1 to exactly two hexadecimal characters (`0x00` through `0xFF`).\n- **Smallest addressable step:** Every [[offset]] in a [[file]] counts whole bytes, so increasing an offset by `1` advances by exactly 8 bits.\n\n### Try It by Hand\n\n1. Convert the decimal number `207` (from book code `BK-207`) into an 8-bit binary pattern and a 2-digit hex byte.\n2. Decode the hex byte `0x2D` (the hyphen `'-'` in `BK-207`) into binary and decimal.\n\n### Verify Your Hand Work\n\n1. For `207`: subtract `128` (left `79`), subtract `64` (left `15`), skip `32` and `16`, then take `8 + 4 + 2 + 1 = 15`. Binary is `1100 1111`. Upper nibble `1100` is `12` (`C`) and lower nibble `1111` is `15` (`F`), giving `0xCF`. Midpoint check: `(12 * 16) + 15 = 192 + 15 = 207`.\n2. For `0x2D`: upper nibble `2` is `0010`, lower nibble `D` (`13`) is `1101`, giving `0010 1101`. Decimal is `(2 * 16) + 13 = 32 + 13 = 45`.\n"
+	"lesson": "A byte is one numbered `8`-bit slot in memory or on disk holding a single whole number from `0` to `255`.\n\n## Why Storage Groups Bits Into Bytes\n\nBundling `8` switches into one addressable unit lets hardware move characters, counts, and addresses without wasting address space on individual bits.\n\nHardware stores data as tiny switches called bits, each holding `0` (off) or `1` (on). Addressing single bits slows down transfers because real programs read characters and numbers rather than isolated switches. Grouping `8` consecutive bits into one **byte** gives every higher structure in the bookstore catalog—from a [[string]] like `\"BK-207\"` to a [[record]] or full [[file]]—a flat sequence of numbered bytes.\n\n## How Eight Bits Form One Number\n\nEach bit position inside an unsigned byte carries a fixed power-of-two weight from `128` on the left down to `1` on the right.\n\n::widget[byte-anatomy-diagram]\n\nLet $b_7$ through $b_0$ be the `8` bits from left to right, each holding either `0` or `1`. Assuming unsigned storage, summing the weights of every bit set to `1` yields the byte's decimal value (producing $2^8 = 256$ distinct patterns from `0` through `255`):\n\n$$\\text{value} = b_7 \\cdot 128 + b_6 \\cdot 64 + b_5 \\cdot 32 + b_4 \\cdot 16 + b_3 \\cdot 8 + b_2 \\cdot 4 + b_1 \\cdot 2 + b_0 \\cdot 1$$\n\nBecause the `256` patterns start at `0`, the highest value one byte holds is `255`; storing `256` requires a second byte.\n\n## Decoding \"BK\" Bit by Bit\n\nStep through the two bytes storing the prefix `\"BK\"` from book code `\"BK-207\"` and watch the active weights sum. Before advancing to step 4, add the active weights of `01001011` yourself to predict the decimal code for `'K'`:\n\n::widget[byte-decode-stepper]\n\n> [!WALKTHROUGH] Decoding Two Bytes by Hand\n> Suppose `books_01.dat` begins with the two bytes `01000010` and `01001011`.\n>\n> In `01000010`, only the `64` bit and the `2` bit are `1`, so `64 + 2 = 66` (`0x42` in hexadecimal), which ASCII maps to `'B'`.\n>\n> In `01001011`, the `64`, `8`, `2`, and `1` bits are `1`, so `64 + 8 + 2 + 1 = 75` (`0x4B` in hexadecimal), which ASCII maps to `'K'`.\n>\n> On disk, `\"BK\"` sits as `[66, 75]`; the file stores numbers, and the program chooses to display `66` as `'B'`.\n\n## Same Byte, Different Meanings\n\nA raw byte carries no type tag on disk, so the reader assigns meaning using the schema agreed for that position in a [[file]].\n\n| Stored Byte | Decimal | Hex | As ASCII Text | As Unsigned [[integer]] | As 8 Bit Flags |\n| --- | --- | --- | --- | --- | --- |\n| `01000010` | `66` | `0x42` | `'B'` | Count of `66` items | Flags `6` and `1` on |\n| `00110010` | `50` | `0x32` | `'2'` | Count of `50` items | Flags `5`, `4`, and `1` on |\n\n> [!WARNING] Confusing Character '2' With Integer 2\n> The text character `'2'` inside `\"BK-207\"` sits on disk as byte `50` (`0x32`), not byte `2` (`0x02`). Comparing raw bytes without knowing whether a field stores ASCII text or binary integers produces silent mismatches.\n\n## Invariants Every Byte Obeys\n\nPrograms rely on four fixed rules whenever they compute an [[offset]] or slice a [[record]]:\n\n- A byte always contains exactly `8` bits and holds one of `256` states (`0` through `255`).\n- Storage assigns every byte a whole-number address; a program cannot seek to half a byte.\n- Two bytes are equal if and only if all `8` of their bits match.\n- Any value above `255` spans multiple bytes and requires an agreed byte order (endianness) so writer and reader reconstruct the same number.\n\n::widget[byte-quiz]\n",
+	"widgets": {
+		"byte-anatomy-diagram": {
+			"type": "diagram",
+			"title": "From 8 Bits to Program Meaning",
+			"caption": "Hardware stores 8 weighted switches; the file format decides how software interprets the resulting 0..255 value.",
+			"nodes": [
+				{
+					"id": "bits",
+					"title": "8 BITS (SWITCHES)",
+					"subtitle": "Weights 128, 64, 32, 16, 8, 4, 2, 1",
+					"tone": "primary",
+					"row": 0,
+					"col": 0,
+					"span": 3
+				},
+				{
+					"id": "byte",
+					"title": "1 ADDRESSABLE BYTE",
+					"subtitle": "Value 0..255 (hex 0x00..0xFF), example: 66 (0x42)",
+					"tone": "blue",
+					"row": 1,
+					"col": 0,
+					"span": 3
+				},
+				{
+					"id": "as_int",
+					"title": "AS INTEGER",
+					"subtitle": "Whole number 66",
+					"tone": "default",
+					"row": 2,
+					"col": 0,
+					"span": 1
+				},
+				{
+					"id": "as_char",
+					"title": "AS ASCII TEXT",
+					"subtitle": "Character 'B'",
+					"tone": "highlight",
+					"row": 2,
+					"col": 1,
+					"span": 1
+				},
+				{
+					"id": "as_flags",
+					"title": "AS BIT FLAGS",
+					"subtitle": "Bit 6 on, bit 1 on",
+					"tone": "muted",
+					"row": 2,
+					"col": 2,
+					"span": 1
+				}
+			],
+			"edges": [
+				{ "from": "bits", "to": "byte", "label": "sum weights" },
+				{ "from": "byte", "to": "as_int", "label": "numeric" },
+				{ "from": "byte", "to": "as_char", "label": "UTF-8 / ASCII" },
+				{ "from": "byte", "to": "as_flags", "label": "bitmask" }
+			]
+		},
+		"byte-decode-stepper": {
+			"type": "stepper",
+			"title": "Interactive Bit-Weight Sum: \"B\" (66) and \"K\" (75)",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["128", "64", "32", "16", "8", "4", "2", "1"],
+			"steps": [
+				{
+					"label": "Load byte for 'B' (01000010)",
+					"items": [
+						{ "label": "0", "sub": "off" },
+						{ "label": "1", "sub": "+64" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "1", "sub": "+2" },
+						{ "label": "0", "sub": "off" }
+					],
+					"states": { "1": "active", "6": "active" },
+					"pointers": [
+						{ "index": 1, "label": "64", "position": "top", "tone": "accent" },
+						{ "index": 6, "label": "2", "position": "top", "tone": "accent" }
+					],
+					"note": "Only two bits are set to 1: the 64 column and the 2 column."
+				},
+				{
+					"label": "Sum active bits for 'B'",
+					"items": [
+						{ "label": "0", "sub": "0" },
+						{ "label": "1", "sub": "64" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "1", "sub": "2" },
+						{ "label": "0", "sub": "0" }
+					],
+					"states": { "1": "found", "6": "found" },
+					"pointers": [
+						{
+							"index": 4,
+							"label": "64 + 2 = 66 (0x42)",
+							"position": "bottom",
+							"tone": "highlight"
+						}
+					],
+					"note": "Adding the active weights gives 66 (0x42), which ASCII maps to uppercase 'B'."
+				},
+				{
+					"label": "Load byte for 'K' (01001011)",
+					"items": [
+						{ "label": "0", "sub": "off" },
+						{ "label": "1", "sub": "+64" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "1", "sub": "+8" },
+						{ "label": "0", "sub": "off" },
+						{ "label": "1", "sub": "+2" },
+						{ "label": "1", "sub": "+1" }
+					],
+					"states": {
+						"1": "active",
+						"4": "active",
+						"6": "active",
+						"7": "active"
+					},
+					"pointers": [
+						{ "index": 1, "label": "64", "position": "top", "tone": "accent" },
+						{ "index": 4, "label": "8", "position": "top", "tone": "accent" },
+						{ "index": 6, "label": "2", "position": "top", "tone": "accent" },
+						{ "index": 7, "label": "1", "position": "top", "tone": "accent" }
+					],
+					"note": "Four bits are set to 1: the 64, 8, 2, and 1 columns."
+				},
+				{
+					"label": "Sum active bits for 'K'",
+					"items": [
+						{ "label": "0", "sub": "0" },
+						{ "label": "1", "sub": "64" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "1", "sub": "8" },
+						{ "label": "0", "sub": "0" },
+						{ "label": "1", "sub": "2" },
+						{ "label": "1", "sub": "1" }
+					],
+					"states": { "1": "found", "4": "found", "6": "found", "7": "found" },
+					"pointers": [
+						{
+							"index": 4,
+							"label": "64+8+2+1 = 75 (0x4B)",
+							"position": "bottom",
+							"tone": "highlight"
+						}
+					],
+					"note": "Summing 64 + 8 + 2 + 1 gives 75 (0x4B), which ASCII maps to uppercase 'K'."
+				}
+			]
+		},
+		"byte-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply the 8-bit place values (128, 64, 32, 16, 8, 4, 2, 1) to raw storage bytes.",
+			"questions": [
+				{
+					"prompt": "What decimal number does the byte 00101101 hold?",
+					"options": [
+						{
+							"label": "45 (32 + 8 + 4 + 1)",
+							"explain": "Bits 5, 3, 2, and 0 are set, giving 32 + 8 + 4 + 1 = 45 (the ASCII hyphen '-')."
+						},
+						{
+							"label": "44 (32 + 8 + 4)",
+							"explain": "The rightmost bit (weight 1) is also set to 1, so the total is 45, not 44."
+						},
+						{
+							"label": "53 (32 + 16 + 4 + 1)",
+							"explain": "The 16 bit is 0 and the 8 bit is 1, so the sum is 32 + 8 + 4 + 1 = 45."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why does a single unsigned byte max out at 255 instead of 256?",
+					"options": [
+						{
+							"label": "One bit is reserved for the sign of the number.",
+							"explain": "An unsigned byte uses all 8 bits for magnitude; signed bytes range from -128 to 127."
+						},
+						{
+							"label": "The 256 possible patterns start at 0, so the highest pattern is 255.",
+							"explain": "00000000 represents 0 and 11111111 represents 128+64+32+16+8+4+2+1 = 255."
+						},
+						{
+							"label": "Disk hardware reserves pattern 256 for end-of-file.",
+							"explain": "End-of-file is tracked by the OS file size, not by a special byte value."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "A book record stores the byte 00110111 (decimal 55). How does a reader know whether 55 means the count 55 or the character '7'?",
+					"options": [
+						{
+							"label": "Each byte includes a hidden 9th tag bit on disk.",
+							"explain": "Raw bytes have no type tag; only the 8 data bits sit on disk."
+						},
+						{
+							"label": "The file format or schema defines the type expected at that byte position.",
+							"explain": "Because bytes carry no self-describing type, writer and reader must agree on the schema for each field."
+						},
+						{
+							"label": "Numbers below 64 are always integers and numbers 64 and above are always text.",
+							"explain": "ASCII digits '0'..'9' occupy bytes 48..57, which sit below 64."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

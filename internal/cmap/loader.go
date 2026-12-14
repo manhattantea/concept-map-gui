@@ -110,6 +110,7 @@ func LoadFolder(mapDir string) MapBundle {
 			warnings = append(warnings, fmt.Sprintf("%s: %v", fname, unmarshalErr))
 			continue
 		}
+		card.FilePath = fullPath
 		rawCards = append(rawCards, card)
 	}
 

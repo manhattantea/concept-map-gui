@@ -20,5 +20,168 @@
 		"referential-integrity",
 		"posting-list"
 	],
-	"lesson": "A record locator is a two-part physical address—a [[file-id]] plus a byte [[offset]]—that lets a reader jump straight to one stored [[record]] without scanning.\n\n### Why One Number Is Not Enough\n\nWhen all your book records live inside one single file, a byte [[offset]] like `34` uniquely points to one book. The moment your catalog spans multiple data files (`books_01.dat` and `books_02.dat`), `offset = 34` becomes ambiguous: both files have a byte `34`.\n\nA **record locator** removes that ambiguity by pairing two small [[integer|integers]] into one compact fixed-width tuple:\n\n- **[[file-id]]** chooses *which* file to open (for example, `1` -> `books_01.dat`).\n- **[[offset]]** chooses *where* inside that file the target [[record]] begins (for example, byte `14`).\n\nSome formats also include an optional `length` field (`(file_id, offset, length)`) so the reader fetches the whole record in one OS read without first reading a length prefix. When the record itself starts with a length prefix, `(file_id, offset)` alone is sufficient.\n\n### How Dereferencing a Record Locator Works\n\nFollowing a record locator to recover the payload is called **dereferencing** the locator. It runs as a three-step handoff across two boundaries: manifest lookup, file seek, and record read.\n\n```text\nRecord Locator (12 bytes on disk: u32 file_id + u64 offset)\n+--------------+------------------------+\n| file_id = 1  | offset = 14            |\n+--------------+------------------------+\n       |                     |\n       v (manifest lookup)   |\n  books_01.dat               |\n       |                     v (seek to byte 14)\n       |    byte 0         byte 14                byte 34\n       +--->+--------------+----------------------+--------------+\n            | BK-207 (14B) | [00 12] BK-104 ...   | BK-319 (14B) |\n            +--------------+----------------------+--------------+\n                           ^~~~~~~~~~~~~~~~~~~~~~~^\n                           read 2B len (=18), then 18B payload\n```\n\n### Minimal Code Model\n\n```python\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass RecordLocator:\n    file_id: int   # u32: which data file\n    offset: int    # u64: starting byte inside that file\n\ndef fetch_record(loc: RecordLocator, manifest: dict[int, str]) -> bytes:\n    path = manifest[loc.file_id]\n    with open(path, \"rb\") as f:\n        f.seek(loc.offset)\n        length = int.from_bytes(f.read(2), \"big\")\n        return f.read(length)\n```\n\n### Worked Example by Hand: Pack and Dereference a 12-Byte Locator\n\nSuppose our catalog stores two files in its manifest:\n\n- `file_id = 1` -> `books_01.dat` (records: `BK-207` at `0` [14B], `BK-104` at `14` [20B], `BK-319` at `34` [14B]).\n- `file_id = 2` -> `books_02.dat` (records: `BK-412` at `0` [16B], `BK-508` at `16` [22B]).\n\nA binary locator uses a 4-byte big-endian `u32` for `file_id` followed by an 8-byte big-endian `u64` for `offset` (`4 + 8 = 12` bytes total).\n\n1. **Encode the locator for `BK-508`:**\n   - `file_id = 2` in 4 big-endian bytes -> `00 00 00 02`.\n   - `offset = 16` (`0x10`) in 8 big-endian bytes -> `00 00 00 00 00 00 00 10`.\n   - Full 12-byte locator on disk: `00 00 00 02  00 00 00 00 00 00 00 10`.\n2. **Dereference `00 00 00 01  00 00 00 00 00 00 00 22` by hand:**\n   - First 4 bytes (`0x00000001`) -> `file_id = 1` -> manifest gives `books_01.dat`.\n   - Next 8 bytes (`0x22` = `2 * 16 + 2 = 34`) -> `offset = 34`.\n   - Open `books_01.dat`, `seek(34)`, read the 2-byte length prefix (`12`), read the 12-byte payload -> recovers `BK-319`.\n\n### What Breaks a Record Locator\n\n**Assumption contract:** A record locator stays valid only while the target record remains untouched at `(file_id, offset)`.\n\nTwo real-world operations silently break stored locators unless the index updates them in lockstep:\n\n- **Compaction or rewriting a file:** Removing deleted records shifts every surviving record earlier in the file. A locator still pointing to `(1, 34)` now lands in the middle of a different record.\n- **In-place growth:** Replacing `\"Dune\"` (4 bytes) with `\"Dune Messiah\"` (12 bytes) cannot fit in the original 14-byte slot. Storage engines avoid shifting neighbors by appending the new version to the end of the file (producing a new locator, such as `(1, 48)`) and updating the [[index-entry]] to point there, preserving [[referential-integrity]].\n\n### Try It by Hand\n\nUsing the manifest and 12-byte big-endian format (`u32 file_id` + `u64 offset`) above:\n\n1. Write the 12-byte hex representation of the record locator for `BK-104` (`file_id = 1`, `offset = 14`).\n2. Suppose `BK-207` (originally at `(1, 0)`, 14 bytes) is updated with a longer title and appended to the end of `books_01.dat` (which currently ends at byte `48`). What is `BK-207`'s new record locator, and what happens if an old [[secondary-index]] still holds `(1, 0)`?\n\n### Verify Your Hand Work\n\n1. `file_id = 1` -> `00 00 00 01`. `offset = 14` (`0x0E`) -> `00 00 00 00 00 00 00 0E`. Full 12 bytes: `00 00 00 01 00 00 00 00 00 00 00 0E`.\n2. The new version starts at byte `48` of file `1`, so its new locator is `(1, 48)`. Any secondary index still holding `(1, 0)` will keep returning the stale pre-update version of `BK-207` until updated.\n"
+	"lesson": "A record locator is a two-part physical address (`(file_id, offset)`) that lets a reader jump straight to one stored [[record]] inside a multi-file dataset.\n\n## Why One Number Stops Working Across Multiple Files\n\nA single byte offset identifies a record unambiguously only while the entire dataset lives inside one file.\n\nWhile all books sit in `books_01.dat`, byte [[offset]] `34` points directly to `\"BK-319 | 1984\"`. Once the catalog grows into `books_02.dat`, byte `0` exists in both files (`BK-207` in `books_01.dat` and `BK-412` in `books_02.dat`), so a bare offset no longer names a unique record.\n\nA **record locator** removes that ambiguity by pairing two fields into one fixed-size address:\n\n- [[file-id]] names which data file holds the record (such as `1` for `books_01.dat`).\n- [[offset]] names the exact starting byte inside that file (such as `34`).\n\nWhen data files store raw unframed payloads with no length header and non-uniform sizes, a three-field variant `(file_id, offset, length)` carries the byte count directly inside the locator.\n\n::widget[locator-deref-diagram]\n\n## Fixed 12-Byte Binary Layout and Code\n\nPacking a `4`-byte `uint32` `file_id` and an `8`-byte `uint64` `offset` in big-endian order (`\">IQ\"`) produces a uniform `12`-byte address whether the target record is `14` bytes or `14` megabytes long. This layout assumes the target data file frames each record with a `2`-byte big-endian length header.\n\n```python\nimport struct\n\nLOCATOR_FMT = \">IQ\"  # 4-byte uint32 file_id + 8-byte uint64 offset = 12 bytes\n\ndef pack_locator(file_id: int, offset: int) -> bytes:\n    return struct.pack(LOCATOR_FMT, file_id, offset)\n\ndef fetch_record(raw_locator: bytes, catalog: dict[int, str]) -> bytes:\n    file_id, offset = struct.unpack(LOCATOR_FMT, raw_locator)\n    with open(catalog[file_id], \"rb\") as f:\n        f.seek(offset)\n        (payload_len,) = struct.unpack(\">H\", f.read(2))\n        return f.read(payload_len)\n```\n\nFour boundaries connect cleanly from raw locator to record bytes: `raw_locator` (`12` bytes) unpacks into `(file_id, offset)`, the catalog translates `file_id` into a file path, `seek(offset)` positions the cursor, and the `2`-byte header passes `payload_len` to `read()`.\n\n## Dereferencing `(1, 34)` Step by Step\n\nWatch each component activate in sequence as the reader turns locator `(1, 34)` into `\"BK-319 | 1984\"`:\n\n::widget[locator-stepper]\n\n> [!WALKTHROUGH] Packing and Dereferencing `(1, 34)` by Hand\n> Suppose you pack `file_id = 1` and `offset = 34` (`0x22`) into `12` big-endian bytes.\n>\n> `file_id = 1` encodes as `00 00 00 01` (`4` bytes), and `offset = 34` encodes as `00 00 00 00 00 00 00 22` (`8` bytes).\n>\n> On read, unpacking those `12` bytes returns `(1, 34)`. Looking up `catalog[1]` yields `books_01.dat`. Calling `seek(34)`, reading the `2`-byte length header (`12`), and reading `12` payload bytes returns `\"BK-319|1984\"`.\n\nEarlier, we treated `(1, 34)` as a permanent address for `BK-319`. That picture holds only while `BK-319` stays at byte `34` of file `1`; once background [[compaction]] copies `BK-319` into a new file, every saved `(1, 34)` locator goes stale.\n\n> [!WARNING] Physical Locators Go Stale When Records Move\n> A record locator points to a physical byte position rather than a logical book ID. If [[compaction]] copies `BK-319` from `(1, 34)` to `(3, 0)` without updating every [[index-entry]] holding `(1, 34)`, lookups fail when file `1` is retired or silently read dead bytes if file `1` still exists. Physical locators trade strict update discipline during compaction for `1`-seek read speed.\n\n::widget[locator-quiz]\n",
+	"widgets": {
+		"locator-deref-diagram": {
+			"type": "diagram",
+			"title": "Dereferencing a 12-Byte Record Locator (file_id=1, offset=34)",
+			"caption": "Two small integers resolve independently to a file handle and a seek position, converging on one direct read.",
+			"nodes": [
+				{
+					"id": "loc",
+					"title": "RECORD LOCATOR (12 bytes)",
+					"subtitle": "uint32 file_id = 1 | uint64 offset = 34",
+					"tone": "primary",
+					"row": 0,
+					"col": 0,
+					"span": 2
+				},
+				{
+					"id": "cat",
+					"title": "FILE CATALOG LOOKUP",
+					"subtitle": "file_id 1 -> books_01.dat",
+					"tone": "blue",
+					"row": 1,
+					"col": 0,
+					"span": 1
+				},
+				{
+					"id": "seek",
+					"title": "CURSOR POSITION",
+					"subtitle": "seek(34) skips bytes 0..33",
+					"tone": "blue",
+					"row": 1,
+					"col": 1,
+					"span": 1
+				},
+				{
+					"id": "read",
+					"title": "DIRECT RECORD READ",
+					"subtitle": "read 2B len + payload -> \"BK-319 | 1984\"",
+					"tone": "highlight",
+					"row": 2,
+					"col": 0,
+					"span": 2
+				}
+			],
+			"edges": [
+				{ "from": "loc", "to": "cat", "label": "file_id" },
+				{ "from": "loc", "to": "seek", "label": "offset" },
+				{ "from": "cat", "to": "read", "label": "file handle" },
+				{ "from": "seek", "to": "read", "label": "byte 34" }
+			]
+		},
+		"locator-stepper": {
+			"type": "stepper",
+			"title": "Interactive Graph Trace: Dereferencing (1, 34)",
+			"mode": "graph",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "pack",
+					"title": "12B LOCATOR",
+					"subtitle": "(file_id=1, off=34)"
+				},
+				{ "id": "cat", "title": "CATALOG", "subtitle": "1 -> books_01.dat" },
+				{ "id": "seek", "title": "FILE SEEK", "subtitle": "cursor = 34" },
+				{ "id": "rec", "title": "RECORD BYTES", "subtitle": "BK-319 | 1984" }
+			],
+			"edges": [
+				{ "from": "pack", "to": "cat", "label": "file_id=1" },
+				{ "from": "cat", "to": "seek", "label": "open" },
+				{ "from": "seek", "to": "rec", "label": "read" }
+			],
+			"steps": [
+				{
+					"label": "Unpack 12-byte locator",
+					"active_nodes": ["pack"],
+					"visited_nodes": [],
+					"active_edges": [],
+					"note": "Read 12 bytes from the index entry and unpack uint32 file_id = 1 and uint64 offset = 34."
+				},
+				{
+					"label": "Resolve file_id = 1 in catalog",
+					"active_nodes": ["cat"],
+					"visited_nodes": ["pack"],
+					"active_edges": [["pack", "cat"]],
+					"note": "Catalog maps file_id 1 to books_01.dat and hands back an open file handle."
+				},
+				{
+					"label": "Seek directly to byte 34",
+					"active_nodes": ["seek"],
+					"visited_nodes": ["pack", "cat"],
+					"active_edges": [["cat", "seek"]],
+					"note": "seek(34) jumps over bytes 0..33 with zero reads."
+				},
+				{
+					"label": "Read header and payload",
+					"active_nodes": ["rec"],
+					"visited_nodes": ["pack", "cat", "seek"],
+					"active_edges": [["seek", "rec"]],
+					"note": "Read the 2-byte length header and exact payload bytes to return \"BK-319 | 1984\"."
+				}
+			]
+		},
+		"locator-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply physical record locator mechanics to multi-file catalog lookups.",
+			"questions": [
+				{
+					"prompt": "Why does a bare byte offset (like 0) stop working once data spans both books_01.dat and books_02.dat?",
+					"options": [
+						{
+							"label": "Because byte 0 exists in both files, so an offset alone cannot tell the reader which file to open.",
+							"explain": "Every file starts at byte 0; pairing file_id with offset disambiguates the target."
+						},
+						{
+							"label": "Because books_02.dat automatically starts its byte numbering where books_01.dat ended.",
+							"explain": "Each OS file has its own independent 0-based byte sequence."
+						},
+						{
+							"label": "Because seek(0) only works on the first file opened by a program.",
+							"explain": "seek(0) works on any open file handle; you just need file_id to pick the right handle."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "When does a record locator need a third field (file_id, offset, length) instead of just (file_id, offset)?",
+					"options": [
+						{
+							"label": "When the target data file stores raw unframed payloads with no length header and non-uniform sizes.",
+							"explain": "If neither a fixed schema nor a record header states the byte length, the locator itself must carry length."
+						},
+						{
+							"label": "Whenever the file is larger than 65,535 bytes.",
+							"explain": "File size determines the width of offset (e.g., uint64), not whether length is needed."
+						},
+						{
+							"label": "Whenever the record contains UTF-8 characters.",
+							"explain": "A record's own byte-length header handles UTF-8 payloads cleanly without repeating length in the locator."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "During compaction, BK-319 moves from (1, 34) to (3, 0), and file 1 is later retired. What happens if a secondary index still holds (1, 34)?",
+					"options": [
+						{
+							"label": "The OS automatically forwards seek(34) from file 1 to file 3.",
+							"explain": "The OS knows nothing about your storage engine's compaction."
+						},
+						{
+							"label": "The locator is stale: looking up file_id 1 fails because the index was not updated to (3, 0).",
+							"explain": "Physical locators must be updated whenever compaction relocates a record."
+						},
+						{
+							"label": "The secondary index stays valid because BK-319's key did not change.",
+							"explain": "The key stayed the same, but the physical address pointing to its bytes changed."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

@@ -18,5 +18,226 @@
 	"prerequisites": ["byte"],
 	"composed_of": [],
 	"related": ["byte", "equality", "file-id", "key", "tag"],
-	"lesson": "A string is an ordered sequence of characters stored on disk as a sequence of [[byte|bytes]] according to an agreed character encoding.\n\n### Why Text Needs an Encoding and a Boundary\n\nA disk only stores raw [[byte|bytes]] (`0` to `255`), never printed letters. To store a book title like `\"Dune\"` or a book code like `\"BK-207\"`, writer and reader must agree on two things:\n\n1. **Encoding:** Which numeric byte(s) represent each character (for example, ASCII or UTF-8).\n2. **Boundary:** How the reader knows where one string ends and the next field begins.\n\nIf either rule is missing, the reader either decodes gibberish characters or keeps reading straight into the next record.\n\n### ASCII and UTF-8 on Disk\n\nIn **ASCII** (codes `0` to `127`), every basic English letter, digit, and punctuation mark fits in exactly 1 byte. **UTF-8** keeps all 128 ASCII codes identical (1 byte each) and uses 2 to 4 bytes for non-ASCII characters like accented letters (`é`) or emoji.\n\n```text\nString:    \"BK-207\"\nPosition:    0     1     2     3     4     5\nChar:       'B'   'K'   '-'   '2'   '0'   '7'\nDecimal:     66    75    45    50    48    55\nHex bytes:  0x42  0x4B  0x2D  0x32  0x30  0x37   (6 characters = 6 bytes in UTF-8)\n```\n\nNotice a common assumption that silently breaks on international text: **character count does not always equal byte length**. In UTF-8, `\"Café\"` has 4 characters (`C`, `a`, `f`, `é`), yet occupies **5 bytes**:\n\n```text\nChar:       'C'   'a'   'f'   'é' (2 bytes in UTF-8)\nHex bytes:  0x43  0x61  0x66  0xC3  0xA9\nByte index:  0     1     2     3     4     (total length = 5 bytes)\n```\n\n### Three Ways to Mark Where a String Ends\n\nWhen you pack strings inside a [[file]] or [[record]], you pick one of three boundary layouts:\n\n| Layout | Bytes for `\"Dune\"` (in 8-byte slot or stream) | How reader finds the end | Trade-off and default pick |\n| --- | --- | --- | --- |\n| **Length-prefixed** | `[0x04] 'D' 'u' 'n' 'e'` (5 bytes) | Read prefix integer `4`, then take the next `4` bytes | **Default for storage formats and indexes**: O(1) length check, allows any byte inside the string, zero scanning |\n| **Null-terminated** | `'D' 'u' 'n' 'e' [0x00]` (5 bytes) | Scan byte-by-byte until hitting `0x00` | Compact for C APIs, but requires scanning to learn length and forbids `0x00` inside data |\n| **Fixed-width padded** | `'D' 'u' 'n' 'e' 0x20 0x20 0x20 0x20` (8 bytes) | Always read exactly `8` bytes; strip trailing padding | Predictable record strides, but wastes space on short strings and truncates long strings |\n\n### Worked Example by Hand: Encode Two Length-Prefixed Strings\n\nPack two fields from a book catalog—code `\"BK-207\"` and title `\"Dune\"`—back-to-back using a 1-byte unsigned length prefix and ASCII/UTF-8 encoding.\n\nReference ASCII values: `'B'=66 (0x42)`, `'K'=75 (0x4B)`, `'-'=45 (0x2D)`, `'0'=48 (0x30)`, `'2'=50 (0x32)`, `'7'=55 (0x37)`, `'D'=68 (0x44)`, `'u'=117 (0x75)`, `'n'=110 (0x6E)`, `'e'=101 (0x65)`.\n\n1. Measure `\"BK-207\"`: 6 ASCII characters -> 6 bytes -> length prefix `0x06`.\n2. Emit field 1: `0x06  0x42 0x4B 0x2D 0x32 0x30 0x37` (7 bytes total, occupying byte indices `0..6`).\n3. Measure `\"Dune\"`: 4 ASCII characters -> 4 bytes -> length prefix `0x04`.\n4. Emit field 2 immediately at byte index `7`: `0x04  0x44 0x75 0x6E 0x65` (5 bytes total, occupying byte indices `7..11`).\n5. Total stream length: `7 + 5 = 12` bytes.\n\nNow read the stream back by hand from byte `0`:\n\n- Byte `0` is `0x06` -> read bytes `1..6` (`0x42 0x4B 0x2D 0x32 0x30 0x37`) -> `\"BK-207\"`. Next unread byte is `1 + 6 = 7`.\n- Byte `7` is `0x04` -> read bytes `8..11` (`0x44 0x75 0x6E 0x65`) -> `\"Dune\"`. Next unread byte is `8 + 4 = 12` (end of stream).\n\nNotice that even if you skip reading `\"BK-207\"` entirely, reading byte `0` (`6`) lets you jump straight to byte `1 + 6 = 7` to read `\"Dune\"`.\n\n### Try It by Hand\n\n1. Given ASCII `'A'=0x41`, `'1'=0x31`, `'2'=0x32`, `'3'=0x33`, write the exact hex bytes of the length-prefixed string `\"A123\"` (using a 1-byte length prefix).\n2. You receive the length-prefixed hex stream `0x02 0x42 0x4B 0x03 0x32 0x30 0x37`. Split it by hand into its two strings and state the starting byte index of the second string's length prefix.\n\n### Verify Your Hand Work\n\n1. `\"A123\"` has `4` ASCII bytes, so the 1-byte length prefix is `0x04`. Full hex sequence: `0x04 0x41 0x31 0x32 0x33` (5 bytes total).\n2. Byte `0` is `0x02`, so field 1 occupies bytes `1..2` (`0x42 0x4B` = `\"BK\"`). The second string's length prefix starts at byte `1 + 2 = 3`, holding `0x03`, followed by bytes `4..6` (`0x32 0x30 0x37` = `\"207\"`).\n"
+	"lesson": "A string is an ordered sequence of text characters stored on disk as [[byte|bytes]] using one agreed character encoding and one explicit boundary rule.\n\n## Why Text Needs Both an Encoding and a Boundary\n\nDisk files hold raw bytes (`0..255`) rather than letters, so storing text cleanly requires mapping characters to bytes and marking where each value ends.\n\nWriting `\"Dune\"` right before `\"1984\"` with no separator leaves `Dune1984` on disk, giving a reader no way to tell where the title stops and the year begins. Every string stored inside an index or [[record]] therefore pairs an **encoding** (which bytes represent each character) with **framing** (how the reader finds the end of the string).\n\n::widget[string-encoding-diagram]\n\n## ASCII and UTF-8 on Disk\n\n**UTF-8** is the modern default text encoding because it keeps plain ASCII codes compact while supporting every international script.\n\nEvery plain ASCII character (`A-Z`, `a-z`, `0-9`, `-`) takes `1` byte in UTF-8, so book code `\"BK-207\"` occupies `6` bytes: `[66, 75, 45, 50, 48, 55]`.\n\nEarlier, it was convenient to treat `1` character as `1` byte. That assumption holds for ASCII book codes, yet stops holding as soon as titles include accented letters or non-Latin scripts, which take `2` to `4` bytes in UTF-8. For example, `\"Café\"` has `4` characters yet occupies `5` bytes (`C` = `1`, `a` = `1`, `f` = `1`, `é` = `2`).\n\n> [!WARNING] Character Length Is Not Always Byte Length\n> When computing a byte [[offset]] or writing a length prefix, measure `len(utf8_bytes)` rather than character count. Seeking forward `4` bytes on `\"Café\"` cuts the `2`-byte `é` in half and lands on the wrong byte.\n\n## Three Ways to Mark Where a String Ends\n\nStorage formats choose among three framing methods depending on whether string lengths vary and whether direct skipping matters.\n\n| Framing Method | On-Disk Layout | Pros | Cons |\n| --- | --- | --- | --- |\n| Length-prefixed | `[byte_len][payload bytes]` | Known size up front; skips or reads in one shot; binary-safe | Adds `1` to `4` header bytes per string |\n| Null-terminated | `[payload bytes][0x00]` | Only `1` trailing marker byte | Must scan every byte to find length; forbids `0x00` inside payload |\n| Fixed-width padded | `[payload bytes][padding to N]` | Constant slot size for direct math | Wastes space on short text; truncates long text |\n\n> [!TIP] Everyday Default Rule\n> Pick **length-prefixed** framing as the default for keys and variable-length titles in binary storage. Switch to **fixed-width** only when every value shares a tight uniform width, such as a `6`-byte code like `\"BK-207\"`.\n\n## Parsing Two Back-to-Back Length-Prefixed Strings\n\nThis layout assumes every string fits inside `255` UTF-8 bytes so its byte length fits in one unsigned `1`-byte prefix.\n\nStep through a `10`-byte slice storing `\"Dune\"` (`4` bytes) followed immediately by `\"1984\"` (`4` bytes) and watch the cursor jump cleanly from one string to the next:\n\n::widget[string-framing-stepper]\n\n> [!WALKTHROUGH] Reading Two Framed Strings by Hand\n> Suppose a `10`-byte slice starts at byte `0` with `[4, 'D', 'u', 'n', 'e', 4, '1', '9', '8', '4']`.\n>\n> At byte `0`, read the `1`-byte length header (`4`), then read the next `4` bytes (indices `1..4`: `D`, `u`, `n`, `e`). The cursor lands on byte `5`.\n>\n> At byte `5`, read the next `1`-byte length header (`4`), then read bytes `6..9` (`1`, `9`, `8`, `4`). The cursor lands on byte `10`, ready for the next field without scanning for a delimiter.\n\n::widget[string-quiz]\n",
+	"widgets": {
+		"string-encoding-diagram": {
+			"type": "diagram",
+			"title": "From Text Characters to Framed Disk Bytes",
+			"caption": "Encoding turns characters into bytes; framing marks where those bytes end inside a file.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "chars",
+					"title": "TEXT STRING",
+					"subtitle": "\"BK-207\" (6 chars)",
+					"tone": "primary"
+				},
+				{
+					"id": "encode",
+					"title": "UTF-8 ENCODING",
+					"subtitle": "[66, 75, 45, 50, 48, 55]",
+					"tone": "blue"
+				},
+				{
+					"id": "frame",
+					"title": "LENGTH PREFIX",
+					"subtitle": "[0x06] + 6 payload bytes",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{ "from": "chars", "to": "encode", "label": "encode" },
+				{ "from": "encode", "to": "frame", "label": "prepend byte_len" }
+			]
+		},
+		"string-framing-stepper": {
+			"type": "stepper",
+			"title": "Byte-by-Byte Parse: Two Length-Prefixed Strings (10 bytes total)",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+			"steps": [
+				{
+					"label": "Read length header at byte 0",
+					"items": [
+						{ "label": "4", "sub": "len" },
+						{ "label": "D", "sub": "68" },
+						{ "label": "u", "sub": "117" },
+						{ "label": "n", "sub": "110" },
+						{ "label": "e", "sub": "101" },
+						{ "label": "4", "sub": "len" },
+						{ "label": "1", "sub": "49" },
+						{ "label": "9", "sub": "57" },
+						{ "label": "8", "sub": "56" },
+						{ "label": "4", "sub": "52" }
+					],
+					"states": { "0": "active" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "len = 4",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Byte 0 tells the reader the first string is exactly 4 bytes long."
+				},
+				{
+					"label": "Read 4 payload bytes (1..4) -> \"Dune\"",
+					"items": [
+						{ "label": "4", "sub": "len" },
+						{ "label": "D", "sub": "68" },
+						{ "label": "u", "sub": "117" },
+						{ "label": "n", "sub": "110" },
+						{ "label": "e", "sub": "101" },
+						{ "label": "4", "sub": "len" },
+						{ "label": "1", "sub": "49" },
+						{ "label": "9", "sub": "57" },
+						{ "label": "8", "sub": "56" },
+						{ "label": "4", "sub": "52" }
+					],
+					"states": {
+						"0": "muted",
+						"1": "found",
+						"2": "found",
+						"3": "found",
+						"4": "found"
+					},
+					"pointers": [
+						{
+							"index": 5,
+							"label": "next = 5",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Copy bytes 1..4 in one slice to decode \"Dune\". The cursor lands directly on byte 5."
+				},
+				{
+					"label": "Read length header at byte 5",
+					"items": [
+						{ "label": "4", "sub": "len" },
+						{ "label": "D", "sub": "68" },
+						{ "label": "u", "sub": "117" },
+						{ "label": "n", "sub": "110" },
+						{ "label": "e", "sub": "101" },
+						{ "label": "4", "sub": "len" },
+						{ "label": "1", "sub": "49" },
+						{ "label": "9", "sub": "57" },
+						{ "label": "8", "sub": "56" },
+						{ "label": "4", "sub": "52" }
+					],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "active"
+					},
+					"pointers": [
+						{
+							"index": 5,
+							"label": "len = 4",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Byte 5 reveals the second string is also 4 bytes long. You could even skip it with seek(+4)."
+				},
+				{
+					"label": "Read 4 payload bytes (6..9) -> \"1984\"",
+					"items": [
+						{ "label": "4", "sub": "len" },
+						{ "label": "D", "sub": "68" },
+						{ "label": "u", "sub": "117" },
+						{ "label": "n", "sub": "110" },
+						{ "label": "e", "sub": "101" },
+						{ "label": "4", "sub": "len" },
+						{ "label": "1", "sub": "49" },
+						{ "label": "9", "sub": "57" },
+						{ "label": "8", "sub": "56" },
+						{ "label": "4", "sub": "52" }
+					],
+					"states": {
+						"5": "muted",
+						"6": "found",
+						"7": "found",
+						"8": "found",
+						"9": "found"
+					},
+					"pointers": [
+						{
+							"index": 9,
+							"label": "done (10 B)",
+							"position": "bottom",
+							"tone": "highlight"
+						}
+					],
+					"note": "Bytes 6..9 decode to \"1984\". Both strings are cleanly separated without a delimiter byte."
+				}
+			]
+		},
+		"string-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply UTF-8 byte lengths and string framing rules to disk records.",
+			"questions": [
+				{
+					"prompt": "The title \"Café\" has 4 characters, where 'é' encodes to 2 bytes in UTF-8. What value goes into its 1-byte length prefix?",
+					"options": [
+						{
+							"label": "4 (the character count)",
+							"explain": "A reader that reads 4 bytes would stop halfway through 'é', truncating the string and corrupting the next byte."
+						},
+						{
+							"label": "5 (the UTF-8 byte length: 1 + 1 + 1 + 2)",
+							"explain": "File framing always counts bytes on disk, so the header stores 5."
+						},
+						{
+							"label": "6 (5 payload bytes plus the 1 header byte)",
+							"explain": "A length prefix counts payload bytes only unless the format explicitly defines total-frame length."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "Why do binary storage formats prefer length-prefixed strings over null-terminated strings?",
+					"options": [
+						{
+							"label": "The reader knows the exact byte size immediately, allowing direct skipping and arbitrary bytes inside the payload.",
+							"explain": "Knowing byte_len up front eliminates byte-by-byte sentinel scanning and allows 0x00 bytes inside values."
+						},
+						{
+							"label": "Null-terminated strings cannot encode ASCII digits.",
+							"explain": "ASCII digits are bytes 48..57, so null-terminated strings handle them fine; the drawback is scanning and 0x00 collisions."
+						},
+						{
+							"label": "Length-prefixed strings never need a character encoding.",
+							"explain": "Framing marks boundaries, while encoding (like UTF-8) maps characters to bytes; you need both."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "A format stores book codes in fixed 8-byte slots padded on the right with spaces. What happens when you look up \"BK-207\" (6 bytes) using exact byte equality against the raw 8-byte slot?",
+					"options": [
+						{
+							"label": "It matches automatically because spaces are ignored.",
+							"explain": "Exact byte equality treats space (0x20) as an ordinary byte."
+						},
+						{
+							"label": "It fails to match unless you strip padding on read or pad the query to 8 bytes.",
+							"explain": "6 bytes never equal 8 bytes under exact equality, so writer and reader must agree on padding."
+						},
+						{
+							"label": "It matches only if the file uses UTF-8.",
+							"explain": "UTF-8 encodes space as 0x20 just like ASCII, so the length mismatch still occurs."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }

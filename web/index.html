@@ -133,11 +133,14 @@
         <button class="pane-close-btn icon-btn" type="button" data-close-pane="tree" title="Close pane" aria-label="Close Prerequisite Tree">&times;</button>
       </div>
       <div class="tree-controls">
-        <div class="tree-controls-row">
+        <div class="tree-controls-row wrap">
           <span id="tree-root-label" class="tree-root-label">Locked: none</span>
           <span id="tree-stats" class="tree-stats"></span>
           <button id="tree-lock-selected-btn" class="tool-btn" type="button" disabled>Lock as Root</button>
           <button id="tree-center-btn" class="tool-btn" type="button">Center</button>
+          <button id="tree-copy-prompt-btn" class="tool-btn" type="button" title="Copy lesson-writing prompt with root and all prerequisite files (root to leaf, deduplicated)" disabled>Copy Prompt</button>
+          <button id="tree-copy-files-btn" class="tool-btn" type="button" title="Copy all concept filenames from root to leaf (once each)" disabled>Copy Files</button>
+          <button id="tree-copy-paths-btn" class="tool-btn" type="button" title="Copy all concept full file paths from root to leaf (once each)" disabled>Copy Paths</button>
         </div>
         <div class="tree-controls-row wrap">
           <div class="tree-style-group" role="group" aria-label="Tree Style">

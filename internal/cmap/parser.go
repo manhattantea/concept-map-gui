@@ -210,6 +210,9 @@ func ensureNonNilSlices(card *CompiledCard) {
 	if card.Tags == nil {
 		card.Tags = []string{}
 	}
+	if card.LessonTags == nil {
+		card.LessonTags = []string{}
+	}
 	if card.Prerequisites == nil {
 		card.Prerequisites = []string{}
 	}
@@ -552,15 +555,18 @@ func CompileMap(name string, pathLabel string, source string, rawCards []RawConc
 			DepthTier:     raw.DepthTier,
 			Status:        status,
 			Foundational:  raw.Foundational,
+			InScope:       raw.InScope,
 			IsExternal:    status == "external_stub",
 			Tier:          0,
 			Tags:          append([]string{}, raw.Tags...),
+			LessonTags:    append([]string{}, raw.LessonTags...),
 			Prerequisites: append([]string{}, raw.Prerequisites...),
 			ComposedOf:    append([]string{}, raw.ComposedOf...),
 			Related:       append([]string{}, raw.Related...),
 			UsedBy:        []string{},
 			Widgets:       widgets,
 			Blocks:        ParseLessonBlocks(raw.Lesson),
+			FilePath:      raw.FilePath,
 		}
 		ensureNonNilSlices(card)
 		cards[id] = card

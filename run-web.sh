@@ -4,57 +4,73 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-MODE="open"
-case "${1:-}" in
-  --build-only)
-    MODE="build-only"
+usage() {
+  cat <<'EOF'
+Usage: ./run-web.sh [command] [args...]
+
+Commands:
+  dev (default)   Start Go dev server with live local web/ assets (http://127.0.0.1:8765)
+  build           Build native binary to dist/concept-map-studio
+  build-win       Cross-compile Windows binary to dist/concept-map-studio.exe
+  test            Run Go test suite
+  static          Rebuild standalone web/data.js via web/build.py
+  -h, --help      Show this help
+
+Examples:
+  ./run-web.sh                    # Start dev server and open browser
+  ./run-web.sh dev -no-open       # Start dev server without opening browser
+  ./run-web.sh dev -port 9000     # Start dev server on port 9000
+  ./run-web.sh build              # Build local binary
+  ./run-web.sh build-win          # Build Windows .exe
+  ./run-web.sh test               # Run tests
+EOF
+}
+
+CMD="${1:-dev}"
+case "$CMD" in
+  dev|build|build-win|test|static|-h|--help)
+    shift || true
     ;;
-  --serve)
-    MODE="serve"
-    ;;
-  "")
-    MODE="open"
+  -*)
+    # Allow passing studio flags directly (e.g., `./run-web.sh -no-open`)
+    CMD="dev"
     ;;
   *)
-    echo "Usage: $0 [--build-only | --serve]" >&2
+    echo "Unknown command: $CMD" >&2
+    usage >&2
     exit 1
     ;;
 esac
 
-if [[ -x ".venv/bin/python" ]]; then
-  PYTHON_CMD=(.venv/bin/python)
-elif command -v uv >/dev/null 2>&1; then
-  PYTHON_CMD=(uv run python)
-else
-  PYTHON_CMD=(python3)
-fi
-
-"${PYTHON_CMD[@]}" web/build.py
-
-if [[ "$MODE" == "build-only" ]]; then
-  exit 0
-fi
-
-if [[ "$MODE" == "serve" ]]; then
-  LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  echo "Serving Concept Map Studio:"
-  echo "  Local:   http://localhost:8765/"
-  if [[ -n "$LAN_IP" ]]; then
-    echo "  LAN/Android: http://${LAN_IP}:8765/"
-  fi
-  exec "${PYTHON_CMD[@]}" -m http.server 8765 --directory web --bind 0.0.0.0
-fi
-
-INDEX_PATH="$SCRIPT_DIR/web/index.html"
-if command -v wslpath >/dev/null 2>&1 && command -v explorer.exe >/dev/null 2>&1; then
-  WIN_PATH="$(wslpath -w "$INDEX_PATH")"
-  explorer.exe "$WIN_PATH" >/dev/null 2>&1 || true
-elif command -v wslview >/dev/null 2>&1; then
-  wslview "$INDEX_PATH" >/dev/null 2>&1 || true
-elif command -v xdg-open >/dev/null 2>&1; then
-  xdg-open "$INDEX_PATH" >/dev/null 2>&1 &
-elif command -v open >/dev/null 2>&1; then
-  open "$INDEX_PATH"
-else
-  echo "Open in browser: file://${INDEX_PATH}"
-fi
+case "$CMD" in
+  -h|--help)
+    usage
+    ;;
+  dev)
+    exec go run ./cmd/studio -web-dir web -port 8765 "$@"
+    ;;
+  build)
+    mkdir -p dist
+    go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio ./cmd/studio
+    echo "Built dist/concept-map-studio"
+    ;;
+  build-win)
+    mkdir -p dist
+    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+      go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
+    echo "Built dist/concept-map-studio.exe"
+    ;;
+  test)
+    go test -v ./... "$@"
+    ;;
+  static)
+    if [[ -x ".venv/bin/python" ]]; then
+      PYTHON_CMD=(.venv/bin/python)
+    elif command -v uv >/dev/null 2>&1; then
+      PYTHON_CMD=(uv run python)
+    else
+      PYTHON_CMD=(python3)
+    fi
+    "${PYTHON_CMD[@]}" web/build.py "$@"
+    ;;
+esac

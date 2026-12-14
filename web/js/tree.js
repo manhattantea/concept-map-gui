@@ -230,6 +230,110 @@ export function renderOutlineTree(graph, onNavigate) {
 	wrap.appendChild(rootUl);
 }
 
+export function collectTreeNodesRootToLeaf(graph) {
+	if (!graph) return [];
+	const ordered = [];
+	const seen = new Set();
+	for (const layer of graph.layers || []) {
+		for (const nodeId of layer) {
+			if (!seen.has(nodeId) && graph.nodes?.[nodeId]) {
+				seen.add(nodeId);
+				ordered.push(nodeId);
+			}
+		}
+	}
+	for (const nodeId of Object.keys(graph.nodes || {}).sort()) {
+		if (!seen.has(nodeId)) {
+			seen.add(nodeId);
+			ordered.push(nodeId);
+		}
+	}
+	return ordered;
+}
+
+function getNodeFilename(nodeId) {
+	const card = state.cards[nodeId];
+	if (card?.file_path) {
+		const parts = String(card.file_path).split(/[/\\]/);
+		const base = parts[parts.length - 1];
+		if (base) return base;
+	}
+	return `${nodeId}.json`;
+}
+
+function getNodeFullPath(nodeId) {
+	const card = state.cards[nodeId];
+	if (card?.file_path) {
+		return String(card.file_path);
+	}
+	const mapPath = state.currentMap?.path;
+	if (mapPath && !card?.is_external) {
+		const sep = mapPath.includes("\\") ? "\\" : "/";
+		const trimmed = mapPath.replace(/[/\\]+$/, "");
+		return `${trimmed}${sep}concepts${sep}${nodeId}.json`;
+	}
+	return `${nodeId}.json`;
+}
+
+export function formatTreeLessonPrompt(graph) {
+	const orderedIds = collectTreeNodesRootToLeaf(graph);
+	if (orderedIds.length === 0) return "";
+	const rootFile = getNodeFilename(orderedIds[0]);
+	const descendantFiles = orderedIds.slice(1).map(getNodeFilename);
+	const lines = [
+		`/concept-map write lesson files for the root ${rootFile} and for the following leaves, ignore any already completed files.`,
+		"Each file should cover the topic sufficiently so that it fully teaches the concept where you can simply explain it and work/replicate it by hand",
+	];
+	if (descendantFiles.length > 0) {
+		lines.push("");
+		for (const name of descendantFiles) {
+			lines.push(`- ${name}`);
+		}
+	}
+	return lines.join("\n");
+}
+
+export function formatTreeFileList(graph, fullPaths = false) {
+	const orderedIds = collectTreeNodesRootToLeaf(graph);
+	const formatter = fullPaths ? getNodeFullPath : getNodeFilename;
+	return orderedIds.map(formatter).join("\n");
+}
+
+function copyTextWithFeedback(text, btn, feedbackLabel) {
+	if (!text) return;
+	const fallbackCopy = () => {
+		const ta = document.createElement("textarea");
+		ta.value = text;
+		ta.setAttribute("readonly", "");
+		ta.style.position = "fixed";
+		ta.style.opacity = "0";
+		document.body.appendChild(ta);
+		ta.select();
+		try {
+			document.execCommand("copy");
+		} catch {
+			// ignore clipboard errors
+		}
+		ta.remove();
+	};
+
+	if (navigator.clipboard?.writeText) {
+		navigator.clipboard.writeText(text).catch(fallbackCopy);
+	} else {
+		fallbackCopy();
+	}
+
+	if (btn) {
+		const original = btn.dataset.originalLabel || btn.textContent;
+		btn.dataset.originalLabel = original;
+		btn.textContent = feedbackLabel;
+		window.clearTimeout(btn._copyResetTimer);
+		btn._copyResetTimer = window.setTimeout(() => {
+			btn.textContent = original;
+		}, 1400);
+	}
+}
+
 export function renderPrerequisiteTree(
 	shouldCenter = false,
 	onNavigate = null,
@@ -281,6 +385,15 @@ export function renderPrerequisiteTree(
 	}
 
 	const graph = getActiveTreeGraph();
+	const hasGraph = Boolean(graph);
+	for (const id of [
+		"tree-copy-prompt-btn",
+		"tree-copy-files-btn",
+		"tree-copy-paths-btn",
+	]) {
+		const btn = $(id);
+		if (btn) btn.disabled = !hasGraph;
+	}
 	if (!graph) {
 		if (rootLabel) rootLabel.textContent = "Locked: none";
 		if (statsEl) statsEl.textContent = "";
@@ -586,6 +699,36 @@ export function wireTreeCanvasPanZoom(onNavigate = null) {
 				lockRoot: true,
 			});
 		}
+	});
+
+	$("tree-copy-prompt-btn")?.addEventListener("click", (ev) => {
+		const graph = getActiveTreeGraph();
+		if (!graph) return;
+		copyTextWithFeedback(
+			formatTreeLessonPrompt(graph),
+			ev.currentTarget,
+			"Copied prompt",
+		);
+	});
+
+	$("tree-copy-files-btn")?.addEventListener("click", (ev) => {
+		const graph = getActiveTreeGraph();
+		if (!graph) return;
+		copyTextWithFeedback(
+			formatTreeFileList(graph, false),
+			ev.currentTarget,
+			"Copied files",
+		);
+	});
+
+	$("tree-copy-paths-btn")?.addEventListener("click", (ev) => {
+		const graph = getActiveTreeGraph();
+		if (!graph) return;
+		copyTextWithFeedback(
+			formatTreeFileList(graph, true),
+			ev.currentTarget,
+			"Copied paths",
+		);
 	});
 
 	document.querySelectorAll("[data-tree-style]").forEach((btn) => {

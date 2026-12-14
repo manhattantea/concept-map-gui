@@ -11,11 +11,13 @@ type RawConceptCard struct {
 	Foundational  bool           `json:"foundational"`
 	InScope       *bool          `json:"in_scope,omitempty"`
 	Tags          []string       `json:"tags"`
+	LessonTags    []string       `json:"lesson_tags"`
 	Prerequisites []string       `json:"prerequisites"`
 	ComposedOf    []string       `json:"composed_of"`
 	Related       []string       `json:"related"`
 	Lesson        string         `json:"lesson"`
 	Widgets       map[string]any `json:"widgets"`
+	FilePath      string         `json:"-"`
 }
 
 type LessonBlock struct {
@@ -43,15 +45,18 @@ type CompiledCard struct {
 	DepthTier     string         `json:"depth_tier"`
 	Status        string         `json:"status"`
 	Foundational  bool           `json:"foundational"`
+	InScope       *bool          `json:"in_scope,omitempty"`
 	IsExternal    bool           `json:"is_external"`
 	Tier          int            `json:"tier"`
 	Tags          []string       `json:"tags"`
+	LessonTags    []string       `json:"lesson_tags"`
 	Prerequisites []string       `json:"prerequisites"`
 	ComposedOf    []string       `json:"composed_of"`
 	Related       []string       `json:"related"`
 	UsedBy        []string       `json:"used_by"`
 	Widgets       map[string]any `json:"widgets"`
 	Blocks        []LessonBlock  `json:"blocks"`
+	FilePath      string         `json:"file_path,omitempty"`
 }
 
 type TreeNode struct {

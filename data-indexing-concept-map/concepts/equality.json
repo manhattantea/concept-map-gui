@@ -13,5 +13,182 @@
 	"prerequisites": [],
 	"composed_of": [],
 	"related": ["key", "file-id", "string", "integer", "total-order"],
-	"lesson": "Equality is a yes-or-no test (`A == B`) that returns true only when two values match under an explicit comparison rule.\n\n### Why Equality Needs an Explicit Rule\n\nSuppose you search a book catalog [[index]] for the book code `\"BK-207\"`. The index holds a stored [[key]] on disk, and your query supplies a target key. Every lookup comes down to one question: do these two keys match?\n\nSaying two things are \"the same\" feels obvious until you check real data. Does `\"BK-207\"` equal `\"bk-207\"`? Does `\"BK-207\"` equal `\"BK-207 \"` with a trailing space? Does integer `7` equal the text string `\"007\"`? Without a stated rule, two parts of a system answer those questions differently, and lookups silently miss valid records.\n\n### Byte-for-Byte Equality vs Normalized Equality\n\nIndexing systems pick one of two clear equality rules and enforce it everywhere.\n\n| Rule | How you check it by hand | `\"BK-207\"` vs `\"bk-207\"` | `\"BK-207\"` vs `\"BK-207 \"` | Default pick |\n| --- | --- | --- | --- | --- |\n| **Exact byte equality** | Same byte length, and every position `i` has identical byte value | Not equal (`0x42 != 0x62`) | Not equal (length `6 != 7`) | Default for storage engines, binary keys, and [[file-id|file IDs]] |\n| **Normalized (canonical) equality** | Transform both inputs first (such as trim spaces and uppercase), then compare bytes | Equal (both become `\"BK-207\"`) | Equal (both become `\"BK-207\"`) | Use at query entry when human typing varies |\n\nWhen you want case-insensitive matching inside an index, normalize both the stored key at write time and the search key at lookup time, then run exact byte equality on the normalized bytes. That keeps the index's internal matching rule simple and fast.\n\n### Worked Example by Hand: Exact Byte Equality\n\nCompare stored key `A = \"BK-207\"` against three candidate search keys using exact byte equality.\n\nFirst write out the length and bytes of `A`:\n\n```text\nIndex:     0     1     2     3     4     5\nChars:    'B'   'K'   '-'   '2'   '0'   '7'\nBytes:   0x42  0x4B  0x2D  0x32  0x30  0x37   (length = 6)\n```\n\nNow test three candidates side by side:\n\n1. Candidate `B1 = \"BK-207\"` (`0x42 0x4B 0x2D 0x32 0x30 0x37`, length `6`):\n   - Lengths match (`6 == 6`).\n   - Position 0: `0x42 == 0x42`. Position 1: `0x4B == 0x4B`. Position 2: `0x2D == 0x2D`. Position 3: `0x32 == 0x32`. Position 4: `0x30 == 0x30`. Position 5: `0x37 == 0x37`.\n   - Result: **Equal (`true`)**.\n2. Candidate `B2 = \"bk-207\"` (`0x62 0x6B 0x2D 0x32 0x30 0x37`, length `6`):\n   - Lengths match (`6 == 6`).\n   - Position 0: `0x42 != 0x62`. Stop immediately.\n   - Result: **Not equal (`false`)**.\n3. Candidate `B3 = \"BK-207 \"` (`0x42 0x4B 0x2D 0x32 0x30 0x37 0x20`, length `7`):\n   - Lengths differ (`6 != 7`). Stop immediately without checking individual bytes.\n   - Result: **Not equal (`false`)**.\n\nNotice how checking lengths first eliminates `B3` in one step, and stopping at the first mismatch eliminates `B2` at position 0.\n\n### Invariants Every Valid Equality Relation Must Obey\n\nAssume `A`, `B`, and `C` are values of the same domain compared under the same equality rule.\n\n- **Reflexive:** Every value equals itself (`A == A` is always `true`). If a value fails to equal itself (like IEEE floating-point `NaN`), you can insert it into an index and never find it again.\n- **Symmetric:** Order never changes the answer (if `A == B`, then `B == A`). Comparing `query == stored` must give the same answer as `stored == query`.\n- **Transitive:** Matching chains hold together (if `A == B` and `B == C`, then `A == C`). If transitivity breaks—such as \"within +/- 1\" approximate matching—grouping equal keys into one index bucket fails.\n- **Deterministic:** Comparing the same two values twice always yields the same boolean result.\n\n### Try It by Hand\n\n1. Test exact byte equality between `X = [0x01, 0x00, 0x40]` and `Y = [0x01, 0x00, 0x04]`. At which byte index can you stop?\n2. Suppose someone defines \"book price equality\" as \"two prices are equal if they differ by at most `$1`.\" Show with three concrete prices (`$10`, `$11`, `$12`) which equality invariant breaks.\n\n### Verify Your Hand Work\n\n1. Both sequences have length `3`. Index `0`: `0x01 == 0x01`. Index `1`: `0x00 == 0x00`. Index `2`: `0x40 != 0x04`. You stop at index `2` and return `false`.\n2. **Transitivity** breaks: `$10 == $11` (difference `$1`) and `$11 == $12` (difference `$1`), yet `$10 != $12` (difference `$2`). An index cannot safely collapse \"nearly equal\" values into one equality bucket.\n"
+	"lesson": "Equality is a yes-or-no test (`a == b`) that returns `true` only when two values match under one explicit comparison rule.\n\n## Why Equality Needs an Explicit Rule\n\nTwo inputs that look identical to a person often differ byte for byte on disk, so an [[index]] cannot guess what counts as a match.\n\nWhen `books_01.dat` stores book code `\"BK-207\"`, a cashier typing `\"bk-207\"` or `\"BK-207 \"` (with a trailing space) expects a match, whereas raw byte comparison rejects both. Stating the exact comparison rule up front prevents writer and reader from disagreeing silently.\n\n## Exact Byte Equality vs Normalized Equality\n\nIndexing systems split comparison into two distinct roles depending on whether inputs have already been canonicalized.\n\n| Dimension | Exact Byte Equality | Normalized Equality |\n| --- | --- | --- |\n| How it compares | Checks length first, then compares byte $i$ of `a` against byte $i$ of `b` | Transforms both inputs (such as trimming spaces and uppercasing) before comparing bytes |\n| `\"BK-207\"` vs `\"bk-207\"` | `false` (`66 != 98` at index `0`) | `true` (both normalize to `\"BK-207\"`) |\n| `\"BK-207\"` vs `\"BK-207 \"` | `false` (length `6 != 7`) | `true` (both normalize to `\"BK-207\"`) |\n| Speed on hot lookups | Fastest: pure byte comparison, zero allocation | Extra work unless normalized once before storage |\n| Best default role | Inside the [[index]] core on stored [[key|keys]] | At the application boundary before building a query [[key]] |\n\n> [!TIP] Everyday Default Rule\n> Normalize user input once at the boundary (trim whitespace, fold case, pick one encoding), then run **exact byte equality** everywhere inside the index. That keeps lookups fast and ensures writer and reader agree on every match.\n\n## Tracing Exact Byte Equality Step by Step\n\nCompare stored key `\"BK-207\"` (`[66, 75, 45, 50, 48, 55]`) against three candidate queries and watch where each check succeeds or exits early. Before advancing to step 4, predict how many payload bytes exact equality reads when comparing `\"BK-207\"` against `\"BK-207 \"`:\n\n::widget[equality-stepper]\n\n> [!WALKTHROUGH] Checking Three Minimal Pairs by Hand\n> Suppose `books.idx` stores the `6`-byte key `\"BK-207\"` (`[66, 75, 45, 50, 48, 55]`).\n>\n> Pair 1 (`\"BK-207\"` vs `\"BK-207\"`): both have length `6`, and every byte at indices `0` through `5` matches (`66==66`, `75==75`, `45==45`, `50==50`, `48==48`, `55==55`), returning `true`.\n>\n> Pair 2 (`\"BK-207\"` vs `\"bk-207\"`): lengths match (`6 == 6`), so the check tests index `0`, sees `66 != 98` (`'B'` vs `'b'`), and stops immediately with `false`.\n>\n> Pair 3 (`\"BK-207\"` vs `\"BK-207 \"`): comparing lengths first sees `6 != 7` and returns `false` without inspecting any payload bytes.\n\n> [!WARNING] Silent Mismatches From Mixed Rules\n> If a writer stores `\"BK-207 \"` without trimming while a reader trims queries to `\"BK-207\"`, exact equality quietly reports \"not found\" even though the book sits on disk. Run the exact same normalization rule on both write and read paths.\n\n## Three Laws Every Valid Equality Rule Obeys\n\nLet $a$, $b$, and $c$ be any three keys or values in the index. Hash tables, sorted arrays, and B-trees all break silently if a custom equality function violates any of these three laws:\n\n$$\\text{Reflexive: } a == a \\quad \\text{Symmetric: } (a == b) \\Rightarrow (b == a) \\quad \\text{Transitive: } (a == b \\text{ and } b == c) \\Rightarrow (a == c)$$\n\n- Every value equals itself (`a == a`); if a stored [[key]] fails to equal itself, an inserted record becomes impossible to retrieve.\n- Comparison order never changes the outcome (`a == b` matches `b == a`).\n- Equality chains cleanly across three values: if `a == b` and `b == c`, then `a == c` holds. Approximate \"within 1\" matching breaks that chain (`10` matches `11` and `11` matches `12`, yet `10` does not match `12`), corrupting index buckets.\n\n::widget[equality-quiz]\n",
+	"widgets": {
+		"equality-stepper": {
+			"type": "stepper",
+			"title": "Exact Byte Equality Trace Against Stored Key \"BK-207\"",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["i=0", "i=1", "i=2", "i=3", "i=4", "i=5"],
+			"steps": [
+				{
+					"label": "Compare \"BK-207\" vs \"BK-207\" (index 0)",
+					"items": [
+						{ "label": "66", "sub": "'B'=='B'" },
+						{ "label": "75", "sub": "'K'" },
+						{ "label": "45", "sub": "'-'" },
+						{ "label": "50", "sub": "'2'" },
+						{ "label": "48", "sub": "'0'" },
+						{ "label": "55", "sub": "'7'" }
+					],
+					"states": { "0": "compare" },
+					"pointers": [
+						{
+							"index": 0,
+							"label": "66 == 66",
+							"position": "bottom",
+							"tone": "accent"
+						}
+					],
+					"note": "Lengths match (6 == 6). Start at index 0: 66 equals 66, so advance to index 1."
+				},
+				{
+					"label": "Compare \"BK-207\" vs \"BK-207\" (all 6 bytes match)",
+					"items": [
+						{ "label": "66", "sub": "OK" },
+						{ "label": "75", "sub": "OK" },
+						{ "label": "45", "sub": "OK" },
+						{ "label": "50", "sub": "OK" },
+						{ "label": "48", "sub": "OK" },
+						{ "label": "55", "sub": "OK" }
+					],
+					"states": {
+						"0": "found",
+						"1": "found",
+						"2": "found",
+						"3": "found",
+						"4": "found",
+						"5": "found"
+					},
+					"pointers": [
+						{
+							"index": 5,
+							"label": "return true",
+							"position": "bottom",
+							"tone": "highlight"
+						}
+					],
+					"note": "All 6 byte pairs match identically, so exact equality returns true."
+				},
+				{
+					"label": "Compare \"BK-207\" vs \"bk-207\" (early exit at index 0)",
+					"items": [
+						{ "label": "66!=98", "sub": "'B'!='b'" },
+						{ "label": "75", "sub": "skip" },
+						{ "label": "45", "sub": "skip" },
+						{ "label": "50", "sub": "skip" },
+						{ "label": "48", "sub": "skip" },
+						{ "label": "55", "sub": "skip" }
+					],
+					"states": {
+						"0": "warning",
+						"1": "muted",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "return false",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Index 0 disagrees (66 vs 98). Exact equality stops immediately without reading bytes 1..5."
+				},
+				{
+					"label": "Compare \"BK-207\" vs \"BK-207 \" (length guard)",
+					"items": [
+						{ "label": "len 6", "sub": "stored" },
+						{ "label": "!=", "sub": "guard" },
+						{ "label": "len 7", "sub": "query" },
+						{ "label": "0x20", "sub": "extra ' '" },
+						{ "label": "-", "sub": "skip" },
+						{ "label": "-", "sub": "skip" }
+					],
+					"states": {
+						"0": "active",
+						"1": "warning",
+						"2": "warning",
+						"3": "warning",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "6 != 7 -> false",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Checking byte lengths first rejects the trailing space in one step with zero byte comparisons."
+				}
+			]
+		},
+		"equality-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Apply exact vs normalized equality and equivalence laws to index lookups.",
+			"questions": [
+				{
+					"prompt": "Why should you normalize book codes at write and query time instead of running case-folding inside every byte comparison?",
+					"options": [
+						{
+							"label": "Because exact byte equality on already-normalized keys is faster and guarantees writer and reader share one canonical form.",
+							"explain": "Normalizing once produces canonical bytes so every internal index comparison stays a fast byte-for-byte check."
+						},
+						{
+							"label": "Because disk files cannot store lowercase letters.",
+							"explain": "Disk files store any bytes from 0 to 255, including lowercase ASCII letters 97..122."
+						},
+						{
+							"label": "Because exact byte equality automatically ignores trailing spaces.",
+							"explain": "Exact byte equality rejects any extra byte, including trailing spaces (0x20)."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "A developer defines a custom equality rule for publication years: two years are equal if they differ by at most 1 year. Which equality law does this break?",
+					"options": [
+						{
+							"label": "Reflexivity (a == a)",
+							"explain": "|a - a| = 0 <= 1, so reflexivity still holds."
+						},
+						{
+							"label": "Symmetry (a == b implies b == a)",
+							"explain": "|a - b| == |b - a|, so symmetry still holds."
+						},
+						{
+							"label": "Transitivity (a == b and b == c implies a == c)",
+							"explain": "1949 == 1950 and 1950 == 1951 under this rule, yet 1949 != 1951 because they differ by 2."
+						}
+					],
+					"answer": 2
+				},
+				{
+					"prompt": "When comparing two byte sequences of length 6 and length 7 for exact equality, how many payload bytes must be inspected?",
+					"options": [
+						{
+							"label": "Zero: different lengths immediately prove inequality.",
+							"explain": "Two sequences with different byte lengths can never be byte-for-byte identical."
+						},
+						{
+							"label": "Six: you must confirm the shared prefix matches first.",
+							"explain": "Checking the prefix is wasted work when the lengths already disagree."
+						},
+						{
+							"label": "Seven: you must pad the shorter sequence with zero bytes.",
+							"explain": "Exact equality never pads inputs unless a fixed-width format explicitly pads them before storage."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

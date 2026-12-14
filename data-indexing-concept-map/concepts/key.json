@@ -19,5 +19,146 @@
 		"key-uniqueness",
 		"total-order"
 	],
-	"lesson": "A key is the compact value extracted from a record, encoded as a canonical [[byte]] sequence, that you search by to locate that record inside an index.\n\n### Why Indexes Search Keys Instead of Full Records\n\nSuppose every book [[record]] in `books_01.dat` holds `200` bytes: book code, title, author, publication year, and summary text. When a clerk asks \"find book `BK-207`,\" reading and comparing all `200` bytes of every book wastes time and space.\n\nInstead, you pick one small identifying attribute, the book code `\"BK-207\"`, and treat it as the **key**. An [[index-entry]] stores only that compact key beside a [[record-locator]], leaving the full `200`-byte record on disk until the key actually matches.\n\nA single record can have multiple different keys across different indexes:\n\n- **Primary key:** `\"BK-207\"` (uniquely identifies one book).\n- **Secondary key:** `\"1965\"` (publication year, where several books can share the same key).\n- **Composite key:** `(\"Herbert\", 1965)` (combines two attributes into one ordered byte sequence).\n\n### Keys on Disk Are Canonical Byte Sequences\n\nInside an index, every key becomes a flat sequence of [[byte|bytes]] so the index can test [[equality]] (and order keys in sorted structures like a [[b-tree-index]]) uniformly.\n\n**Assumption contract:** Two keys represent the same logical value if and only if their encoded byte sequences are identical.\n\nWatch what breaks if you encode keys carelessly:\n\n- **Text padding or casing drift:** Storing `\"BK-207\"` during insertion and searching for `\"bk-207\"` or `\"BK-207 \"` fails exact byte [[equality]]. Fix this by canonicalizing (for example, trimming whitespace and uppercasing) before encoding.\n- **Integer text vs binary sort order:** If you encode integer keys as variable-length ASCII text, `\"100\"` sorts *before* `\"20\"` because `'1'` (`0x31`) < `'2'` (`0x32`). Fixed-width big-endian unsigned integers avoid this trap: `20` is `0x00 0x14` and `100` is `0x00 0x64`, so byte-by-byte comparison matches numeric order (`0x14 < 0x64`).\n\n### Worked Example by Hand: Derive and Compare Keys from Three Records\n\nTake three book records:\n\n```text\nRecord A:  code=\"bk-207 \"  | title=\"Dune\"       | year=1965\nRecord B:  code=\"BK-104\"   | title=\"The Hobbit\" | year=1937\nRecord C:  code=\"BK-319\"   | title=\"1984\"       | year=1949\n```\n\nSuppose our primary key rule is: take `code`, trim leading/trailing spaces, uppercase ASCII letters, and encode as UTF-8 bytes.\n\n1. Record A (`\"bk-207 \"`): trim -> `\"bk-207\"`, uppercase -> `\"BK-207\"`, bytes -> `42 4B 2D 32 30 37`.\n2. Record B (`\"BK-104\"`): trim -> `\"BK-104\"`, uppercase -> `\"BK-104\"`, bytes -> `42 4B 2D 31 30 34`.\n3. Record C (`\"BK-319\"`): trim -> `\"BK-319\"`, uppercase -> `\"BK-319\"`, bytes -> `42 4B 2D 33 31 39`.\n\nNow test a query `\" BK-207\"` using the exact same canonicalization pipeline:\n\n- Canonicalized query: `\"BK-207\"` -> bytes `42 4B 2D 32 30 37`.\n- Compare against Record B (`42 4B 2D 31 30 34`): differs at byte index `3` (`0x32 != 0x31`) -> no match.\n- Compare against Record A (`42 4B 2D 32 30 37`): all 6 bytes match -> **hit**.\n\nNow verify bytewise sort order across the three keys: at byte index `3`, `0x31` (`'1'`) < `0x32` (`'2'`) < `0x33` (`'3'`), giving sorted key order `BK-104` < `BK-207` < `BK-319`.\n\n### Invariants a Sound Key Design Must Maintain\n\n- **Deterministic extraction:** Running [[key-extraction]] twice on the same record always produces the exact same byte sequence.\n- **Symmetric pipeline:** Queries must pass through the exact same normalization and encoding rule that writes used.\n- **Stability under lookup:** If the key attribute inside a record changes (for example, renumbering `BK-207` to `BK-208`), the index must remove the old key and insert the new key; leaving the old key behind creates a stale entry.\n- **Declared uniqueness:** A primary index enforces [[key-uniqueness]] (at most one record per key); a secondary index explicitly allows duplicate keys pointing to multiple records.\n\n### Try It by Hand\n\n1. Encode the two unsigned 16-bit integer keys `year = 1937` and `year = 1965` as 2-byte big-endian hex sequences. Check whether byte-by-byte comparison places `1937` before `1965`.\n2. Using the book code rule above (trim + uppercase), explain why storing `\"BK-9\"` and `\"BK-10\"` as raw strings breaks numeric sorting, and give one concrete fix.\n\n### Verify Your Hand Work\n\n1. `1937 = (7 * 256) + 145` -> `0x07 0x91`. `1965 = (7 * 256) + 173` -> `0x07 0xAD`. Byte `0` ties (`0x07 == 0x07`); byte `1` has `0x91 (145) < 0xAD (173)`, so big-endian byte order matches numeric order.\n2. Comparing `\"BK-9\"` vs `\"BK-10\"` at index `3` compares `'9'` (`0x39`) against `'1'` (`0x31`), sorting `\"BK-10\"` *before* `\"BK-9\"`. Fix by zero-padding numeric suffixes to a fixed width (`\"BK-009\"` vs `\"BK-010\"`) or storing the numeric part as a fixed-width big-endian integer.\n"
+	"lesson": "A key is the compact value extracted from a record and encoded as a canonical [[byte]] sequence so an [[index]] can match, hash, or sort records without reading full payloads.\n\n## Why Indexes Search Keys Instead of Full Records\n\nExtracting a small identifying field keeps an index tiny enough to search in a few page reads.\n\nA book [[record]] in `books_01.dat` holds a `6`-byte code, a `40`-byte title, a `500`-byte summary, and pricing fields. Copying all `550` bytes into an index makes the index nearly as large as the data file itself.\n\nExtracting only the identifying value `\"BK-207\"` as the **key** lets hundreds of [[index-entry|index entries]] share one disk page or memory cache line, keeping lookups fast.\n\n## Turning Raw Input Into Canonical Bytes\n\nAn index compares raw [[byte]] sequences using [[equality]] or byte order rather than human intent, so every lookup depends on one shared **canonicalization** pipeline.\n\nThree stages run in fixed order before any key enters the index or a query:\n\n- Whitespace trimming strips leading and trailing spaces (`\"  bk-207 \"` becomes `\"bk-207\"`).\n- Case folding applies one agreed letter-case rule (`\"bk-207\"` becomes `\"BK-207\"`).\n- Binary encoding serializes the value in one fixed format (UTF-8 for text; fixed-width big-endian bytes for integers).\n\nEach stage hands a cleaner value to the next: raw user input becomes trimmed text, trimmed text becomes folded text, and folded text becomes the exact byte sequence compared inside `books.idx`. Skipping any stage lets two inputs for the same book produce different bytes and miss each other silently.\n\n## Tracing Key Extraction and Canonicalization\n\nStep through deriving canonical keys from raw bookstore inputs and testing [[equality]] against stored key `\"BK-207\"`. Before stepping to the contrast case, predict which byte index first separates `\"BK-104\"` from `\"BK-207\"`:\n\n::widget[key-normalize-stepper]\n\n> [!WALKTHROUGH] Deriving Canonical Keys by Hand\n> Suppose a cashier types `\"  bk-207 \"` into the search bar.\n>\n> Trimming outer spaces yields `\"bk-207\"`, uppercasing yields `\"BK-207\"`, and UTF-8 encoding emits `[66, 75, 45, 50, 48, 55]`.\n>\n> Passing stored code `\"BK-207\"` from `books_01.dat` through the exact same pipeline emits `[66, 75, 45, 50, 48, 55]`, so exact byte [[equality]] returns `true`.\n>\n> Passing `\"BK-104\"` emits `[66, 75, 45, 49, 48, 52]`. At byte index `3`, `49 != 50`, so equality returns `false`.\n\n> [!WARNING] Writer-Reader Canonicalization Drift\n> When an import script writes lowercase keys (`\"bk-207\"`) while the search bar uppercases queries (`\"BK-207\"`), every lookup quietly reports \"not found\" even though every record sits on disk. Call one shared `encode_key(raw)` function on both the write path and the read path.\n\n## Invariants a Sound Key Design Obeys\n\nReliable index lookups depend on four rules holding for every key:\n\n- Calling `encode_key` twice on the same input always returns the exact same byte sequence.\n- Any two inputs meant to match normalize to identical bytes before entering the index.\n- Changing a record's indexed field (such as re-labeling `\"BK-207\"` to `\"BK-208\"`) removes the old key entry and inserts the new key entry rather than leaving a stale key behind.\n- Uniqueness is optional unless enforced: a primary book code enforces [[key-uniqueness]] (one record per key), whereas a secondary key like publication year `1965` maps one key to many records.\n\n::widget[key-quiz]\n",
+	"widgets": {
+		"key-normalize-stepper": {
+			"type": "stepper",
+			"title": "Canonicalizing Raw Inputs Into Index Keys",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Receive raw query input",
+					"action": "raw = \"  bk-207 \" (from cashier search box)",
+					"state": {
+						"raw_input": "\"  bk-207 \"",
+						"after_trim": "pending",
+						"after_upper": "pending",
+						"utf8_bytes": "pending",
+						"matches_BK_207": "pending"
+					},
+					"changed": ["raw_input"],
+					"note": "Raw input contains extra spaces and lowercase letters that differ byte-for-byte from stored keys."
+				},
+				{
+					"label": "Trim leading and trailing spaces",
+					"action": "trimmed = raw.strip() -> \"bk-207\"",
+					"state": {
+						"raw_input": "\"  bk-207 \"",
+						"after_trim": "\"bk-207\"",
+						"after_upper": "pending",
+						"utf8_bytes": "pending",
+						"matches_BK_207": "pending"
+					},
+					"changed": ["after_trim"],
+					"note": "Removing outer spaces drops stray 0x20 bytes so the length is now 6."
+				},
+				{
+					"label": "Fold to canonical uppercase",
+					"action": "canon = trimmed.upper() -> \"BK-207\"",
+					"state": {
+						"raw_input": "\"  bk-207 \"",
+						"after_trim": "\"bk-207\"",
+						"after_upper": "\"BK-207\"",
+						"utf8_bytes": "pending",
+						"matches_BK_207": "pending"
+					},
+					"changed": ["after_upper"],
+					"note": "Case folding maps 'b' (98) -> 'B' (66) and 'k' (107) -> 'K' (75)."
+				},
+				{
+					"label": "Encode to canonical UTF-8 bytes",
+					"action": "key_bytes = canon.encode(\"utf-8\") -> [66, 75, 45, 50, 48, 55]",
+					"state": {
+						"raw_input": "\"  bk-207 \"",
+						"after_trim": "\"bk-207\"",
+						"after_upper": "\"BK-207\"",
+						"utf8_bytes": "[66, 75, 45, 50, 48, 55]",
+						"matches_BK_207": "true (exact match)"
+					},
+					"changed": ["utf8_bytes", "matches_BK_207"],
+					"note": "Exact byte equality against stored [66, 75, 45, 50, 48, 55] now returns true."
+				},
+				{
+					"label": "Contrast: different book \"BK-104\"",
+					"action": "encode_key(\"BK-104\") -> [66, 75, 45, 49, 48, 52]",
+					"state": {
+						"raw_input": "\"BK-104\"",
+						"after_trim": "\"BK-104\"",
+						"after_upper": "\"BK-104\"",
+						"utf8_bytes": "[66, 75, 45, 49, 48, 52]",
+						"matches_BK_207": "false (byte 3: 49 != 50)"
+					},
+					"changed": [
+						"raw_input",
+						"after_trim",
+						"after_upper",
+						"utf8_bytes",
+						"matches_BK_207"
+					],
+					"note": "Different canonical bytes diverge cleanly at index 3 (49 vs 50)."
+				}
+			]
+		},
+		"key-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"intro": "Test how key extraction and canonicalization affect index lookups.",
+			"questions": [
+				{
+					"prompt": "Why does an index store compact keys (like \"BK-207\") instead of copying the full 550-byte book record into every index entry?",
+					"options": [
+						{
+							"label": "Smaller keys let far more index entries fit in RAM and disk pages, keeping searches fast.",
+							"explain": "Compact keys keep the index tiny so searches read fewer pages before jumping to the target record."
+						},
+						{
+							"label": "Indexes cannot store more than 8 bytes per entry.",
+							"explain": "Indexes can store longer keys (or extra fields in a covering index), but larger keys reduce density."
+						},
+						{
+							"label": "Byte equality only works on 6-byte values.",
+							"explain": "Exact byte equality works on sequences of any length."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Your write path encodes integer keys in little-endian order, while your query path encodes integer keys in big-endian order. What happens when you look up key 256?",
+					"options": [
+						{
+							"label": "The index automatically flips the bytes and finds the record.",
+							"explain": "Raw byte equality has no idea whether bytes came from big-endian or little-endian encoding."
+						},
+						{
+							"label": "Lookup silently misses because [0x00, 0x01] does not equal [0x01, 0x00].",
+							"explain": "Different byte orders produce distinct byte sequences for the same number, causing silent misses."
+						},
+						{
+							"label": "It succeeds for numbers below 65,535 and fails only on overflow.",
+							"explain": "Any multi-byte number whose bytes are not symmetric (like 256) fails immediately."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "If a book's indexed code changes from \"BK-207\" to \"BK-209\", what must happen in the index?",
+					"options": [
+						{
+							"label": "Nothing, because the record stayed at the same file offset.",
+							"explain": "Keeping the old key means lookups for \"BK-209\" fail and lookups for \"BK-207\" return the wrong book."
+						},
+						{
+							"label": "Remove the \"BK-207\" index entry and insert a new entry for \"BK-209\".",
+							"explain": "Changing a record's key requires updating the index mapping so old and new keys both stay truthful."
+						},
+						{
+							"label": "Only insert \"BK-209\" and keep \"BK-207\" as a backup.",
+							"explain": "Leaving \"BK-207\" behind creates a ghost entry pointing to a record whose code is no longer \"BK-207\"."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
 }
