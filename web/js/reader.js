@@ -66,6 +66,63 @@ const LATEX_SYMBOLS = {
 
 const LATEX_OPERATORS = new Set(["log", "ln", "min", "max", "O"]);
 
+const ROLE_INFO = {
+	primitive: {
+		label: "Primitive",
+		gloss: "Base atomic object, value, or entity.",
+	},
+	operation: {
+		label: "Operation",
+		gloss: "Action, transform, or procedure applied to objects.",
+	},
+	composite: {
+		label: "Composite",
+		gloss: "Concept synthesizing two or more concepts under specific rules.",
+	},
+	property: {
+		label: "Property",
+		gloss: "Attribute, state, or invariant of an object or operation.",
+	},
+	representation: {
+		label: "Representation",
+		gloss: "Notation, canonical form, or structural model.",
+	},
+	constraint: {
+		label: "Constraint",
+		gloss: "Structural condition, requirement, or boundary.",
+	},
+};
+
+const LESSON_TAG_LABELS = {
+	"mental-model": "Mental model",
+	"worked-example": "Worked example",
+	"visual-diagram": "Visual diagram",
+	"math-formula": "Math formula",
+	"code-snippet": "Code snippet",
+	comparison: "Comparison",
+	invariants: "Invariants",
+};
+
+const STATUS_LABELS = {
+	generated: "Generated",
+	edited: "Edited",
+	skeleton: "Skeleton",
+	external_stub: "External",
+};
+
+function formatSentenceCase(value) {
+	const s = String(value ?? "").trim();
+	if (!s) return "";
+	return s.charAt(0).toUpperCase() + s.slice(1).replace(/[-_]+/g, " ");
+}
+
+function buildCardTooltip(conceptId) {
+	const target = state.cards[conceptId];
+	if (!target) return "";
+	const desc = String(target.description ?? "").trim();
+	return desc ? `${target.title}: ${desc}` : target.title;
+}
+
 export function renderLatexHtml(latex, displayMode = false) {
 	const raw = String(latex ?? "").trim();
 	if (!raw) return "";
@@ -136,8 +193,11 @@ export function renderInlineMarkdown(text) {
 
 	html = html.replace(
 		/\[([^\]]+)\]\(concept:\/\/([a-z0-9-]+)\)/g,
-		(_, label, conceptId) =>
-			`<a class="wikilink" href="#${conceptId}" data-concept-id="${conceptId}">${label}</a>`,
+		(_, label, conceptId) => {
+			const tip = buildCardTooltip(conceptId);
+			const titleAttr = tip ? ` title="${escapeHtml(tip)}"` : "";
+			return `<a class="wikilink" href="#${conceptId}" data-concept-id="${conceptId}"${titleAttr}>${label}</a>`;
+		},
 	);
 
 	html = html.replace(
@@ -145,7 +205,9 @@ export function renderInlineMarkdown(text) {
 		(_, conceptId, explicitLabel) => {
 			const fallback = state.cards[conceptId]?.title || conceptId;
 			const label = explicitLabel ? explicitLabel.trim() : escapeHtml(fallback);
-			return `<a class="wikilink" href="#${conceptId}" data-concept-id="${conceptId}">${label}</a>`;
+			const tip = buildCardTooltip(conceptId);
+			const titleAttr = tip ? ` title="${escapeHtml(tip)}"` : "";
+			return `<a class="wikilink" href="#${conceptId}" data-concept-id="${conceptId}"${titleAttr}>${label}</a>`;
 		},
 	);
 
@@ -214,7 +276,9 @@ export function renderMarkdownBlockHtml(markdown) {
 							.join("")}</tr>`,
 				)
 				.join("")}</tbody>`;
-			out.push(`<table>${thead}${tbody}</table>`);
+			out.push(
+				`<div class="table-scroll"><table>${thead}${tbody}</table></div>`,
+			);
 			continue;
 		}
 
@@ -403,6 +467,8 @@ export function createChipSection(title, ids, onNavigate) {
 		chip.className = "concept-chip";
 		chip.dataset.conceptId = id;
 		chip.textContent = state.cards[id].title;
+		const tip = buildCardTooltip(id);
+		if (tip) chip.title = tip;
 		if (onNavigate) {
 			chip.addEventListener("click", (ev) => {
 				ev.stopPropagation();
@@ -419,7 +485,6 @@ export function renderLessonReader(onNavigate) {
 	const backBtn = $("nav-back-btn");
 	const fwdBtn = $("nav-forward-btn");
 	const upBtn = $("nav-up-btn");
-	const lockBtn = $("lock-root-btn");
 	const crumbsEl = $("reader-breadcrumbs");
 	const contentEl = $("reader-content");
 	if (!contentEl) return;
@@ -436,12 +501,7 @@ export function renderLessonReader(onNavigate) {
 			!(state.lockedRootId && state.lockedRootId !== state.activeCardId);
 	}
 
-	if (lockBtn) {
-		const isLocked = Boolean(card && state.lockedRootId === card.id);
-		lockBtn.classList.toggle("is-locked", isLocked);
-		lockBtn.textContent = isLocked ? "Locked Root" : "Lock as Root";
-		lockBtn.disabled = !card;
-	}
+	// <~> Removed #lock-root-btn state sync from the reader toolbar; root locking lives in the File Browser and Prerequisite Tree pane. <~>
 
 	if (crumbsEl) {
 		crumbsEl.innerHTML = "";
@@ -476,12 +536,6 @@ export function renderLessonReader(onNavigate) {
 		return;
 	}
 
-	const eyebrow = document.createElement("div");
-	eyebrow.className = "card-eyebrow";
-	const metaParts = [card.domain, card.depth_tier, card.role].filter(Boolean);
-	eyebrow.innerHTML = `<span>${escapeHtml(metaParts.join(" · "))}</span><span class="status-badge ${escapeHtml(card.status)}">${escapeHtml(card.status)}</span><span class="tier-badge">T${card.tier}</span>`;
-	contentEl.appendChild(eyebrow);
-
 	const titleEl = document.createElement("h1");
 	titleEl.className = "card-title";
 	titleEl.textContent = card.title;
@@ -494,13 +548,65 @@ export function renderLessonReader(onNavigate) {
 		contentEl.appendChild(desc);
 	}
 
+	const metaBar = document.createElement("div");
+	metaBar.className = "card-meta";
+	if (card.domain) {
+		const domainEl = document.createElement("span");
+		domainEl.className = "meta-item";
+		domainEl.textContent = formatSentenceCase(card.domain);
+		metaBar.appendChild(domainEl);
+	}
+	if (card.role) {
+		const roleMeta = ROLE_INFO[card.role];
+		const roleEl = document.createElement("span");
+		roleEl.className = "meta-item";
+		roleEl.textContent = roleMeta
+			? roleMeta.label
+			: formatSentenceCase(card.role);
+		if (roleMeta?.gloss) roleEl.title = roleMeta.gloss;
+		metaBar.appendChild(roleEl);
+	}
+	if (card.depth_tier) {
+		const depthEl = document.createElement("span");
+		depthEl.className = "meta-item";
+		depthEl.textContent = formatSentenceCase(card.depth_tier);
+		metaBar.appendChild(depthEl);
+	}
+	const statusEl = document.createElement("span");
+	statusEl.className = `status-badge ${card.status}`;
+	statusEl.textContent =
+		STATUS_LABELS[card.status] || formatSentenceCase(card.status);
+	metaBar.appendChild(statusEl);
+
+	const tierEl = document.createElement("span");
+	tierEl.className = "tier-badge";
+	tierEl.textContent = `Tier ${card.tier}`;
+	metaBar.appendChild(tierEl);
+
+	if (card.foundational) {
+		const foundEl = document.createElement("span");
+		foundEl.className = "meta-badge foundational";
+		foundEl.textContent = "Foundational";
+		foundEl.title = "Foundational stop-card with no further prerequisites.";
+		metaBar.appendChild(foundEl);
+	}
+	if (card.in_scope === false) {
+		const scopeEl = document.createElement("span");
+		scopeEl.className = "meta-badge out-of-scope";
+		scopeEl.textContent = "External prerequisite";
+		scopeEl.title =
+			"Prerequisite pulled in from outside the primary concept map domain.";
+		metaBar.appendChild(scopeEl);
+	}
+	contentEl.appendChild(metaBar);
+
 	if (card.tags && card.tags.length) {
 		const tagRow = document.createElement("div");
 		tagRow.className = "tag-row";
 		for (const tag of card.tags) {
 			const pill = document.createElement("span");
 			pill.className = "tag-pill";
-			pill.textContent = `#${tag}`;
+			pill.textContent = tag;
 			tagRow.appendChild(pill);
 		}
 		contentEl.appendChild(tagRow);
@@ -509,9 +615,33 @@ export function renderLessonReader(onNavigate) {
 	if (!card.blocks || !card.blocks.length) {
 		const stub = document.createElement("div");
 		stub.className = "lesson-callout kind-note";
-		stub.innerHTML = `<div class="callout-title">${
-			card.is_external ? "External Concept Stub" : "Lesson Skeleton"
-		}</div><p>This concept card does not have a full lesson yet. Explore its prerequisites or related concepts below.</p>`;
+		const stubTitle = document.createElement("div");
+		stubTitle.className = "callout-title";
+		stubTitle.textContent = card.is_external
+			? "External concept stub"
+			: "Lesson skeleton";
+		stub.appendChild(stubTitle);
+
+		const stubBody = document.createElement("p");
+		stubBody.textContent =
+			"This concept card does not have a full lesson yet. Explore its prerequisites or related concepts below.";
+		stub.appendChild(stubBody);
+
+		if (Array.isArray(card.lesson_tags) && card.lesson_tags.length) {
+			const planRow = document.createElement("div");
+			planRow.className = "lesson-plan-row";
+			const planLabel = document.createElement("span");
+			planLabel.className = "lesson-plan-label";
+			planLabel.textContent = "Planned elements:";
+			planRow.appendChild(planLabel);
+			for (const lt of card.lesson_tags) {
+				const tagEl = document.createElement("span");
+				tagEl.className = "tag-pill";
+				tagEl.textContent = LESSON_TAG_LABELS[lt] || formatSentenceCase(lt);
+				planRow.appendChild(tagEl);
+			}
+			stub.appendChild(planRow);
+		}
 		contentEl.appendChild(stub);
 	} else {
 		for (const block of card.blocks) {
@@ -522,14 +652,25 @@ export function renderLessonReader(onNavigate) {
 
 	const footer = document.createElement("div");
 	footer.className = "reader-footer";
-	const prereqSection = createChipSection(
-		"Prerequisites",
-		[...(card.prerequisites || []), ...(card.composed_of || [])],
+	const composedIds = Array.isArray(card.composed_of) ? card.composed_of : [];
+	const composedSet = new Set(composedIds);
+	const directPrereqIds = (card.prerequisites || []).filter(
+		(id) => !composedSet.has(id),
+	);
+	const composedSection = createChipSection(
+		"Composed of",
+		composedIds,
 		onNavigate,
 	);
-	const usedBySection = createChipSection("Used By", card.used_by, onNavigate);
+	const prereqSection = createChipSection(
+		composedIds.length ? "Other prerequisites" : "Prerequisites",
+		directPrereqIds,
+		onNavigate,
+	);
+	const usedBySection = createChipSection("Used by", card.used_by, onNavigate);
 	const relatedSection = createChipSection("Related", card.related, onNavigate);
 
+	if (composedSection) footer.appendChild(composedSection);
 	if (prereqSection) footer.appendChild(prereqSection);
 	if (usedBySection) footer.appendChild(usedBySection);
 	if (relatedSection) footer.appendChild(relatedSection);

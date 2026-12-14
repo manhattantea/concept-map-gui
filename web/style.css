@@ -1,3 +1,13 @@
+/* Hallmark · checked: 2026-12-14 · genre: editorial (inferred) · scope: app
+ * floor: 0 FAIL · fixed: 9 (4, 15, 20, 26a, 27, 34, 48, 54, 63, 67) · educational: concept-map schema
+ * built: the project · redesign: restyle · v2.0.0 */
+/* <~>
+Restyles the main lesson reading view under Hallmark's surface ladder and restrained
+color rules: removes multi-colored left-stripe callout cards, softens inline code chips,
+switches prose tables to horizontal rules only, and tightens heading attachment rhythm.
+Interactive lesson widgets retain their semantic state colors.
+<~> */
+
 :root,
 [data-theme="dark"] {
   --paper-bg: #18191d;
@@ -23,6 +33,13 @@
   --blue-soft: #1d2b3a;
   --amber: #e2a64c;
   --amber-soft: #33291b;
+  --focus-ring: #eb8e82;
+  --selection-bg: #3d2729;
+  --selection-ink: #f6f4ee;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.42);
+  --overlay-scrim: rgba(10, 11, 14, 0.72);
+  --dur-micro: 120ms;
 
   --canvas-bg: #141519;
   --node-root-fill: #2d2419;
@@ -73,6 +90,12 @@
   --blue-soft: #e8f0f7;
   --amber: #9a5b13;
   --amber-soft: #fbf1df;
+  --focus-ring: #7a2626;
+  --selection-bg: #f1dcd7;
+  --selection-ink: #161512;
+  --shadow-popover: 0 8px 24px rgba(28, 27, 24, 0.14);
+  --shadow-dialog: 0 18px 48px rgba(28, 27, 24, 0.22);
+  --overlay-scrim: rgba(28, 27, 24, 0.48);
 
   --canvas-bg: #faf8f0;
   --node-root-fill: #fdf1de;
@@ -106,9 +129,27 @@ body {
   color: var(--text-primary);
   font-family: var(--ui-font);
   font-size: var(--ui-size);
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: hidden;
   display: flex;
   flex-direction: column;
+  caret-color: var(--accent);
+  scrollbar-color: var(--border) var(--chrome-bg);
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-ink);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 button,
@@ -154,7 +195,14 @@ select {
   font-size: 0.9em;
   cursor: pointer;
   color: var(--text-primary);
-  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+  transition: background var(--dur-micro), border-color var(--dur-micro);
+}
+
+.btn-caret {
+  margin-left: 3px;
+  font-size: 0.85em;
+  opacity: 0.8;
 }
 
 .chrome-btn:hover:not(:disabled),
@@ -163,9 +211,15 @@ select {
   border-color: var(--accent);
 }
 
+.chrome-btn:active:not(:disabled),
+.tool-btn:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.chrome-btn:disabled,
 .tool-btn:disabled {
   opacity: 0.42;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .icon-btn {
@@ -197,7 +251,7 @@ select {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow-popover);
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -238,7 +292,7 @@ select {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 
@@ -365,10 +419,8 @@ select {
 }
 
 .pane-title {
-  font-size: 0.88em;
+  font-size: 0.9em;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 
@@ -400,7 +452,7 @@ select {
   border-bottom: 1px solid var(--border);
 }
 
-.status-chips,
+/* <~> Removed retired .status-chips selector; .tree-style-group remains active in the Prerequisite Tree pane. <~> */
 .tree-style-group {
   display: flex;
   flex-wrap: wrap;
@@ -451,6 +503,7 @@ select {
   font-size: 0.82em;
   color: var(--text-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .browser-list {
@@ -526,12 +579,13 @@ select {
 }
 
 .status-badge {
-  font-family: var(--mono-font);
+  font-family: var(--ui-font);
   font-size: 0.78em;
-  font-weight: 700;
-  padding: 1px 4px;
-  border-radius: 3px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
   flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .status-badge.generated {
@@ -555,13 +609,15 @@ select {
 }
 
 .tier-badge {
-  font-family: var(--mono-font);
-  font-size: 0.76em;
+  font-family: var(--ui-font);
+  font-size: 0.78em;
+  font-weight: 500;
   color: var(--text-muted);
   background: var(--surface-alt);
-  padding: 1px 4px;
-  border-radius: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
   flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .concept-row-title {
@@ -594,12 +650,7 @@ select {
   gap: 5px;
 }
 
-.lock-btn.is-locked {
-  background: var(--amber-soft);
-  border-color: var(--amber);
-  color: var(--amber);
-  font-weight: 600;
-}
+/* <~> Removed retired .lock-btn.is-locked styling after moving root locking out of the Lesson Reader toolbar. <~> */
 
 .reader-breadcrumbs {
   display: flex;
@@ -642,7 +693,7 @@ select {
   margin: 0 auto;
   font-family: var(--lesson-font);
   font-size: var(--lesson-size);
-  line-height: 1.65;
+  /* set line-height to 1.68 for calmer prose reading rhythm (Hallmark prose range 1.65 to 1.75) */
   color: var(--text-primary);
 }
 
@@ -653,29 +704,75 @@ select {
   font-family: var(--ui-font);
 }
 
-.card-eyebrow {
+.card-title {
+  margin: 0 0 10px;
+  font-size: 1.9em;
+  line-height: 1.2;
+  color: var(--text-heading);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.card-description {
+  margin: 0 0 12px;
+  font-size: 1.06em;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+
+.card-meta {
   font-family: var(--ui-font);
-  font-size: 0.78em;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 0.82em;
   color: var(--text-muted);
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
+  margin-bottom: 12px;
 }
 
-.card-title {
-  margin: 0 0 10px;
-  font-size: 1.9em;
-  line-height: 1.22;
-  color: var(--text-heading);
+.meta-item {
+  color: var(--text-secondary);
+  padding-right: 8px;
+  border-right: 1px solid var(--border-subtle);
 }
 
-.card-description {
-  margin: 0 0 14px;
-  font-size: 1.06em;
+.meta-item:last-of-type {
+  border-right: none;
+  padding-right: 0;
+}
+
+.meta-badge {
+  font-size: 0.92em;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.meta-badge.foundational {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.meta-badge.out-of-scope {
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+}
+
+.lesson-plan-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--ui-font);
+}
+
+.lesson-plan-label {
+  font-size: 0.82em;
+  font-weight: 600;
   color: var(--text-secondary);
 }
 
@@ -698,28 +795,26 @@ select {
   color: var(--text-muted);
 }
 
+/* <~>
+Tightens prose heading attachment (at least 2.2x space above vs below) so section
+headings visually bind to the content they introduce without boxed dividers.
+<~> */
 .reader-column h2 {
-  margin: 1.5em 0 0.55em;
-  font-size: 1.38em;
-  color: var(--text-heading);
-  border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 4px;
+  /* set margin to 2em 0 0.65em, font-size 1.38em, line-height 1.25, color var(--text-heading) */
+  /* keep subtle bottom hairline (1px solid var(--border-subtle)), padding-bottom 5px, overflow-wrap break-word, min-width 0, text-wrap balance */
 }
 
 .reader-column h3 {
-  margin: 1.25em 0 0.45em;
-  font-size: 1.15em;
-  color: var(--text-heading);
+  /* set margin to 1.6em 0 0.5em, font-size 1.15em, line-height 1.3, color var(--text-heading), overflow-wrap break-word, min-width 0, text-wrap balance */
 }
 
 .reader-column h4 {
-  margin: 1.1em 0 0.35em;
-  font-size: 1.02em;
-  color: var(--text-heading);
+  /* set margin to 1.35em 0 0.4em, font-size 1.02em, line-height 1.35, color var(--text-heading), overflow-wrap break-word, min-width 0, text-wrap balance */
 }
 
 .reader-column p {
   margin: 0 0 0.95em;
+  text-wrap: pretty;
 }
 
 .reader-column ul,
@@ -732,35 +827,38 @@ select {
   margin-bottom: 0.35em;
 }
 
+/* <~>
+Calms inline code chips so numeric values and identifiers flow with serif prose
+instead of creating boxed visual stutter on every line.
+<~> */
 .reader-column code {
-  font-family: var(--mono-font);
-  font-size: 0.86em;
-  background: var(--code-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  padding: 1px 5px;
+  /* set font-family var(--mono-font), font-size 0.86em, font-variant-numeric tabular-nums */
+  /* use borderless neutral background var(--code-bg), border none, border-radius 3px, padding 1px 5px */
 }
 
+.table-scroll {
+  overflow-x: auto;
+  margin: 16px 0 20px;
+}
+
+/* <~>
+Switches lesson prose tables to Hallmark's horizontal-rule style: no outer box or
+vertical gridlines, tabular numerals on cells, and transparent header row with a
+slightly stronger bottom rule.
+<~> */
 .reader-column table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 14px 0 18px;
-  font-family: var(--ui-font);
-  font-size: 0.88em;
+  /* set width 100%, border-collapse collapse, margin 0, font-family var(--ui-font), font-size 0.88em, font-variant-numeric tabular-nums */
 }
 
 .reader-column th,
 .reader-column td {
-  border: 1px solid var(--border);
-  padding: 7px 10px;
-  text-align: left;
-  vertical-align: top;
+  /* remove 4-sided grid borders; use border none and border-bottom 1px solid var(--border-subtle) */
+  /* set padding 8px 10px, text-align left, vertical-align top */
+  /* remove left padding on first-child and right padding on last-child for flush prose alignment */
 }
 
 .reader-column th {
-  background: var(--surface-bg);
-  color: var(--text-heading);
-  font-weight: 600;
+  /* use background transparent, color var(--text-heading), font-weight 600, border-bottom 1px solid var(--border), white-space nowrap */
 }
 
 .wikilink {
@@ -775,44 +873,33 @@ select {
   border-bottom-style: solid;
 }
 
+/* <~>
+Replaces multi-colored left-stripe callout cards with Hallmark's Surface Ladder:
+a quiet borderless tinted well (--surface-bg) for all prose callouts, keeping
+warnings/cautions subtly distinguished by a neutral 1px border instead of rotating
+blue, green, amber, and coral stripes. Interactive lesson widgets below keep their
+own card framing and semantic state colors.
+<~> */
 .lesson-callout {
-  border-left: 3px solid var(--blue);
-  background: var(--blue-soft);
-  border-radius: 6px;
-  padding: 12px 16px;
-  margin: 16px 0;
+  /* remove colored left border and soft-color washes; use border none, background var(--surface-bg) */
+  /* set border-radius 6px, padding 16px 20px, margin 20px 0 */
+  /* remove bottom margin on last child paragraph inside callout so top/bottom padding stays balanced */
 }
 
 .lesson-callout.kind-tip,
-.lesson-callout.kind-walkthrough {
-  border-left-color: var(--green);
-  background: var(--green-soft);
+.lesson-callout.kind-walkthrough,
+.lesson-callout.kind-important,
+.lesson-callout.kind-source {
+  /* inherit the same quiet neutral well (.lesson-callout) without per-kind accent stripe overrides */
 }
 
 .lesson-callout.kind-warning,
 .lesson-callout.kind-caution {
-  border-left-color: var(--amber);
-  background: var(--amber-soft);
-}
-
-.lesson-callout.kind-important {
-  border-left-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.lesson-callout.kind-source {
-  border-left-color: var(--text-muted);
-  background: var(--surface-bg);
+  /* keep neutral background var(--surface-bg) with a subtle 1px solid var(--border) hairline instead of amber wash or colored stripe */
 }
 
 .callout-title {
-  font-family: var(--ui-font);
-  font-weight: 700;
-  font-size: 0.86em;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 6px;
-  color: var(--text-heading);
+  /* set font-family var(--ui-font), font-weight 600, font-size 0.92em, margin-bottom 8px, color var(--text-heading) */
 }
 
 .lesson-code-block {
@@ -873,7 +960,7 @@ select {
   padding: 12px 16px;
   margin: 16px 0;
   overflow-x: auto;
-  font-family: var(--reader-font);
+  font-family: var(--lesson-font);
   font-size: 1.04em;
   text-align: center;
   color: var(--text-heading);
@@ -1130,11 +1217,9 @@ select {
 }
 
 .stepper-note {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 5px;
-  background: var(--paper-bg);
-  border: 1px solid var(--border-subtle);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
 
@@ -1179,10 +1264,8 @@ select {
 
 .quiz-explanation {
   margin-top: 10px;
-  padding: 9px 12px;
-  border-radius: 6px;
-  background: var(--paper-bg);
-  border-left: 3px solid var(--green);
+  padding: 8px 0 2px 12px;
+  border-left: 2px solid var(--green);
   color: var(--text-secondary);
 }
 
@@ -1219,11 +1302,9 @@ select {
 }
 
 .footer-section-title {
-  font-size: 0.82em;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
+  font-size: 0.88em;
+  font-weight: 600;
+  color: var(--text-secondary);
   margin-bottom: 6px;
 }
 
@@ -1453,7 +1534,7 @@ select {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow-popover);
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -1468,7 +1549,7 @@ select {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: rgba(10, 11, 14, 0.72);
+  background: var(--overlay-scrim);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1485,7 +1566,7 @@ select {
   border-radius: 14px;
   padding: 36px 48px;
   text-align: center;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--shadow-dialog);
 }
 
 .drop-overlay-title {
@@ -1519,4 +1600,20 @@ select {
 .chrome-btn.primary-btn:hover:not(:disabled) {
   background: var(--accent);
   color: var(--paper-bg);
+}
+
+.tree-stats,
+.pref-val {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

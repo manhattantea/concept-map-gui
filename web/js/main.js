@@ -1,4 +1,4 @@
-import { renderFileBrowser } from "./browser.js";
+import { renderFileBrowser, toggleAllTiers } from "./browser.js";
 import {
 	applyPaneLayout,
 	syncMobileTabs,
@@ -81,7 +81,7 @@ function applyBundle(bundle, preferredMapName = null) {
 			wrap.append(heading, hint, actions);
 			content.appendChild(wrap);
 		}
-		renderStatusBar("Ready — drop a .zip or click Open Map");
+		renderStatusBar("Ready: drop a .zip or click Open Map");
 		return;
 	}
 
@@ -169,8 +169,8 @@ function renderStatusBar(customMessage = null) {
 	const map = state.maps[state.activeMapIndex];
 	const mapName = map ? map.name : "none";
 	const cardCount = Object.keys(state.cards).length;
-	const rootId = state.lockedRootId || "—";
-	const activeId = state.activeCardId || "—";
+	const rootId = state.lockedRootId || "none";
+	const activeId = state.activeCardId || "none";
 	statusEl.textContent = `Map: ${mapName} | Cards: ${cardCount} | Locked Root: ${rootId} | Active: ${activeId}`;
 }
 
@@ -242,16 +242,9 @@ function wireGlobalControls() {
 		renderFileBrowser(navigateToCard);
 	});
 
-	document.querySelectorAll(".status-chips .filter-chip").forEach((chip) => {
-		chip.addEventListener("click", () => {
-			state.prefs.statusFilter = chip.dataset.status;
-			document
-				.querySelectorAll(".status-chips .filter-chip")
-				.forEach((c) => c.classList.toggle("active", c === chip));
-			savePrefs();
-			renderFileBrowser(navigateToCard);
-		});
-	});
+	// <~> Removed retired .status-chips filter listener and wired the Collapse All / Expand All tiers button in the File Browser. <~>
+	// on #browser-collapse-toggle-btn click
+	// call toggleAllTiers(navigateToCard)
 
 	const sortSelect = $("sort-select");
 	if (sortSelect) {
@@ -304,14 +297,7 @@ function wireGlobalControls() {
 		}
 	});
 
-	$("lock-root-btn")?.addEventListener("click", () => {
-		if (state.activeCardId) {
-			navigateToCard(state.activeCardId, {
-				recordHistory: false,
-				lockRoot: true,
-			});
-		}
-	});
+	// <~> Removed #lock-root-btn listener from the reader toolbar; root locking now runs from File Browser click and #tree-lock-selected-btn. <~>
 
 	$("reader-content")?.addEventListener("click", (ev) => {
 		const target = ev.target.closest("[data-concept-id]");
@@ -355,12 +341,7 @@ async function init() {
 	loadPrefs();
 	applyThemeAndTypography();
 
-	document.querySelectorAll(".status-chips .filter-chip").forEach((chip) => {
-		chip.classList.toggle(
-			"active",
-			chip.dataset.status === state.prefs.statusFilter,
-		);
-	});
+	// <~> Removed retired .status-chips active-state sync on init. <~>
 
 	wireGlobalControls();
 	wirePaneDragAndResize(handleTreeResize);

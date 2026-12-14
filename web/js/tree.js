@@ -256,17 +256,29 @@ export function renderPrerequisiteTree(
 	if (dirBtn) {
 		dirBtn.textContent =
 			state.prefs.treeDirection === "basics_top_root_bottom"
-				? "Basics Top -> Root Bottom"
-				: "Root Top -> Basics Bottom";
+				? "Basics at top"
+				: "Root at top";
 		dirBtn.disabled = state.prefs.treeStyle !== "layered_tree";
 	}
 	if (hasseCheck) {
 		hasseCheck.checked = Boolean(state.prefs.useHasse);
 	}
 
+	// <~>
+	// Syncs the "Lock as Root" button in the Prerequisite Tree toolbar so users can
+	// promote whichever node is currently selected in the graph or lesson reader.
+	// <~>
+	// look up #tree-lock-selected-btn
+	// if button exists
+	// check whether state.activeCardId is present in state.cards and differs from state.lockedRootId
+	// disable button when no active card is selected or active card is already the locked root
+	// set button text to "Lock as Root"
+	// if enabled, set tooltip title to "Lock <activeCard.title> as tree root"
+	// else set tooltip title to "Selected concept is already the tree root" (or "Select a concept first" when none)
+
 	const graph = getActiveTreeGraph();
 	if (!graph) {
-		if (rootLabel) rootLabel.textContent = "Locked: —";
+		if (rootLabel) rootLabel.textContent = "Locked: none";
 		if (statsEl) statsEl.textContent = "";
 		if (svg) svg.innerHTML = "";
 		if (outlineWrap) outlineWrap.innerHTML = "";
@@ -280,7 +292,7 @@ export function renderPrerequisiteTree(
 	if (statsEl) {
 		const nodeCount = Object.keys(graph.nodes).length;
 		const layerCount = graph.layers.length;
-		statsEl.textContent = `${nodeCount} nodes · ${layerCount} layers`;
+		statsEl.textContent = `${nodeCount} nodes, ${layerCount} layers`;
 	}
 
 	if (state.prefs.treeStyle === "outline_tree") {
@@ -453,9 +465,10 @@ export function renderPrerequisiteTree(
 		label.textContent = truncateText(card ? card.title : conceptId, 21);
 
 		const titleTip = document.createElementNS(SVG_NS, "title");
-		titleTip.textContent = `${card ? card.title : conceptId} (T${
+		const tipDesc = card?.description ? `\n${card.description}` : "";
+		titleTip.textContent = `${card ? card.title : conceptId} (Tier ${
 			card ? card.tier : 0
-		}) — Click to read, double-click to lock root`;
+		})${tipDesc}\nClick to read, double-click to lock root.`;
 
 		group.append(titleTip, rect, label);
 
@@ -561,6 +574,11 @@ export function wireTreeCanvasPanZoom(onNavigate = null) {
 	$("tree-center-btn")?.addEventListener("click", () => {
 		renderPrerequisiteTree(true);
 	});
+
+	// <~> Wires the Prerequisite Tree "Lock as Root" button to promote state.activeCardId to the tree root without adding a duplicate history entry. <~>
+	// on #tree-lock-selected-btn click
+	// if state.activeCardId exists and differs from state.lockedRootId
+	// call lastNavigateHandler(state.activeCardId, { recordHistory: false, lockRoot: true })
 
 	document.querySelectorAll("[data-tree-style]").forEach((btn) => {
 		btn.addEventListener("click", () => {

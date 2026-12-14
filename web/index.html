@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Interactive Concept Map Studio for studying prerequisite trees, terminology cards, and structured lessons.">
   <title>Concept Map Studio</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -11,14 +12,14 @@
     <div class="top-bar-left">
       <span class="brand-title">Concept Map Studio</span>
       <div class="view-menu-wrap">
-        <button id="view-menu-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">View &#9662;</button>
+        <button id="view-menu-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">View <span class="btn-caret" aria-hidden="true">&#9662;</span></button>
         <div id="view-menu-dropdown" class="view-menu-dropdown" hidden role="menu"></div>
       </div>
       <div class="open-map-wrap">
-        <button id="open-map-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">Open Map &#9662;</button>
+        <button id="open-map-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">Open Map <span class="btn-caret" aria-hidden="true">&#9662;</span></button>
         <div id="open-map-dropdown" class="open-map-dropdown" hidden role="menu">
-          <button id="open-zip-btn" class="view-menu-item" type="button" role="menuitem">Open .zip...</button>
-          <button id="open-folder-btn" class="view-menu-item" type="button" role="menuitem">Open Folder...</button>
+          <button id="open-zip-btn" class="view-menu-item" type="button" role="menuitem">Open .zip&hellip;</button>
+          <button id="open-folder-btn" class="view-menu-item" type="button" role="menuitem">Open Folder&hellip;</button>
           <div class="view-menu-sep"></div>
           <button id="reload-maps-btn" class="view-menu-item" type="button" role="menuitem">Reload Local Maps</button>
         </div>
@@ -28,7 +29,7 @@
     </div>
     <div class="top-bar-right">
       <button id="theme-toggle-btn" class="chrome-btn" type="button">Paper</button>
-      <button id="font-settings-btn" class="chrome-btn" type="button" aria-label="Font Settings" aria-expanded="false">&#9881; Font Settings</button>
+      <button id="font-settings-btn" class="chrome-btn" type="button" aria-label="Font Settings" aria-expanded="false">Font Settings</button>
     </div>
   </header>
 
@@ -84,23 +85,22 @@
       </div>
       <div class="browser-controls">
         <select id="map-select" class="control-select" aria-label="Concept Map"></select>
-        <input id="browser-search" class="control-input" type="search" placeholder="Filter concepts, tags..." autocomplete="off">
-        <div class="status-chips" role="group" aria-label="Status Filter">
-          <button class="filter-chip active" type="button" data-status="all">All</button>
-          <button class="filter-chip" type="button" data-status="lessons">Lessons</button>
-          <button class="filter-chip" type="button" data-status="skeleton">Skeleton</button>
-          <button class="filter-chip" type="button" data-status="external">External</button>
-        </div>
+        <input id="browser-search" class="control-input" type="search" placeholder="Search concepts, tags&hellip;" autocomplete="off">
+        <!-- <~>
+        Removes the unused All/Lessons/Skeleton/External filter chips and adds a
+        Collapse All / Expand All button in the sort row for folder tier navigation.
+        <~> -->
         <div class="browser-sort-row">
           <select id="sort-select" class="control-select compact" aria-label="Sort Mode">
-            <option value="tier_asc">Tier (Low -&gt; High)</option>
-            <option value="tier_desc">Tier (High -&gt; Low)</option>
+            <option value="tier_asc">Tier (low to high)</option>
+            <option value="tier_desc">Tier (high to low)</option>
             <option value="name_asc">Name (A-Z)</option>
           </select>
           <label class="inline-check">
             <input id="flat-mode-checkbox" type="checkbox">
             <span>Flat list</span>
           </label>
+          <!-- add button #browser-collapse-toggle-btn (class "tool-btn", type "button", label "Collapse All") right of flat-mode checkbox -->
           <span id="browser-count" class="browser-count">0/0 cards</span>
         </div>
       </div>
@@ -117,11 +117,11 @@
       <div class="reader-toolbar">
         <div class="reader-toolbar-top">
           <div class="reader-nav-group">
-            <button id="nav-back-btn" class="tool-btn" type="button" disabled>&lt; Back</button>
-            <button id="nav-forward-btn" class="tool-btn" type="button" disabled>Forward &gt;</button>
-            <button id="nav-up-btn" class="tool-btn" type="button" disabled>^ Up</button>
+            <button id="nav-back-btn" class="tool-btn" type="button" disabled>Back</button>
+            <button id="nav-forward-btn" class="tool-btn" type="button" disabled>Forward</button>
+            <button id="nav-up-btn" class="tool-btn" type="button" disabled>Up</button>
           </div>
-          <button id="lock-root-btn" class="tool-btn lock-btn" type="button">Locked Root</button>
+          <!-- <~> Removed #lock-root-btn from the reader toolbar; root locking now happens on sidebar click or via the Prerequisite Tree pane. <~> -->
         </div>
         <div id="reader-breadcrumbs" class="reader-breadcrumbs"></div>
       </div>
@@ -139,8 +139,10 @@
       </div>
       <div class="tree-controls">
         <div class="tree-controls-row">
-          <span id="tree-root-label" class="tree-root-label">Locked: —</span>
+          <span id="tree-root-label" class="tree-root-label">Locked: none</span>
           <span id="tree-stats" class="tree-stats"></span>
+          <!-- <~> Adds a "Lock as Root" button beside Center so users can promote the currently selected graph/lesson node to root. <~> -->
+          <!-- add button #tree-lock-selected-btn (class "tool-btn", type "button", label "Lock as Root", disabled by default) before #tree-center-btn -->
           <button id="tree-center-btn" class="tool-btn" type="button">Center</button>
         </div>
         <div class="tree-controls-row wrap">
@@ -149,7 +151,7 @@
             <button class="filter-chip" type="button" data-tree-style="radial_rings">Radial Rings</button>
             <button class="filter-chip" type="button" data-tree-style="outline_tree">Outline Tree</button>
           </div>
-          <button id="tree-direction-btn" class="tool-btn" type="button">Root Top -&gt; Basics Bottom</button>
+          <button id="tree-direction-btn" class="tool-btn" type="button">Root at top</button>
           <label class="inline-check">
             <input id="tree-hasse-checkbox" type="checkbox" checked>
             <span>Direct Edges (Hasse)</span>
