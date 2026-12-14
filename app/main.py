@@ -20,6 +20,8 @@ from app.fonts import (
     CODE_SCALE_MIN,
     LESSON_FONT_MAX,
     LESSON_FONT_MIN,
+    LESSON_WIDTH_MAX,
+    LESSON_WIDTH_MIN,
     SIDEBAR_FONT_MAX,
     SIDEBAR_FONT_MIN,
     TREE_FONT_MAX,
@@ -35,9 +37,17 @@ from app.loader import (
     discover_concept_maps,
     load_concept_folder,
 )
-from app.models import AppState, CardStatus, SidebarSortMode, TreeDirection, TreeStyle
+from app.models import (
+    AppState,
+    CardStatus,
+    SidebarSortMode,
+    ThemeMode,
+    TreeDirection,
+    TreeStyle,
+)
 from app.prereq_tree import build_prereq_tree
 from app.sidebar import render_file_browser
+from app.theme import apply_imgui_theme, get_palette
 from app.tree_view import render_prereq_tree_window
 
 LAYOUT_INI_FILENAME = "concept_map_layout.ini"
@@ -157,6 +167,7 @@ def open_concept_folder(state: AppState, folder_path: Path) -> None:
     state.cards_version += 1
     state.cached_sidebar_key = None
     state.cached_md_key = None
+    state.cached_blocks_key = None
 
     state.nav_history = []
     state.nav_index = -1
@@ -182,6 +193,7 @@ def _reload_current_folder(state: AppState) -> None:
     state.cards_version += 1
     state.cached_sidebar_key = None
     state.cached_md_key = None
+    state.cached_blocks_key = None
 
     if state.nav_history:
         pruned_history: list[str] = []
@@ -239,6 +251,19 @@ def load_user_prefs(state: AppState, font_registry: FontRegistry | None = None) 
     saved_sort_mode = hello_imgui.load_user_pref("sidebar_sort_mode").strip()
     saved_flat_mode = hello_imgui.load_user_pref("sidebar_flat_mode")
 
+    saved_theme = hello_imgui.load_user_pref("theme_mode").strip()
+    try:
+        if saved_theme:
+            state.theme_mode = ThemeMode(saved_theme)
+    except ValueError:
+        pass
+    state.lesson_max_width = _parse_float_pref(
+        hello_imgui.load_user_pref("lesson_max_width"),
+        state.lesson_max_width,
+        LESSON_WIDTH_MIN,
+        LESSON_WIDTH_MAX,
+    )
+
     saved_ui_font = hello_imgui.load_user_pref("ui_font_family").strip()
     saved_lesson_font = hello_imgui.load_user_pref("lesson_font_family").strip()
     if font_registry is not None:
@@ -247,6 +272,8 @@ def load_user_prefs(state: AppState, font_registry: FontRegistry | None = None) 
             state.ui_font_family = saved_ui_font
         if saved_lesson_font in valid_ids:
             state.lesson_font_family = saved_lesson_font
+        elif state.lesson_font_family not in valid_ids:
+            state.lesson_font_family = font_registry.default_lesson_family_id()
     state.ui_font_size = _parse_float_pref(
         hello_imgui.load_user_pref("ui_font_size"),
         state.ui_font_size,
@@ -333,6 +360,8 @@ def save_user_prefs(state: AppState) -> None:
         "sidebar_flat_mode",
         "1" if state.sidebar_flat_mode else "0",
     )
+    hello_imgui.save_user_pref("theme_mode", state.theme_mode.value)
+    hello_imgui.save_user_pref("lesson_max_width", f"{state.lesson_max_width:.1f}")
     hello_imgui.save_user_pref("ui_font_family", state.ui_font_family)
     hello_imgui.save_user_pref("lesson_font_family", state.lesson_font_family)
     hello_imgui.save_user_pref("ui_font_size", f"{state.ui_font_size:.2f}")
@@ -404,6 +433,9 @@ def build_docking_params(
         on_history_step=lambda delta: step_history(state, delta),
         on_step_up_trail=lambda: step_up_prereq_trail(state),
         ui_font=font_registry.get_ui_font(state.ui_font_family),
+        heading_font=font_registry.get_heading_font(state.ui_font_family, bold=True),
+        body_font=font_registry.get_lesson_font(state.lesson_font_family, "regular"),
+        code_font=font_registry.get_code_font(),
         on_prepare_markdown_font=lambda: font_registry.apply_lesson_markdown_font(
             state, on_open_link
         ),
@@ -438,6 +470,11 @@ def main() -> None:
     runner_params.imgui_window_params.show_status_bar = True
 
     md_options = imgui_md.MarkdownOptions()
+    md_options.with_latex = True
+    md_options.subscripts = True
+    md_options.superscripts = True
+    md_options.highlight = True
+    md_options.selectable_text = True
 
     def handle_open_link(url: str) -> None:
         if url.startswith(CONCEPT_URL_PREFIX):
@@ -453,6 +490,9 @@ def main() -> None:
     )
 
     def on_pre_new_frame() -> None:
+        if state.applied_theme_mode != state.theme_mode:
+            apply_imgui_theme(state.theme_mode)
+            state.applied_theme_mode = state.theme_mode
         imgui.get_style().font_size_base = state.ui_font_size
         ui_font = font_registry.get_ui_font(state.ui_font_family)
         io = imgui.get_io()
@@ -482,7 +522,7 @@ def main() -> None:
                     win.is_visible = visible
             imgui.separator()
             clicked_fonts, font_settings_open = imgui.menu_item(
-                "Font Settings...", "", state.show_font_settings
+                "Appearance & Fonts...", "", state.show_font_settings
             )
             if clicked_fonts:
                 state.show_font_settings = font_settings_open
@@ -490,27 +530,50 @@ def main() -> None:
                 state.request_layout_reset = True
             imgui.end_menu()
 
+        palette = get_palette(state.theme_mode)
+        theme_btn_label = (
+            "Dark" if state.theme_mode == ThemeMode.WARM_PAPER else "Paper"
+        )
+        theme_w = (
+            imgui.calc_text_size(theme_btn_label).x
+            + imgui.get_style().frame_padding.x * 2.0
+        )
         gear_label = f"{icons_fontawesome_4.ICON_FA_COG}##font_settings_gear"
         gear_w = (
             imgui.calc_text_size(icons_fontawesome_4.ICON_FA_COG).x
             + imgui.get_style().frame_padding.x * 2.0
         )
-        right_x = imgui.get_window_width() - gear_w - imgui.get_style().window_padding.x
+        right_x = (
+            imgui.get_window_width()
+            - gear_w
+            - theme_w
+            - 6.0
+            - imgui.get_style().window_padding.x
+        )
         if right_x > imgui.get_cursor_pos_x():
             imgui.set_cursor_pos_x(right_x)
-        if state.show_font_settings:
-            imgui.push_style_color(
-                imgui.Col_.button, imgui.ImVec4(0.22, 0.48, 0.78, 1.0)
+        if imgui.button(f"{theme_btn_label}##quick_theme_toggle"):
+            state.theme_mode = (
+                ThemeMode.EDITORIAL_DARK
+                if state.theme_mode == ThemeMode.WARM_PAPER
+                else ThemeMode.WARM_PAPER
             )
-            imgui.push_style_color(
-                imgui.Col_.button_hovered, imgui.ImVec4(0.28, 0.56, 0.88, 1.0)
-            )
-        if imgui.button(gear_label):
-            state.show_font_settings = not state.show_font_settings
-        if state.show_font_settings:
-            imgui.pop_style_color(2)
         if imgui.is_item_hovered():
-            imgui.set_tooltip("Font & Appearance Settings")
+            imgui.set_tooltip("Switch between Warm Paper (Light) and Editorial Dark")
+        imgui.same_line(0.0, 6.0)
+        # <~>
+        # Snapshots the gear toggle state before drawing the menu-bar button so
+        # clicking it cannot mismatch the 3 style color pushes and pops in ImGui.
+        # <~>
+        # capture whether Appearance & Fonts window is open before the button mutates state
+        # if gear toggle is active before click
+        # push 3 style colors: button (palette.accent), button_hovered (palette.accent_hover), text (palette.on_accent_text)
+        # render gear button with gear_label
+        # if clicked, toggle state.show_font_settings
+        # if gear toggle was active before click
+        # pop 3 style colors matching the pre-click push count
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Appearance & Font Settings")
 
     def on_show_gui() -> None:
         render_font_settings_window(state, font_registry)
