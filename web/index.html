@@ -1,9 +1,3 @@
-<!-- <~>
-Minimal zero-dependency HTML shell for the 3-pane Concept Map Studio web viewer.
-Loads precompiled data from data.js (works directly over file:// without a server)
-and wires the top bar, movable/resizable studio panes, font settings popover, and
-narrow-screen mobile tab bar for Android.
-<~> -->
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -13,71 +7,161 @@ narrow-screen mobile tab bar for Android.
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- <~>
-  Top studio chrome pinned to the top edge (40px tall): brand label and View pane
-  restore menu on the left; Paper/Dark theme toggle and Font Settings gear button
-  on the right.
-  <~> -->
   <header id="top-bar" class="top-bar">
-    <!-- left group: app title "Concept Map Studio" and "View" dropdown button listing hidden panes + "Reset Layout" -->
-    <!-- right group: theme toggle button ("Paper" when dark, "Dark" when paper) and gear icon button ("Font Settings") -->
+    <div class="top-bar-left">
+      <span class="brand-title">Concept Map Studio</span>
+      <div class="view-menu-wrap">
+        <button id="view-menu-btn" class="chrome-btn" type="button" aria-haspopup="true" aria-expanded="false">View &#9662;</button>
+        <div id="view-menu-dropdown" class="view-menu-dropdown" hidden role="menu"></div>
+      </div>
+    </div>
+    <div class="top-bar-right">
+      <button id="theme-toggle-btn" class="chrome-btn" type="button">Paper</button>
+      <button id="font-settings-btn" class="chrome-btn" type="button" aria-label="Font Settings" aria-expanded="false">&#9881; Font Settings</button>
+    </div>
   </header>
 
-  <!-- <~>
-  Floating Font & Layout Settings popover anchored top-right below the gear button.
-  Controls UI font family, lesson font family, UI/lesson/tree font sizes, reading
-  column max width, and a "Reset Defaults" button.
-  <~> -->
   <aside id="font-popover" class="font-popover" hidden aria-label="Font Settings">
-    <!-- header with "Typography & Layout" title and close button -->
-    <!-- UI font family select (System Sans, Inter/Roboto, Monospace) -->
-    <!-- Lesson font family select (Editorial Serif, System Sans, Georgia/Charter) -->
-    <!-- range sliders with live px readouts for UI Size (12..20px), Lesson Size (14..24px), Tree Size (11..18px), Reading Width (560..920px) -->
-    <!-- footer "Reset Defaults" button -->
+    <div class="popover-header">
+      <span class="popover-title">Typography &amp; Layout</span>
+      <button id="font-popover-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+    </div>
+    <div class="popover-body">
+      <label class="pref-row">
+        <span class="pref-label">UI Font</span>
+        <select id="pref-ui-font" class="pref-select">
+          <option value="system">System Sans</option>
+          <option value="inter">Inter / Roboto</option>
+          <option value="mono">Monospace</option>
+        </select>
+      </label>
+      <label class="pref-row">
+        <span class="pref-label">Lesson Font</span>
+        <select id="pref-lesson-font" class="pref-select">
+          <option value="serif">Editorial Serif</option>
+          <option value="sans">System Sans</option>
+          <option value="georgia">Georgia / Charter</option>
+        </select>
+      </label>
+      <label class="pref-row">
+        <span class="pref-label-line"><span>UI Size</span><span id="val-ui-size" class="pref-val">14px</span></span>
+        <input id="pref-ui-size" type="range" min="12" max="20" step="0.5" value="14">
+      </label>
+      <label class="pref-row">
+        <span class="pref-label-line"><span>Lesson Size</span><span id="val-lesson-size" class="pref-val">17.5px</span></span>
+        <input id="pref-lesson-size" type="range" min="14" max="24" step="0.5" value="17.5">
+      </label>
+      <label class="pref-row">
+        <span class="pref-label-line"><span>Tree Size</span><span id="val-tree-size" class="pref-val">13px</span></span>
+        <input id="pref-tree-size" type="range" min="11" max="18" step="0.5" value="13">
+      </label>
+      <label class="pref-row">
+        <span class="pref-label-line"><span>Reading Width</span><span id="val-lesson-width" class="pref-val">720px</span></span>
+        <input id="pref-lesson-width" type="range" min="560" max="920" step="20" value="720">
+      </label>
+    </div>
+    <div class="popover-footer">
+      <button id="pref-reset-btn" class="chrome-btn" type="button">Reset Defaults</button>
+    </div>
   </aside>
 
-  <!-- <~>
-  Main 3-pane workspace filling remaining viewport height below top bar and above
-  status bar. Contains three reorderable, closable studio panes separated by
-  draggable splitters; collapses into single-pane mobile view on <= 900px widths.
-  <~> -->
   <main id="studio-workspace" class="studio-workspace">
-    <!-- Pane: File Browser (data-pane="browser"), draggable header tab with title "File Browser" and close button -->
-      <!-- map selector dropdown, search input ("Filter concepts, tags..."), status chips ("All", "Lessons", "Skeleton", "External") -->
-      <!-- sort dropdown ("Tier (Low -> High)", "Tier (High -> Low)", "Name (A-Z)"), "Flat list" checkbox, visible/total card count -->
-      <!-- scrollable tier-grouped or flat concept list container (#browser-list) -->
+    <section id="pane-browser" class="studio-pane" data-pane="browser">
+      <div class="pane-header" draggable="true" data-pane="browser">
+        <span class="pane-title">File Browser</span>
+        <button class="pane-close-btn icon-btn" type="button" data-close-pane="browser" title="Close pane" aria-label="Close File Browser">&times;</button>
+      </div>
+      <div class="browser-controls">
+        <select id="map-select" class="control-select" aria-label="Concept Map"></select>
+        <input id="browser-search" class="control-input" type="search" placeholder="Filter concepts, tags..." autocomplete="off">
+        <div class="status-chips" role="group" aria-label="Status Filter">
+          <button class="filter-chip active" type="button" data-status="all">All</button>
+          <button class="filter-chip" type="button" data-status="lessons">Lessons</button>
+          <button class="filter-chip" type="button" data-status="skeleton">Skeleton</button>
+          <button class="filter-chip" type="button" data-status="external">External</button>
+        </div>
+        <div class="browser-sort-row">
+          <select id="sort-select" class="control-select compact" aria-label="Sort Mode">
+            <option value="tier_asc">Tier (Low -&gt; High)</option>
+            <option value="tier_desc">Tier (High -&gt; Low)</option>
+            <option value="name_asc">Name (A-Z)</option>
+          </select>
+          <label class="inline-check">
+            <input id="flat-mode-checkbox" type="checkbox">
+            <span>Flat list</span>
+          </label>
+          <span id="browser-count" class="browser-count">0/0 cards</span>
+        </div>
+      </div>
+      <div id="browser-list" class="browser-list"></div>
+    </section>
 
-    <!-- Draggable vertical resize splitter 1 (#splitter-1) -->
+    <div id="splitter-1" class="pane-splitter" data-splitter="1" role="separator" aria-orientation="vertical"></div>
 
-    <!-- Pane: Lesson Reader (data-pane="reader"), draggable header tab with title "Lesson Reader" and close button -->
-      <!-- reader toolbar: "< Back", "Forward >", "^ Up" buttons on left; clickable breadcrumb trail below; "Locked Root" indicator/button on right -->
-      <!-- scrollable centered editorial reading column (#reader-content) showing metadata header, title, description, tags, parsed blocks, interactive widgets, and Prerequisites/Used By/Related chips -->
+    <section id="pane-reader" class="studio-pane" data-pane="reader">
+      <div class="pane-header" draggable="true" data-pane="reader">
+        <span class="pane-title">Lesson Reader</span>
+        <button class="pane-close-btn icon-btn" type="button" data-close-pane="reader" title="Close pane" aria-label="Close Lesson Reader">&times;</button>
+      </div>
+      <div class="reader-toolbar">
+        <div class="reader-toolbar-top">
+          <div class="reader-nav-group">
+            <button id="nav-back-btn" class="tool-btn" type="button" disabled>&lt; Back</button>
+            <button id="nav-forward-btn" class="tool-btn" type="button" disabled>Forward &gt;</button>
+            <button id="nav-up-btn" class="tool-btn" type="button" disabled>^ Up</button>
+          </div>
+          <button id="lock-root-btn" class="tool-btn lock-btn" type="button">Locked Root</button>
+        </div>
+        <div id="reader-breadcrumbs" class="reader-breadcrumbs"></div>
+      </div>
+      <div id="reader-scroll" class="reader-scroll">
+        <article id="reader-content" class="reader-column"></article>
+      </div>
+    </section>
 
-    <!-- Draggable vertical resize splitter 2 (#splitter-2) -->
+    <div id="splitter-2" class="pane-splitter" data-splitter="2" role="separator" aria-orientation="vertical"></div>
 
-    <!-- Pane: Prerequisite Tree (data-pane="tree"), draggable header tab with title "Prerequisite Tree" and close button -->
-      <!-- tree controls bar: "Locked: <Title>", node/layer stats, "Center" button -->
-      <!-- style toggles ("Layered Tree", "Radial Rings", "Outline Tree"), direction toggle ("Root Top -> Basics Bottom" / "Basics Top -> Root Bottom"), and "Direct Edges (Hasse)" checkbox -->
-      <!-- interactive SVG pan/zoom canvas container (#tree-canvas-wrap) plus alternate Outline Tree list container (#tree-outline-wrap, hidden unless Outline Tree active) -->
+    <section id="pane-tree" class="studio-pane" data-pane="tree">
+      <div class="pane-header" draggable="true" data-pane="tree">
+        <span class="pane-title">Prerequisite Tree</span>
+        <button class="pane-close-btn icon-btn" type="button" data-close-pane="tree" title="Close pane" aria-label="Close Prerequisite Tree">&times;</button>
+      </div>
+      <div class="tree-controls">
+        <div class="tree-controls-row">
+          <span id="tree-root-label" class="tree-root-label">Locked: —</span>
+          <span id="tree-stats" class="tree-stats"></span>
+          <button id="tree-center-btn" class="tool-btn" type="button">Center</button>
+        </div>
+        <div class="tree-controls-row wrap">
+          <div class="tree-style-group" role="group" aria-label="Tree Style">
+            <button class="filter-chip active" type="button" data-tree-style="layered_tree">Layered Tree</button>
+            <button class="filter-chip" type="button" data-tree-style="radial_rings">Radial Rings</button>
+            <button class="filter-chip" type="button" data-tree-style="outline_tree">Outline Tree</button>
+          </div>
+          <button id="tree-direction-btn" class="tool-btn" type="button">Root Top -&gt; Basics Bottom</button>
+          <label class="inline-check">
+            <input id="tree-hasse-checkbox" type="checkbox" checked>
+            <span>Direct Edges (Hasse)</span>
+          </label>
+        </div>
+      </div>
+      <div id="tree-canvas-wrap" class="tree-canvas-wrap">
+        <svg id="tree-svg" class="tree-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div id="tree-outline-wrap" class="tree-outline-wrap" hidden></div>
+    </section>
   </main>
 
-  <!-- <~>
-  Mobile bottom navigation bar visible only on narrow screens (<= 900px, Android)
-  so users switch cleanly between Browser, Lesson, and Tree panes with one tap.
-  <~> -->
   <nav id="mobile-tabs" class="mobile-tabs" aria-label="Studio Panes">
-    <!-- three tab buttons: "Browser", "Lesson", "Tree" synced to active mobile pane -->
+    <button class="mobile-tab-btn" type="button" data-mobile-pane="browser">Browser</button>
+    <button class="mobile-tab-btn active" type="button" data-mobile-pane="reader">Lesson</button>
+    <button class="mobile-tab-btn" type="button" data-mobile-pane="tree">Tree</button>
   </nav>
 
-  <!-- <~>
-  Compact bottom status bar pinned to viewport bottom (26px tall) showing active
-  map name, total cards, locked root id, and active card id.
-  <~> -->
   <footer id="status-bar" class="status-bar">
-    <!-- status text container (#status-text) -->
+    <span id="status-text">Ready</span>
   </footer>
 
-  <!-- precompiled concept map bundle generated by web/build.py (zero-server file:// compatible) -->
   <script src="data.js"></script>
   <script src="app.js"></script>
 </body>
