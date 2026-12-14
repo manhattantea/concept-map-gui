@@ -8,10 +8,6 @@ use openidea_plugin::{
 use serde::{Deserialize, Serialize};
 
 pub const PREVIEW_VIEW: &str = "preview";
-// <~>
-// Matches the right-stripe tool window id in plugin.toml ("div-preview") so
-// OpenIDEA reconnects existing saved Div Inspector tabs without a missing-view error.
-// <~>
 pub const PANEL_VIEW: &str = "div-preview";
 
 fn is_supported_view(view: &str) -> bool {
@@ -36,11 +32,6 @@ struct CaretMovedPayload {
     settled: bool,
 }
 
-// <~>
-// Carries the opened file's full path and DOM folder tree in every webview
-// snapshot so the Div Inspector tree can detect file switches vs caret moves
-// and navigate any sub-element directly.
-// <~>
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreviewSnapshot {
@@ -252,11 +243,6 @@ impl DivInspectorPlugin {
             html_parsed
         };
 
-        // <~>
-        // Populates file_path and the parsed element tree in the snapshot so the
-        // Div Inspector webview renders the folder explorer alongside the preview.
-        // <~>
-        // build PreviewSnapshot with file_path: path.clone() and tree: parsed.tree
         let snapshot = PreviewSnapshot {
             file_name: file_basename(&path).to_string(),
             file_path: path.clone(),
@@ -281,7 +267,6 @@ impl DivInspectorPlugin {
     }
 
     fn post_unsupported(&mut self, file_name: &str, target_view: Option<&str>) {
-        // include empty file_path and empty tree vector when file is unsupported
         let snapshot = PreviewSnapshot {
             file_name: file_name.to_string(),
             file_path: String::new(),
@@ -606,8 +591,17 @@ mod tests {
             serde_json::from_str(panel_payload).expect("valid JSON");
         assert_eq!(parsed_panel["supported"], true);
         assert_eq!(parsed_panel["fileName"], "index.html");
-        // assert parsed_panel["filePath"] equals "/project/index.html"
-        // assert parsed_panel["tree"] is an array of length 2 with root main.root (hasChildren: true) and child section.card (parentId: 0)
+        assert_eq!(parsed_panel["filePath"], "/project/index.html");
+        let tree = parsed_panel["tree"]
+            .as_array()
+            .expect("expected tree array");
+        assert_eq!(tree.len(), 2);
+        assert_eq!(tree[0]["label"], "main.root");
+        assert_eq!(tree[0]["parentId"], serde_json::Value::Null);
+        assert_eq!(tree[0]["hasChildren"], true);
+        assert_eq!(tree[1]["label"], "section.card");
+        assert_eq!(tree[1]["parentId"], 0);
+        assert_eq!(tree[1]["hasChildren"], false);
     }
 
     #[test]

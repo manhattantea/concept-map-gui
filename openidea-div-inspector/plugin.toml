@@ -5,11 +5,6 @@ description = "Highlights and isolates the HTML, JSX, or JS DOM element under th
 categories = ["tools"]
 engines.openidea = "^1.15"
 wasm = "dist/plugin.wasm"
-# <~>
-# Restores the right-hand tool window id to "div-preview" so OpenIDEA's saved Div
-# Inspector tab reconnects cleanly, and lowers the custom editor to optional so
-# OpenIDEA's built-in web.html wrapper no longer conflicts with default tabs.
-# <~>
 activation = [
     "on-view:preview",
     "on-view:div-preview",
@@ -26,13 +21,12 @@ optional = ["project.read"]
 id = "preview"
 title = "Div Inspector"
 patterns = ["*.html", "*.htm", "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.js", "*.mjs", "*.cjs", "*.ts"]
-# switch priority from "default" to "option" so Open With stays available without colliding with web.html or hijacking JS tabs
+# Keep "option" priority so Open With works without colliding with OpenIDEA's built-in web.html wrapper.
 priority = "option"
 layout = "split"
 web = "web/index.html"
 
 [[contributes.views]]
-# restore view id from "panel" to "div-preview" to match OpenIDEA's existing right-stripe tool window
 id = "div-preview"
 title = "Div Inspector"
 location = "right"

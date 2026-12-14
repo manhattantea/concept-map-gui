@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,10 +15,6 @@ pub struct ElementSpan {
     pub parent_id: Option<usize>,
 }
 
-// <~>
-// Flat parent-linked tree record serialized to the Div Inspector webview so the
-// folder-style element explorer can build nested rows without re-parsing HTML.
-// <~>
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeNode {
@@ -256,12 +254,8 @@ pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> Pa
         None => "No element under caret".to_string(),
     };
 
-    // <~>
-    // Converts the parsed element spans into the flat folder-tree payload sent to the
-    // Div Inspector webview alongside the annotated HTML preview.
-    // <~>
-    // call build_tree_nodes(&spans) to produce ordered TreeNode records with has_children flags
-    // return ParsedPreview including the built tree vector
+    let tree = build_tree_nodes(&spans);
+
     ParsedPreview {
         annotated_html,
         inline_css,
@@ -269,28 +263,31 @@ pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> Pa
         active_id,
         breadcrumb,
         active_tag_summary,
-        // tree: built tree vector
+        tree,
     }
 }
 
-// <~>
-// Converts extracted ElementSpan records from either HTML or JS parsing into
-// display-ready TreeNode entries for the Div Inspector folder tree, preserving
-// source order and marking parent containers with has_children.
-// <~>
 pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
-    // allocate a HashSet (or boolean lookup table keyed by span id) of parent ids for O(n) child checks
-    // for each span in spans
-    // if span.parent_id is Some(pid)
-    // record pid as having at least one child
-
-    // allocate output Vec<TreeNode> with capacity spans.len()
+    let mut parent_ids: HashSet<usize> = HashSet::new();
     for span in spans {
-        // format display label via format_tag_label(span)
-        // set has_children true when span.id is present in the parent id set
-        // push TreeNode with id, parent_id, label, tag, line = open_line, col = open_col, has_children
+        if let Some(pid) = span.parent_id {
+            parent_ids.insert(pid);
+        }
     }
-    // return output Vec<TreeNode>
+
+    let mut nodes = Vec::with_capacity(spans.len());
+    for span in spans {
+        nodes.push(TreeNode {
+            id: span.id,
+            parent_id: span.parent_id,
+            label: format_tag_label(span),
+            tag: span.tag.clone(),
+            line: span.open_line,
+            col: span.open_col,
+            has_children: parent_ids.contains(&span.id),
+        });
+    }
+    nodes
 }
 
 pub(crate) fn parse_html_fragment_at_offset(
@@ -878,10 +875,39 @@ mod tests {
 
     #[test]
     fn builds_parent_child_tree_nodes_with_folder_flags() {
-        // parse nested HTML containing container elements (section, div) and leaf elements (span, img)
-        // assert parsed.tree length equals 4 in source order
-        // assert root section has parent_id None and has_children true
-        // assert nested div has parent_id Some(0) and has_children true
-        // assert leaf span and self-closing img have has_children false and accurate 0-based line/col
+        let html = "\
+<section id=\"root\">
+  <div class=\"card\">
+    <span>Label</span>
+    <img src=\"icon.png\" />
+  </div>
+</section>";
+        let parsed = parse_and_annotate(html, 0, 0);
+        assert_eq!(parsed.tree.len(), 4);
+
+        assert_eq!(parsed.tree[0].id, 0);
+        assert_eq!(parsed.tree[0].parent_id, None);
+        assert_eq!(parsed.tree[0].label, "section#root");
+        assert_eq!(parsed.tree[0].tag, "section");
+        assert!(parsed.tree[0].has_children);
+        assert_eq!((parsed.tree[0].line, parsed.tree[0].col), (0, 0));
+
+        assert_eq!(parsed.tree[1].id, 1);
+        assert_eq!(parsed.tree[1].parent_id, Some(0));
+        assert_eq!(parsed.tree[1].label, "div.card");
+        assert!(parsed.tree[1].has_children);
+        assert_eq!((parsed.tree[1].line, parsed.tree[1].col), (1, 2));
+
+        assert_eq!(parsed.tree[2].id, 2);
+        assert_eq!(parsed.tree[2].parent_id, Some(1));
+        assert_eq!(parsed.tree[2].label, "span");
+        assert!(!parsed.tree[2].has_children);
+        assert_eq!((parsed.tree[2].line, parsed.tree[2].col), (2, 4));
+
+        assert_eq!(parsed.tree[3].id, 3);
+        assert_eq!(parsed.tree[3].parent_id, Some(1));
+        assert_eq!(parsed.tree[3].label, "img");
+        assert!(!parsed.tree[3].has_children);
+        assert_eq!((parsed.tree[3].line, parsed.tree[3].col), (3, 4));
     }
 }

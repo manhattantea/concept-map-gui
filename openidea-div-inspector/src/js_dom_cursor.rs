@@ -54,18 +54,18 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
     let line_starts = build_line_starts(source);
     let cursor_byte = line_col_to_byte(source, cursor_line, cursor_col);
 
-    // <~>
-    // Scans all top-level scopes across files up to 128 KiB so the Div Inspector
-    // folder tree exposes every DOM subtree in the opened JS file instead of only
-    // the single function under the caret. Large files still clamp to a 64 KiB window
-    // around the cursor to stay within OpenIDEA's 5B WASM fuel budget.
-    // <~>
-    // if source.len() <= MAX_JS_WHOLE_FILE_BYTES
-    // call extract_from_all_scopes(source, &line_starts) so every function's DOM nodes appear in the folder tree
-    // else
-    // find enclosing scope around cursor_byte via find_enclosing_scope(source, cursor_byte)
-    // clamp scope range to [cursor_byte - MAX_JS_WINDOW_HALF_BYTES .. cursor_byte + MAX_JS_WINDOW_HALF_BYTES] on UTF-8 char boundaries
-    // call extract_from_scope(source, &line_starts, scope_start, scope_end)
+    let state = if source.len() <= MAX_JS_WHOLE_FILE_BYTES {
+        extract_from_all_scopes(source, &line_starts)
+    } else {
+        let (raw_start, raw_end) = find_enclosing_scope(source, cursor_byte);
+        let min_start = cursor_byte.saturating_sub(MAX_JS_WINDOW_HALF_BYTES);
+        let max_end = cursor_byte
+            .saturating_add(MAX_JS_WINDOW_HALF_BYTES)
+            .min(source.len());
+        let scope_start = clamp_char_boundary(source, raw_start.max(min_start));
+        let scope_end = clamp_char_boundary(source, raw_end.min(max_end)).max(scope_start);
+        extract_from_scope(source, &line_starts, scope_start, scope_end)
+    };
 
     if state.nodes.is_empty() && state.standalone_fragments.is_empty() {
         return ParsedPreview {
@@ -135,11 +135,8 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
         None => "No DOM element under caret".to_string(),
     };
 
-    // <~>
-    // Attaches the flat folder-tree representation of all extracted JS DOM nodes
-    // and inline HTML fragments so the webview can browse them hierarchically.
-    // <~>
-    // call build_tree_nodes(&spans) to produce the ordered tree vector
+    let tree = build_tree_nodes(&spans);
+
     ParsedPreview {
         annotated_html,
         inline_css: String::new(),
@@ -147,27 +144,86 @@ pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) ->
         active_id,
         breadcrumb,
         active_tag_summary,
-        // tree: built tree vector
+        tree,
     }
 }
 
-// <~>
-// Walks top-level brace blocks across a bounded JS file and extracts DOM nodes
-// into one shared JsParseState while clearing var_to_node between top-level
-// scopes so identical local variable names in separate functions never collide.
-// <~>
-fn extract_from_all_scopes(source: &str, line_starts: &[usize]) -> JsParseState {
-    // initialize empty JsParseState
-    // collect non-overlapping top-level segments (top-level code outside braces + each depth-0 `{ ... }` block)
-    // skip comments, string literals, and regex literals using skip_js_comment_or_string and skip_js_regex_literal
-    for segment in segments {
-        // if state.nodes.len() >= MAX_JS_NODES and state.standalone_fragments.len() >= MAX_STANDALONE_FRAGMENTS
-        // break early to stay within the WASM fuel budget
-        // clear state.var_to_node before each top-level brace scope so local vars like `const el` stay isolated per function
-        // scan statements in segment via scan_scope_statements(source, seg_start, seg_end)
-        // run try_parse_create_element, try_parse_append_call, try_parse_node_mutation, and collect_standalone_html_literals into state
+fn clamp_char_boundary(source: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(source.len());
+    while idx > 0 && !source.is_char_boundary(idx) {
+        idx -= 1;
     }
-    // return combined JsParseState
+    idx
+}
+
+fn extract_from_all_scopes(source: &str, line_starts: &[usize]) -> JsParseState {
+    let mut state = JsParseState::default();
+    let bytes = source.as_bytes();
+    let mut segments: Vec<(usize, usize, bool)> = Vec::new();
+    let mut index = 0usize;
+    let mut seg_start = 0usize;
+    let mut brace_depth = 0usize;
+
+    while index < bytes.len() {
+        // Skip regex literals before string scanning so quotes inside `/.../` cannot distort brace depth.
+        if bytes[index] == b'/'
+            && !(index + 1 < bytes.len() && matches!(bytes[index + 1], b'/' | b'*'))
+            && looks_like_regex_start(source, index)
+        {
+            index = skip_js_regex_literal(bytes, index);
+            continue;
+        }
+        if let Some(next_idx) = skip_js_comment_or_string(bytes, index) {
+            index = next_idx;
+            continue;
+        }
+
+        match bytes[index] {
+            b'{' => {
+                if brace_depth == 0 {
+                    if index > seg_start {
+                        segments.push((seg_start, index, false));
+                    }
+                    seg_start = index;
+                }
+                brace_depth += 1;
+            }
+            b'}' => {
+                if brace_depth > 0 {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        segments.push((seg_start, index + 1, true));
+                        seg_start = index + 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        index += 1;
+    }
+
+    if seg_start < bytes.len() {
+        segments.push((seg_start, bytes.len(), brace_depth > 0));
+    }
+
+    for (start, end, is_brace_scope) in segments {
+        if state.nodes.len() >= MAX_JS_NODES
+            && state.standalone_fragments.len() >= MAX_STANDALONE_FRAGMENTS
+        {
+            break;
+        }
+        if is_brace_scope {
+            // Isolate local variables per top-level brace scope while preserving module-level bindings.
+            let saved_top_vars = std::mem::take(&mut state.var_to_node);
+            extract_statements_into_state(source, line_starts, start, end, &mut state);
+            state.var_to_node = saved_top_vars;
+        } else {
+            extract_statements_into_state(source, line_starts, start, end, &mut state);
+        }
+    }
+
+    state
 }
 
 fn find_enclosing_scope(source: &str, cursor_byte: usize) -> (usize, usize) {
@@ -391,8 +447,19 @@ fn extract_from_scope(
     scope_start: usize,
     scope_end: usize,
 ) -> JsParseState {
-    let statements = scan_scope_statements(source, scope_start, scope_end);
     let mut state = JsParseState::default();
+    extract_statements_into_state(source, line_starts, scope_start, scope_end, &mut state);
+    state
+}
+
+fn extract_statements_into_state(
+    source: &str,
+    line_starts: &[usize],
+    scope_start: usize,
+    scope_end: usize,
+    state: &mut JsParseState,
+) {
+    let statements = scan_scope_statements(source, scope_start, scope_end);
 
     for stmt in statements {
         if state.nodes.len() >= MAX_JS_NODES
@@ -402,22 +469,20 @@ fn extract_from_scope(
         }
         let text = &source[stmt.start_byte..stmt.end_byte];
         if state.nodes.len() < MAX_JS_NODES
-            && try_parse_create_element(text, stmt.start_byte, source, line_starts, &mut state)
+            && try_parse_create_element(text, stmt.start_byte, source, line_starts, state)
         {
             continue;
         }
-        if try_parse_append_call(text, stmt.start_byte, &mut state) {
+        if try_parse_append_call(text, stmt.start_byte, state) {
             continue;
         }
-        if try_parse_node_mutation(text, stmt.start_byte, &mut state) {
+        if try_parse_node_mutation(text, stmt.start_byte, state) {
             continue;
         }
         if state.standalone_fragments.len() < MAX_STANDALONE_FRAGMENTS {
-            collect_standalone_html_literals(text, stmt.start_byte, &mut state);
+            collect_standalone_html_literals(text, stmt.start_byte, state);
         }
     }
-
-    state
 }
 
 fn try_parse_create_element(
@@ -1499,10 +1564,44 @@ function renderSafe(text) {
 
     #[test]
     fn extracts_all_functions_into_tree_without_cross_scope_var_collisions() {
-        // build JS source with two functions that both declare `const el = document.createElement("div")` and append a child
-        // place caret inside the second function
-        // assert parsed.tree contains roots and children from both functions (4 nodes total)
-        // assert child from function 2 attaches to function 2's root, not function 1's root
-        // assert active_id points to the element under the caret in function 2
+        let js = r#"
+function renderFirst() {
+  const el = document.createElement("div");
+  el.className = "first";
+  const child = document.createElement("span");
+  el.appendChild(child);
+  return el;
+}
+
+function renderSecond() {
+  const el = document.createElement("div");
+  el.className = "second";
+  const child = document.createElement("p");
+  el.appendChild(child);
+  return el;
+}
+"#;
+        // Caret on `const child = document.createElement("p");` inside renderSecond (line 12, 0-based).
+        let parsed = parse_and_annotate_js(js, 12, 8);
+        assert_eq!(parsed.tree.len(), 4);
+
+        assert_eq!(parsed.tree[0].label, "div.first");
+        assert_eq!(parsed.tree[0].parent_id, None);
+        assert!(parsed.tree[0].has_children);
+
+        assert_eq!(parsed.tree[1].label, "span");
+        assert_eq!(parsed.tree[1].parent_id, Some(0));
+        assert!(!parsed.tree[1].has_children);
+
+        assert_eq!(parsed.tree[2].label, "div.second");
+        assert_eq!(parsed.tree[2].parent_id, None);
+        assert!(parsed.tree[2].has_children);
+
+        assert_eq!(parsed.tree[3].label, "p");
+        assert_eq!(parsed.tree[3].parent_id, Some(2));
+        assert!(!parsed.tree[3].has_children);
+
+        assert_eq!(parsed.active_id, Some(3));
+        assert_eq!(parsed.breadcrumb, vec!["div.second", "p"]);
     }
 }
