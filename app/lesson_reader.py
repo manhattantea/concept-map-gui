@@ -273,19 +273,23 @@ def _render_block_list(
             )
 
         elif isinstance(block, MarkdownBlock):
-            # <~>
-            # Renders prose, inline links, inline code, lists, and tables directly inside the
-            # constrained column child so imgui_md sees the true column width and left margin.
-            # <~>
-            # push item_spacing (8.0, 5.0) for comfortable line leading inside paragraphs and tables
-            # render block.markdown via imgui_md.render without push_text_wrap_pos so inline spans wrap against column width
-            # pop item_spacing style var
-            # add 10.0px vertical spacer below the markdown block
+            imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(8.0, 5.0))
+            # Omit push_text_wrap_pos so imgui_md wraps inline spans against the child column width.
+            imgui_md.render(block.markdown)
+            imgui.pop_style_var()
+            imgui.dummy(ImVec2(0.0, 10.0))
 
         elif isinstance(block, CalloutBlock):
             imgui.dummy(ImVec2(0.0, 4.0))
             imgui.set_cursor_pos_x(col_x)
-            # render callout block via render_callout_block passing block, col_w, palette, heading_font, ui_size, and block_key=b_key
+            render_callout_block(
+                block,
+                col_w,
+                palette,
+                heading_font,
+                ui_size,
+                block_key=b_key,
+            )
             imgui.dummy(ImVec2(0.0, 14.0))
 
         elif isinstance(block, CodeBlock):
@@ -408,20 +412,53 @@ def _render_block_list(
             imgui.pop_font()
 
             if is_open and block.blocks:
-                # <~>
-                # Hosts expanded solution drawer blocks inside an auto-sized padded child window
-                # so nested markdown and callouts stay aligned to the drawer width without channel splits.
-                # <~>
-                # add 8.0px vertical gap below the drawer toggle button
-                # set cursor x to col_x and push child_bg (palette.green_soft at alpha 0.55)
-                # push child_rounding (6.0) and window_padding (16.0, 10.0)
-                # begin child f"##sol_body_{sol_key}" at size (col_w, 0.0) with auto_resize_y and always_use_window_padding flags
-                # disable child scrollbars and mouse-wheel scroll so wheel events bubble to ##lesson_reader_scroll
-                    # compute inner width as max(140.0, col_w - 32.0)
-                    # call _render_block_list recursively with col_x=0.0, col_w=inner_w, and key_prefix f"{b_key}_sol"
-                    # compute drawer height from max of window height and (cursor screen y - window pos y + 10.0)
-                    # draw 3.5px-wide left accent strip in palette.green (rounding 2.0) on child draw list from window top-left to drawer bottom
-                # end child, then pop 2 style vars and 1 style color
+                imgui.dummy(ImVec2(0.0, 8.0))
+                imgui.set_cursor_pos_x(col_x)
+                sol_bg = ImVec4(
+                    palette.green_soft.x,
+                    palette.green_soft.y,
+                    palette.green_soft.z,
+                    0.55,
+                )
+                imgui.push_style_color(imgui.Col_.child_bg, sol_bg)
+                imgui.push_style_var(imgui.StyleVar_.child_rounding, 6.0)
+                imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(16.0, 10.0))
+                # Disable child scrollbars/wheel so scroll events bubble to ##lesson_reader_scroll.
+                if imgui.begin_child(
+                    f"##sol_body_{sol_key}",
+                    ImVec2(col_w, 0.0),
+                    imgui.ChildFlags_.auto_resize_y
+                    | imgui.ChildFlags_.always_use_window_padding,
+                    imgui.WindowFlags_.no_scrollbar
+                    | imgui.WindowFlags_.no_scroll_with_mouse,
+                ):
+                    inner_w = max(140.0, col_w - 32.0)
+                    _render_block_list(
+                        block.blocks,
+                        card,
+                        state,
+                        16.0,
+                        inner_w,
+                        palette,
+                        heading_font,
+                        body_font,
+                        code_font,
+                        key_prefix=f"{b_key}_sol",
+                    )
+                    win_pos = imgui.get_window_pos()
+                    drawer_h = max(
+                        imgui.get_window_height(),
+                        imgui.get_cursor_screen_pos().y - win_pos.y + 10.0,
+                    )
+                    imgui.get_window_draw_list().add_rect_filled(
+                        win_pos,
+                        ImVec2(win_pos.x + 3.5, win_pos.y + drawer_h),
+                        col32(palette.green),
+                        2.0,
+                    )
+                imgui.end_child()
+                imgui.pop_style_var(2)
+                imgui.pop_style_color()
 
             imgui.dummy(ImVec2(0.0, 14.0))
 
@@ -477,19 +514,22 @@ def render_lesson_reader(
             on_step_up_trail()
         imgui.end_disabled()
 
-        # <~>
-        # Places the Locked Root indicator or Lock as Tree Root button at the far right of the
-        # top navigation bar while preventing overlap with the Back/Forward/Up buttons on narrow panes.
-        # <~>
-        # check whether card.id equals state.locked_root_id
-        # pick label "Locked Root" when locked else "Lock as Tree Root"
-        # compute right_w from text width plus (style.frame_padding.x * 2.0 when button else 4.0)
-        # compute prev_right from the previous item's max x relative to window position plus scroll x
-        # compute target_x as window width minus right_w minus style.window_padding.x
-        # if target_x is greater than prev_right + 12.0
-            # place on same line at target_x
-        # else
-            # place on same line with 12.0px spacing after previous button
+        is_locked = card.id == state.locked_root_id
+        right_label = "Locked Root" if is_locked else "Lock as Tree Root"
+        style = imgui.get_style()
+        right_w = imgui.calc_text_size(right_label).x + (
+            4.0 if is_locked else style.frame_padding.x * 2.0
+        )
+        prev_right = (
+            imgui.get_item_rect_max().x
+            - imgui.get_window_pos().x
+            + imgui.get_scroll_x()
+        )
+        target_x = imgui.get_window_width() - right_w - style.window_padding.x
+        if target_x > prev_right + 12.0:
+            imgui.same_line(target_x)
+        else:
+            imgui.same_line(0.0, 12.0)
 
         if not is_locked:
             imgui.push_style_color(imgui.Col_.button, palette.amber_soft)
@@ -543,20 +583,22 @@ def render_lesson_reader(
         if on_prepare_markdown_font is not None:
             on_prepare_markdown_font()
 
-        # <~>
-        # Centers the entire editorial lesson column inside an auto-sized, transparent child window
-        # of exact width col_w so imgui_md wraps inline spans and tables to the column measure and
-        # keeps wrapped lines aligned instead of snapping back to the outer scroll window's left edge.
-        # <~>
         scroll_avail_w = imgui.get_content_region_avail().x
         col_w = max(280.0, min(scroll_avail_w - 48.0, state.lesson_max_width))
         outer_col_x = max(20.0, (scroll_avail_w - col_w) * 0.5)
 
-        # move cursor x to outer_col_x and push window_padding (0.0, 0.0) for the centered column child
-        # begin child "##lesson_column" at size (col_w, 0.0) with ChildFlags_.auto_resize_y
-        # set WindowFlags_ no_scrollbar | no_scroll_with_mouse | no_background so scroll wheel bubbles to ##lesson_reader_scroll
-        # set local col_x = 0.0 inside ##lesson_column so all existing header, body, and footer calls align to the column origin
-        col_x = outer_col_x
+        imgui.set_cursor_pos_x(outer_col_x)
+        imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(0.0, 0.0))
+        # Disable child scrollbars/wheel so scroll events bubble to ##lesson_reader_scroll.
+        imgui.begin_child(
+            "##lesson_column",
+            ImVec2(col_w, 0.0),
+            imgui.ChildFlags_.auto_resize_y,
+            imgui.WindowFlags_.no_scrollbar
+            | imgui.WindowFlags_.no_scroll_with_mouse
+            | imgui.WindowFlags_.no_background,
+        )
+        col_x = 0.0
 
         # --- Editorial Lesson Header ---
         imgui.dummy(ImVec2(0.0, 22.0))
@@ -651,7 +693,6 @@ def render_lesson_reader(
             )
         elif card.is_external:
             imgui.set_cursor_pos_x(col_x)
-            # render external stub CalloutBlock with block_key=f"external_{card.id}"
             render_callout_block(
                 CalloutBlock(
                     kind="warning",
@@ -666,6 +707,7 @@ def render_lesson_reader(
                 palette,
                 h_font,
                 state.ui_font_size,
+                block_key=f"external_{card.id}",
             )
         else:
             imgui.set_cursor_pos_x(col_x)
@@ -674,7 +716,6 @@ def render_lesson_reader(
                 if card.lesson_tags
                 else ""
             )
-            # render skeleton card CalloutBlock with block_key=f"skeleton_{card.id}"
             render_callout_block(
                 CalloutBlock(
                     kind="note",
@@ -685,6 +726,7 @@ def render_lesson_reader(
                 palette,
                 h_font,
                 state.ui_font_size,
+                block_key=f"skeleton_{card.id}",
             )
 
         # --- Editorial Footer Navigation ---
@@ -740,7 +782,8 @@ def render_lesson_reader(
         )
 
         imgui.dummy(ImVec2(col_w, 48.0))
-        # end ##lesson_column child and pop window_padding style var
+        imgui.end_child()
+        imgui.pop_style_var()
         imgui.end_child()
         imgui.pop_style_color()
     finally:

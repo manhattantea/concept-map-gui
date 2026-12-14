@@ -151,11 +151,6 @@ def _draw_connector(
         )
 
 
-# <~>
-# Renders a styled editorial callout card (walkthrough, note, tip, warning, source) inside a
-# dedicated auto-sized child window so imgui_md wraps cleanly inside the padded box without
-# overflowing, squeezing inline spans, or colliding with draw-list channel splits.
-# <~>
 def render_callout_block(
     block: CalloutBlock,
     width: float,
@@ -164,28 +159,52 @@ def render_callout_block(
     ui_size: float,
     block_key: str = "callout",
 ) -> None:
-    # look up cstyle via palette.callout_style(block.kind)
-    # use horizontal padding 18.0px and vertical padding 12.0px
-    # push child_bg (cstyle.bg) and border (cstyle.border) style colors
-    # push child_rounding (6.0), child_border_size (1.0), and window_padding (18.0, 12.0) style vars
+    cstyle = palette.callout_style(block.kind)
+    pad_x = 18.0
+    pad_y = 12.0
 
-    # begin child f"##callout_{block_key}" at size (width, 0.0)
-    # set ChildFlags_ auto_resize_y | borders | always_use_window_padding
-    # set WindowFlags_ no_scrollbar | no_scroll_with_mouse so wheel scroll bubbles to ##lesson_reader_scroll
-    # if child is visible
-        # if block.title is non-empty
-            # push heading_font at max(11.5, ui_size * 0.82) and text color cstyle.title
-            # render uppercase block.title via text_wrapped so long callout titles wrap inside the box
-            # pop text color and heading_font
-            # if block.markdown is non-empty
-                # add 4.0px vertical spacer between title and body
-        # if block.markdown is non-empty
-            # push item_spacing (8.0, 5.0) and render block.markdown via imgui_md.render without push_text_wrap_pos
-            # pop item_spacing style var
+    imgui.push_style_color(imgui.Col_.child_bg, cstyle.bg)
+    imgui.push_style_color(imgui.Col_.border, cstyle.border)
+    imgui.push_style_var(imgui.StyleVar_.child_rounding, 6.0)
+    imgui.push_style_var(imgui.StyleVar_.child_border_size, 1.0)
+    imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(pad_x, pad_y))
 
-        # draw 4.5px-wide left accent strip in cstyle.accent (rounding 2.0) on child draw list
-        # compute accent strip bottom y as max of (window pos y + window height) and (cursor screen y + 12.0) so frame 1 height matches
-    # end child, then pop 3 style vars and 2 style colors
+    # Disable child scrollbars/wheel so scroll events bubble to ##lesson_reader_scroll.
+    if imgui.begin_child(
+        f"##callout_{block_key}",
+        ImVec2(width, 0.0),
+        imgui.ChildFlags_.auto_resize_y
+        | imgui.ChildFlags_.borders
+        | imgui.ChildFlags_.always_use_window_padding,
+        imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+    ):
+        if block.title:
+            imgui.push_font(heading_font, max(11.5, ui_size * 0.82))
+            imgui.push_style_color(imgui.Col_.text, cstyle.title)
+            imgui.text_wrapped(block.title.upper())
+            imgui.pop_style_color()
+            imgui.pop_font()
+            if block.markdown:
+                imgui.dummy(ImVec2(0.0, 4.0))
+        if block.markdown:
+            imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(8.0, 5.0))
+            imgui_md.render(block.markdown)
+            imgui.pop_style_var()
+
+        win_pos = imgui.get_window_pos()
+        strip_bottom_y = max(
+            win_pos.y + imgui.get_window_height(),
+            imgui.get_cursor_screen_pos().y + pad_y,
+        )
+        imgui.get_window_draw_list().add_rect_filled(
+            win_pos,
+            ImVec2(win_pos.x + 4.5, strip_bottom_y),
+            col32(cstyle.accent),
+            2.0,
+        )
+    imgui.end_child()
+    imgui.pop_style_var(3)
+    imgui.pop_style_color(2)
 
 
 def render_code_block(
@@ -1393,19 +1412,18 @@ def render_stepper_widget(
     imgui.end_disabled()
 
     imgui.same_line(0.0, 5.0)
-    # <~>
-    # Snapshots the stepper playing flag before drawing the Play/Pause toggle button so
-    # clicking it never mismatches the 2 pushed and popped ImGui style colors.
-    # <~>
-    # capture was_playing = bool(st.get("playing", False)) before rendering the toggle button
-    # pick label "Pause" if was_playing else "Play"
-    # if was_playing
-        # push 2 style colors: button (palette.accent) and text (palette.on_accent_text)
-    # render small_button f"{play_lbl}##st_play_{widget_key}"
-        # if clicked and not was_playing and cur_idx >= len(steps) - 1, reset st["step"] to 0
-        # toggle st["playing"] to not was_playing and update st["last_tick"] to now
-    # if was_playing
-        # pop 2 style colors matching the pre-click push count
+    was_playing = bool(st.get("playing", False))
+    play_lbl = "Pause" if was_playing else "Play"
+    if was_playing:
+        imgui.push_style_color(imgui.Col_.button, palette.accent)
+        imgui.push_style_color(imgui.Col_.text, palette.on_accent_text)
+    if imgui.small_button(f"{play_lbl}##st_play_{widget_key}"):
+        if not was_playing and cur_idx >= len(steps) - 1:
+            st["step"] = 0
+        st["playing"] = not was_playing
+        st["last_tick"] = now
+    if was_playing:
+        imgui.pop_style_color(2)
 
     imgui.same_line(0.0, 5.0)
     imgui.begin_disabled(cur_idx >= len(steps) - 1)

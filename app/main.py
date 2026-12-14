@@ -561,17 +561,15 @@ def main() -> None:
         if imgui.is_item_hovered():
             imgui.set_tooltip("Switch between Warm Paper (Light) and Editorial Dark")
         imgui.same_line(0.0, 6.0)
-        # <~>
-        # Snapshots the gear toggle state before drawing the menu-bar button so
-        # clicking it cannot mismatch the 3 style color pushes and pops in ImGui.
-        # <~>
-        # capture whether Appearance & Fonts window is open before the button mutates state
-        # if gear toggle is active before click
-        # push 3 style colors: button (palette.accent), button_hovered (palette.accent_hover), text (palette.on_accent_text)
-        # render gear button with gear_label
-        # if clicked, toggle state.show_font_settings
-        # if gear toggle was active before click
-        # pop 3 style colors matching the pre-click push count
+        gear_active = state.show_font_settings
+        if gear_active:
+            imgui.push_style_color(imgui.Col_.button, palette.accent)
+            imgui.push_style_color(imgui.Col_.button_hovered, palette.accent_hover)
+            imgui.push_style_color(imgui.Col_.text, palette.on_accent_text)
+        if imgui.button(gear_label):
+            state.show_font_settings = not state.show_font_settings
+        if gear_active:
+            imgui.pop_style_color(3)
         if imgui.is_item_hovered():
             imgui.set_tooltip("Appearance & Font Settings")
 
