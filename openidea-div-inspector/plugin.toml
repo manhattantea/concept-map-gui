@@ -1,9 +1,3 @@
-# <~>
-# OpenIDEA plugin manifest for Div Inspector, declaring a right-docked
-# sidepanel view, two palette commands, caret/focus/save activation triggers,
-# and editor/event capabilities (plus optional project.read for linked CSS).
-# <~>
-
 id = "local.div-inspector"
 name = "Div Inspector"
 version = "0.1.0"

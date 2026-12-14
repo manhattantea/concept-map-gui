@@ -1,9 +1,3 @@
-# <~>
-# Standalone Rust cdylib/rlib crate for the OpenIDEA Div Inspector plugin.
-# Keeps its own [workspace] header so Cargo does not merge it into a parent
-# workspace, and targets wasm32-wasip2 via openidea-plugin build.
-# <~>
-
 [package]
 name = "openidea-plugin-div-inspector"
 version = "0.1.0"

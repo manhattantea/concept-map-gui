@@ -1,15 +1,10 @@
-// <~>
-// Entry point for the OpenIDEA Div Inspector plugin. Listens to caret moves,
-// editor focus changes, and file saves, parses the enclosing HTML/JSX element
-// in html_cursor, and streams live highlight/isolation snapshots into the
-// right-hand sidepanel view built by preview_html.
-// <~>
-
 mod html_cursor;
 mod preview_html;
 
 use openidea_plugin::views::{Body, Button, View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Context, Error, Event, EventKind, Invocation, Plugin, host, register_plugin};
+use openidea_plugin::{
+    Context, Error, Event, EventKind, Invocation, Plugin, host, register_plugin,
+};
 use serde::{Deserialize, Serialize};
 
 const VIEW_ID: &str = "div-preview";
@@ -53,15 +48,12 @@ enum WebViewMessage {
     SetIsolate { enabled: bool },
 }
 
-// <~>
-// Connects plugin lifecycle, commands, and workbench events to the sidepanel.
-// Subscribes to caret-moved, editor-focused, and file-saved on activation so
-// moving over a div updates the visual preview automatically.
-// <~>
 impl Plugin for DivInspectorPlugin {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
-        // subscribe to EventKind::CaretMoved, EventKind::EditorFocused, and EventKind::FileSaved
-        // return Ok(()) even if an optional subscription fails on older host APIs
+        let _ = host::subscribe(EventKind::CaretMoved);
+        let _ = host::subscribe(EventKind::EditorFocused);
+        let _ = host::subscribe(EventKind::FileSaved);
+        Ok(())
     }
 
     fn run_command(
@@ -70,44 +62,56 @@ impl Plugin for DivInspectorPlugin {
         ctx: &Invocation,
         _arg: Option<&str>,
     ) -> Result<Option<String>, Error> {
-        // if id is "open-preview"
-            // call host::reveal_view(VIEW_ID) to open and focus the right sidepanel
-            // call sync_from_editor with ctx and None caret override
-            // return Ok(None)
-
-        // if id is "toggle-isolate"
-            // flip self.isolate_mode
-            // call sync_from_editor with ctx and current (last_line, last_col) override
-            // call host::refresh_view(VIEW_ID) so the toolbar toggle label updates
-            // return Ok(None)
-
-        // return Error::NotFound for any unknown command id
+        match id {
+            "open-preview" => {
+                let _ = host::reveal_view(VIEW_ID);
+                self.sync_from_editor(ctx, None);
+                Ok(None)
+            }
+            "toggle-isolate" => {
+                self.isolate_mode = !self.isolate_mode;
+                self.sync_from_editor(ctx, Some((self.last_line, self.last_col)));
+                let _ = host::refresh_view(VIEW_ID);
+                Ok(None)
+            }
+            _ => Err(Error::NotFound(format!("unknown command: {id}"))),
+        }
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         for event in events {
-            // if event is Event::Other with kind "caret-moved"
-                // deserialize data into CaretMovedPayload; skip silently if malformed
-                // if payload.settled is false
-                    // continue to avoid thrashing the preview while holding arrow keys
-                // if is_supported_markup_path(&payload.path) is false
-                    // post unsupported snapshot to VIEW_ID and continue
-                // update self.last_path, self.last_line, self.last_col
-                // call sync_from_editor with ctx and Some((payload.line, payload.col))
-
-            // if event is Event::EditorFocused(Some(path)) or Event::FileSaved(path)
-                // if is_supported_markup_path(path) is true
-                    // call sync_from_editor with ctx and None caret override
-                // else
-                    // clear last_active_tag and post unsupported snapshot to VIEW_ID
+            match event {
+                Event::Other { kind, data } if kind == "caret-moved" => {
+                    let Ok(payload) = serde_json::from_str::<CaretMovedPayload>(data) else {
+                        continue;
+                    };
+                    if !payload.settled {
+                        continue;
+                    }
+                    if !is_supported_markup_path(&payload.path) {
+                        self.last_active_tag = None;
+                        self.post_unsupported(file_basename(&payload.path));
+                        continue;
+                    }
+                    self.last_path = Some(payload.path);
+                    self.last_line = payload.line;
+                    self.last_col = payload.col;
+                    self.sync_from_editor(ctx, Some((payload.line, payload.col)));
+                }
+                Event::EditorFocused(Some(path)) | Event::FileSaved(path) => {
+                    if is_supported_markup_path(path) {
+                        self.sync_from_editor(ctx, None);
+                    } else {
+                        self.last_active_tag = None;
+                        self.post_unsupported(file_basename(path));
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
 
-// <~>
-// Renders the right-docked sidepanel shell and handles toolbar clicks and
-// messages posted back from the sandboxed HTML preview frame.
-// <~>
 impl Views for DivInspectorPlugin {
     fn render(
         &mut self,
@@ -115,88 +119,231 @@ impl Views for DivInspectorPlugin {
         _viewport: Option<Viewport>,
         ctx: &Invocation,
     ) -> Result<View, Error> {
-        // if view != VIEW_ID
-            // return Error::NotFound
+        if view != VIEW_ID {
+            return Err(Error::NotFound(format!("unknown view: {view}")));
+        }
 
-        // compute initial snapshot from ctx.editor() when available so status line reflects active element
-        // build Body::Html from preview_html::build_shell_html()
-        // attach toolbar button "refresh" labeled "Refresh" with icon "refresh"
-        // attach toolbar button "toggle-isolate" labeled "Show Full Page" when isolate_mode is true, else "Isolate Element"
-        // set status line to "<file_name> — <active_tag_summary>" or fallback "Open an HTML or JSX file to inspect elements"
-        // return constructed View
+        if ctx.editor().is_some() {
+            self.sync_from_editor(ctx, None);
+        }
+
+        let isolate_label = if self.isolate_mode {
+            "Show Full Page"
+        } else {
+            "Isolate Element"
+        };
+
+        let status_line = match (&self.last_path, &self.last_active_tag) {
+            (Some(path), Some(tag)) => format!("{} — {}", file_basename(path), tag),
+            _ => "Open an HTML or JSX file to inspect elements".to_string(),
+        };
+
+        Ok(View::new(Body::Html(preview_html::build_shell_html()))
+            .button(Button::new("refresh", "Refresh").icon("refresh"))
+            .button(Button::new("toggle-isolate", isolate_label))
+            .status(&status_line))
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        // if view != VIEW_ID
-            // return Ok(())
+        if view != VIEW_ID {
+            return Ok(());
+        }
 
-        // if event is ViewEvent::Button("refresh")
-            // call sync_from_editor with ctx and None caret override
+        match event {
+            ViewEvent::Button(id) if id == "refresh" => {
+                self.sync_from_editor(ctx, None);
+            }
+            ViewEvent::Button(id) if id == "toggle-isolate" => {
+                self.isolate_mode = !self.isolate_mode;
+                self.sync_from_editor(ctx, Some((self.last_line, self.last_col)));
+                let _ = host::refresh_view(VIEW_ID);
+            }
+            ViewEvent::Message(raw) => {
+                let Ok(msg) = serde_json::from_str::<WebViewMessage>(&raw) else {
+                    return Ok(());
+                };
+                match msg {
+                    WebViewMessage::Ready => {
+                        if let Some(payload) = &self.last_payload_json {
+                            let _ = host::post_view_message(VIEW_ID, payload);
+                        } else {
+                            self.sync_from_editor(ctx, None);
+                        }
+                    }
+                    WebViewMessage::SelectElement { line, col } => {
+                        if let Some(path) = &self.last_path {
+                            let _ = host::open_location(path, line, col);
+                        }
+                    }
+                    WebViewMessage::SetIsolate { enabled } => {
+                        self.isolate_mode = enabled;
+                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)));
+                        let _ = host::refresh_view(VIEW_ID);
+                    }
+                }
+            }
+            _ => {}
+        }
 
-        // if event is ViewEvent::Button("toggle-isolate")
-            // flip self.isolate_mode
-            // call sync_from_editor with ctx and Some((self.last_line, self.last_col))
-            // call host::refresh_view(VIEW_ID)
-
-        // if event is ViewEvent::Message(raw)
-            // parse raw JSON as WebViewMessage; ignore malformed payloads
-            // if Ready
-                // if self.last_payload_json exists
-                    // post cached payload via host::post_view_message(VIEW_ID, payload)
-                // else
-                    // call sync_from_editor with ctx and None caret override
-            // if SelectElement { line, col }
-                // if self.last_path is Some(path)
-                    // call host::open_location(&path, line, col) so clicking in preview jumps the editor caret
-            // if SetIsolate { enabled }
-                // set self.isolate_mode = enabled
-                // call sync_from_editor with ctx and Some((self.last_line, self.last_col))
-                // call host::refresh_view(VIEW_ID)
-
-        // return Ok(())
+        Ok(())
     }
 }
 
-// <~>
-// Reads the active editor buffer, resolves linked local stylesheets when
-// project.read is granted, runs html_cursor::parse_and_annotate, and pushes
-// the resulting JSON snapshot to the sidepanel via host::post_view_message.
-// <~>
 impl DivInspectorPlugin {
     fn sync_from_editor(&mut self, ctx: &Invocation, caret: Option<(u32, u32)>) {
-        // get active editor via ctx.editor(); if None, post unsupported snapshot and return
-        // read editor.path(); if is_supported_markup_path(&path) is false, post unsupported snapshot and return
-        // read document text via editor.document(); on Error::Denied or other error, post empty error snapshot and return
+        let Some(editor) = ctx.editor() else {
+            self.last_active_tag = None;
+            self.post_unsupported("");
+            return;
+        };
 
-        // resolve cursor (line, col): use caret override if Some, else first range start from editor.selections(), else (0, 0)
-        // call html_cursor::parse_and_annotate(&doc.text, line, col)
-        // call collect_linked_css(ctx, &path, &parsed.stylesheet_hrefs) and append to parsed.inline_css
+        let path = editor.path();
+        if !is_supported_markup_path(&path) {
+            self.last_active_tag = None;
+            self.post_unsupported(file_basename(&path));
+            return;
+        }
 
-        // build PreviewSnapshot with file basename, annotated_html, merged inline_css, active_id, breadcrumb, active_tag_summary, isolate_mode, supported: true
-        // serialize snapshot to JSON string and cache in self.last_payload_json
-        // update self.last_path, self.last_line, self.last_col, self.last_active_tag
-        // call host::post_view_message(VIEW_ID, &json) (ignore error if view is not yet mounted)
+        let Ok(doc) = editor.document() else {
+            self.last_active_tag = None;
+            self.post_unsupported(file_basename(&path));
+            return;
+        };
+
+        let (line, col) = caret.unwrap_or_else(|| {
+            editor
+                .selections()
+                .ok()
+                .and_then(|ranges| ranges.into_iter().next())
+                .map(|range| (range.start.line, range.start.character))
+                .unwrap_or((0, 0))
+        });
+
+        let mut parsed = html_cursor::parse_and_annotate(&doc.text, line, col);
+        let linked_css = collect_linked_css(ctx, &path, &parsed.stylesheet_hrefs);
+        if !linked_css.is_empty() {
+            if !parsed.inline_css.is_empty() {
+                parsed.inline_css.push('\n');
+            }
+            parsed.inline_css.push_str(&linked_css);
+        }
+
+        let snapshot = PreviewSnapshot {
+            file_name: file_basename(&path).to_string(),
+            annotated_html: parsed.annotated_html,
+            inline_css: parsed.inline_css,
+            active_id: parsed.active_id,
+            breadcrumb: parsed.breadcrumb,
+            active_tag_summary: parsed.active_tag_summary.clone(),
+            isolate_mode: self.isolate_mode,
+            supported: true,
+        };
+
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            self.last_path = Some(path);
+            self.last_line = line;
+            self.last_col = col;
+            self.last_active_tag = Some(parsed.active_tag_summary);
+            self.last_payload_json = Some(json.clone());
+            let _ = host::post_view_message(VIEW_ID, &json);
+        }
     }
 
     fn post_unsupported(&mut self, file_name: &str) {
-        // build PreviewSnapshot with supported: false, empty HTML/CSS, active_id: None, and file_name
-        // serialize to JSON, store in self.last_payload_json, and post to VIEW_ID
+        let snapshot = PreviewSnapshot {
+            file_name: file_name.to_string(),
+            annotated_html: String::new(),
+            inline_css: String::new(),
+            active_id: None,
+            breadcrumb: Vec::new(),
+            active_tag_summary: String::new(),
+            isolate_mode: self.isolate_mode,
+            supported: false,
+        };
+
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            self.last_payload_json = Some(json.clone());
+            let _ = host::post_view_message(VIEW_ID, &json);
+        }
     }
+}
+
+fn file_basename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 fn is_supported_markup_path(path: &str) -> bool {
-    // lowercase extension check: return true for .html, .htm, .jsx, .tsx, .vue, .svelte
-    // return false otherwise
+    let lower = path.to_ascii_lowercase();
+    matches!(
+        lower.rsplit('.').next(),
+        Some("html" | "htm" | "jsx" | "tsx" | "vue" | "svelte")
+    )
 }
 
 fn collect_linked_css(ctx: &Invocation, html_path: &str, hrefs: &[String]) -> String {
-    // if ctx.project() is None or hrefs is empty, return empty String
-    // resolve each relative href against html_path's parent directory (skip http://, https://, //, data:)
-    for href in hrefs {
-        // call project.read_file(&resolved_path); on Error::Denied or NotFound, skip silently so optional project.read degrades cleanly
-        // append file contents separated by newline into combined CSS buffer
+    let Some(project) = ctx.project() else {
+        return String::new();
+    };
+    if hrefs.is_empty() {
+        return String::new();
     }
-    // return combined CSS buffer
+
+    let parent_dir = html_path
+        .rfind(['/', '\\'])
+        .map(|idx| &html_path[..idx])
+        .unwrap_or("");
+    let mut combined = String::new();
+
+    for href in hrefs {
+        let trimmed = href.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if trimmed.is_empty()
+            || lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("//")
+            || lower.starts_with("data:")
+        {
+            continue;
+        }
+
+        let resolved = resolve_relative_path(parent_dir, trimmed);
+        if let Ok(css) = project.read_file(&resolved) {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.push_str(&css);
+        }
+    }
+
+    combined
+}
+
+fn resolve_relative_path(parent_dir: &str, href: &str) -> String {
+    let clean_href = href.split(['?', '#']).next().unwrap_or(href);
+    if clean_href.starts_with('/') {
+        return clean_href.to_string();
+    }
+    let mut parts: Vec<&str> = parent_dir
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    let leading_slash = parent_dir.starts_with('/');
+
+    for segment in clean_href.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+
+    if leading_slash {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
 }
 
 register_plugin!(DivInspectorPlugin, views);
@@ -204,23 +351,53 @@ register_plugin!(DivInspectorPlugin, views);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openidea_plugin::mock::MockHost;
 
-    // <~>
-    // Verifies the plugin against OpenIDEA's MockHost without launching the IDE:
-    // caret movement over nested divs updates the cached snapshot and toggling
-    // isolate mode flips the payload flag.
-    // <~>
     #[test]
     fn caret_over_nested_div_highlights_inner_element() {
-        // install openidea_plugin::mock::MockHost::install()
-        // open mock editor "/project/index.html" with nested <div class="outer"><div class="inner">Hi</div></div>
-        // dispatch Event::Other { kind: "caret-moved", data } pointing inside div.inner with settled: true
-        // assert last_payload_json contains active_id for div.inner and breadcrumb ["div.outer", "div.inner"]
+        let host = MockHost::install();
+        host.open_editor(
+            "/project/index.html",
+            "html",
+            r#"<div class="outer"><div class="inner">Hi</div></div>"#,
+            &[(0, 39, 0, 39)],
+        );
+        let ctx = host.invocation();
+        let mut plugin = DivInspectorPlugin::default();
+
+        let event = Event::Other {
+            kind: "caret-moved".to_string(),
+            data: r#"{"path":"/project/index.html","line":0,"col":39,"settled":true}"#.to_string(),
+        };
+        plugin.handle_events(&[event], &ctx);
+
+        let payload = plugin
+            .last_payload_json
+            .as_deref()
+            .expect("expected cached preview payload");
+        let parsed: serde_json::Value = serde_json::from_str(payload).expect("valid JSON");
+        assert_eq!(parsed["activeId"], 1);
+        assert_eq!(
+            parsed["breadcrumb"],
+            serde_json::json!(["div.outer", "div.inner"])
+        );
     }
 
     #[test]
     fn toggle_isolate_command_flips_mode() {
-        // install MockHost and run_command("toggle-isolate", ...)
-        // assert plugin.isolate_mode is true and run_command again resets it to false
+        let host = MockHost::install();
+        let ctx = host.invocation();
+        let mut plugin = DivInspectorPlugin::default();
+
+        assert!(!plugin.isolate_mode);
+        plugin
+            .run_command("toggle-isolate", &ctx, None)
+            .expect("toggle-isolate should succeed");
+        assert!(plugin.isolate_mode);
+
+        plugin
+            .run_command("toggle-isolate", &ctx, None)
+            .expect("second toggle-isolate should succeed");
+        assert!(!plugin.isolate_mode);
     }
 }
