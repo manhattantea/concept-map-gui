@@ -1,14 +1,22 @@
-// <~>
-// File Browser sidebar: clicking a concept opens its lesson and locks it as the
-// Prerequisite Tree root by default. Status filter chips are removed, and a
-// Collapse All / Expand All helper toggles every visible tier folder at once.
-// <~>
 import { $, state, statusCode } from "./state.js";
 
-// <~>
-// Builds a single clickable concept row in the left sidebar. Single-clicking a
-// row selects the concept and locks it as the Prerequisite Tree root on the right.
-// <~>
+function getMatchingCards() {
+	const allCards = Object.values(state.cards);
+	const query = state.filterText.trim().toLowerCase();
+	if (!query) return allCards;
+	return allCards.filter((card) => {
+		const haystack = [
+			card.title,
+			card.id,
+			card.domain || "",
+			...(card.tags || []),
+		]
+			.join(" ")
+			.toLowerCase();
+		return haystack.includes(query);
+	});
+}
+
 export function createConceptRow(card, onNavigate) {
 	const row = document.createElement("button");
 	row.type = "button";
@@ -19,7 +27,7 @@ export function createConceptRow(card, onNavigate) {
 	}
 	if (card.id === state.lockedRootId) row.classList.add("locked-root");
 	const desc = card.description ? `${card.description}\n` : "";
-	// set row.title tooltip to "<title> (<id>)\n<desc>Click to open and show prerequisite tree."
+	row.title = `${card.title} (${card.id})\n${desc}Click to open and show prerequisite tree.`;
 
 	const dot = document.createElement("span");
 	dot.className = "root-dot";
@@ -37,24 +45,29 @@ export function createConceptRow(card, onNavigate) {
 	title.textContent = card.title;
 
 	row.append(dot, status, tier, title);
-	// on single click, call onNavigate(card.id, { lockRoot: true }) so sidebar selection locks the right-hand tree root
-	// remove the separate dblclick handler
+	row.addEventListener("click", () =>
+		onNavigate?.(card.id, { lockRoot: true }),
+	);
 	return row;
 }
 
-// <~>
-// Toggles all visible tier groups between collapsed and expanded, then re-renders
-// the File Browser. Wired to #browser-collapse-toggle-btn in main.js.
-// <~>
 export function toggleAllTiers(onNavigate) {
-	// if state.prefs.flatMode is true, return early (no tier headers exist in flat mode)
-	// collect the unique tier numbers from cards matching state.filterText
-	// if no visible tiers exist, return early
-	// if every visible tier is already present in state.collapsedTiers
-	// clear state.collapsedTiers to expand all tiers
-	// else
-	// add every visible tier number to state.collapsedTiers to collapse all tiers
-	// call renderFileBrowser(onNavigate)
+	if (state.prefs.flatMode) return;
+	const visibleTiers = Array.from(
+		new Set(getMatchingCards().map((card) => card.tier)),
+	);
+	if (!visibleTiers.length) return;
+	const allCollapsed = visibleTiers.every((tier) =>
+		state.collapsedTiers.has(tier),
+	);
+	if (allCollapsed) {
+		state.collapsedTiers.clear();
+	} else {
+		for (const tier of visibleTiers) {
+			state.collapsedTiers.add(tier);
+		}
+	}
+	renderFileBrowser(onNavigate);
 }
 
 export function renderFileBrowser(onNavigate) {
@@ -63,14 +76,7 @@ export function renderFileBrowser(onNavigate) {
 	if (!listEl) return;
 
 	const allCards = Object.values(state.cards);
-	const query = state.filterText.trim().toLowerCase();
-
-	// <~> Filters concepts by search query only (title, id, domain, tags); retired status filter chips are removed. <~>
-	const matching = allCards.filter((card) => {
-		// if query is empty, include card
-		// join card.title, card.id, card.domain, and card.tags into lowercase haystack
-		// return whether haystack includes query
-	});
+	const matching = getMatchingCards();
 
 	const sortMode = state.prefs.sortMode;
 	matching.sort((a, b) => {
@@ -86,15 +92,15 @@ export function renderFileBrowser(onNavigate) {
 		countEl.textContent = `${matching.length}/${allCards.length} cards`;
 	}
 
-	// <~> Syncs the Collapse All / Expand All button label and disabled state with the currently visible tier groups. <~>
-	// look up #browser-collapse-toggle-btn
-	// if button exists
-	// compute distinct tier numbers present in matching
-	// disable button when state.prefs.flatMode is true or visible tier count is 0
-	// if not disabled and every visible tier is in state.collapsedTiers
-	// set button text to "Expand All"
-	// else
-	// set button text to "Collapse All"
+	const collapseBtn = $("browser-collapse-toggle-btn");
+	if (collapseBtn) {
+		const visibleTiers = Array.from(new Set(matching.map((card) => card.tier)));
+		const disabled = Boolean(state.prefs.flatMode) || visibleTiers.length === 0;
+		collapseBtn.disabled = disabled;
+		const allCollapsed =
+			!disabled && visibleTiers.every((tier) => state.collapsedTiers.has(tier));
+		collapseBtn.textContent = allCollapsed ? "Expand All" : "Collapse All";
+	}
 
 	listEl.innerHTML = "";
 	if (!matching.length) {

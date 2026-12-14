@@ -264,17 +264,21 @@ export function renderPrerequisiteTree(
 		hasseCheck.checked = Boolean(state.prefs.useHasse);
 	}
 
-	// <~>
-	// Syncs the "Lock as Root" button in the Prerequisite Tree toolbar so users can
-	// promote whichever node is currently selected in the graph or lesson reader.
-	// <~>
-	// look up #tree-lock-selected-btn
-	// if button exists
-	// check whether state.activeCardId is present in state.cards and differs from state.lockedRootId
-	// disable button when no active card is selected or active card is already the locked root
-	// set button text to "Lock as Root"
-	// if enabled, set tooltip title to "Lock <activeCard.title> as tree root"
-	// else set tooltip title to "Selected concept is already the tree root" (or "Select a concept first" when none)
+	const lockSelectedBtn = $("tree-lock-selected-btn");
+	if (lockSelectedBtn) {
+		const activeCard = state.activeCardId
+			? state.cards[state.activeCardId]
+			: null;
+		const canLock =
+			Boolean(activeCard) && state.activeCardId !== state.lockedRootId;
+		lockSelectedBtn.disabled = !canLock;
+		lockSelectedBtn.textContent = "Lock as Root";
+		lockSelectedBtn.title = canLock
+			? `Lock ${activeCard.title} as tree root`
+			: activeCard
+				? "Selected concept is already the tree root"
+				: "Select a concept first";
+	}
 
 	const graph = getActiveTreeGraph();
 	if (!graph) {
@@ -575,10 +579,14 @@ export function wireTreeCanvasPanZoom(onNavigate = null) {
 		renderPrerequisiteTree(true);
 	});
 
-	// <~> Wires the Prerequisite Tree "Lock as Root" button to promote state.activeCardId to the tree root without adding a duplicate history entry. <~>
-	// on #tree-lock-selected-btn click
-	// if state.activeCardId exists and differs from state.lockedRootId
-	// call lastNavigateHandler(state.activeCardId, { recordHistory: false, lockRoot: true })
+	$("tree-lock-selected-btn")?.addEventListener("click", () => {
+		if (state.activeCardId && state.activeCardId !== state.lockedRootId) {
+			lastNavigateHandler?.(state.activeCardId, {
+				recordHistory: false,
+				lockRoot: true,
+			});
+		}
+	});
 
 	document.querySelectorAll("[data-tree-style]").forEach((btn) => {
 		btn.addEventListener("click", () => {

@@ -1,12 +1,6 @@
 /* Hallmark · checked: 2026-12-14 · genre: editorial (inferred) · scope: app
  * floor: 0 FAIL · fixed: 9 (4, 15, 20, 26a, 27, 34, 48, 54, 63, 67) · educational: concept-map schema
  * built: the project · redesign: restyle · v2.0.0 */
-/* <~>
-Restyles the main lesson reading view under Hallmark's surface ladder and restrained
-color rules: removes multi-colored left-stripe callout cards, softens inline code chips,
-switches prose tables to horizontal rules only, and tightens heading attachment rhythm.
-Interactive lesson widgets retain their semantic state colors.
-<~> */
 
 :root,
 [data-theme="dark"] {
@@ -452,7 +446,6 @@ select {
   border-bottom: 1px solid var(--border);
 }
 
-/* <~> Removed retired .status-chips selector; .tree-style-group remains active in the Prerequisite Tree pane. <~> */
 .tree-style-group {
   display: flex;
   flex-wrap: wrap;
@@ -650,8 +643,6 @@ select {
   gap: 5px;
 }
 
-/* <~> Removed retired .lock-btn.is-locked styling after moving root locking out of the Lesson Reader toolbar. <~> */
-
 .reader-breadcrumbs {
   display: flex;
   align-items: center;
@@ -693,7 +684,7 @@ select {
   margin: 0 auto;
   font-family: var(--lesson-font);
   font-size: var(--lesson-size);
-  /* set line-height to 1.68 for calmer prose reading rhythm (Hallmark prose range 1.65 to 1.75) */
+  line-height: 1.68;
   color: var(--text-primary);
 }
 
@@ -795,21 +786,36 @@ select {
   color: var(--text-muted);
 }
 
-/* <~>
-Tightens prose heading attachment (at least 2.2x space above vs below) so section
-headings visually bind to the content they introduce without boxed dividers.
-<~> */
 .reader-column h2 {
-  /* set margin to 2em 0 0.65em, font-size 1.38em, line-height 1.25, color var(--text-heading) */
-  /* keep subtle bottom hairline (1px solid var(--border-subtle)), padding-bottom 5px, overflow-wrap break-word, min-width 0, text-wrap balance */
+  margin: 2em 0 0.65em;
+  font-size: 1.38em;
+  line-height: 1.25;
+  color: var(--text-heading);
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 5px;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .reader-column h3 {
-  /* set margin to 1.6em 0 0.5em, font-size 1.15em, line-height 1.3, color var(--text-heading), overflow-wrap break-word, min-width 0, text-wrap balance */
+  margin: 1.6em 0 0.5em;
+  font-size: 1.15em;
+  line-height: 1.3;
+  color: var(--text-heading);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .reader-column h4 {
-  /* set margin to 1.35em 0 0.4em, font-size 1.02em, line-height 1.35, color var(--text-heading), overflow-wrap break-word, min-width 0, text-wrap balance */
+  margin: 1.35em 0 0.4em;
+  font-size: 1.02em;
+  line-height: 1.35;
+  color: var(--text-heading);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .reader-column p {
@@ -827,13 +833,14 @@ headings visually bind to the content they introduce without boxed dividers.
   margin-bottom: 0.35em;
 }
 
-/* <~>
-Calms inline code chips so numeric values and identifiers flow with serif prose
-instead of creating boxed visual stutter on every line.
-<~> */
 .reader-column code {
-  /* set font-family var(--mono-font), font-size 0.86em, font-variant-numeric tabular-nums */
-  /* use borderless neutral background var(--code-bg), border none, border-radius 3px, padding 1px 5px */
+  font-family: var(--mono-font);
+  font-size: 0.86em;
+  font-variant-numeric: tabular-nums;
+  background: var(--code-bg);
+  border: none;
+  border-radius: 3px;
+  padding: 1px 5px;
 }
 
 .table-scroll {
@@ -841,24 +848,40 @@ instead of creating boxed visual stutter on every line.
   margin: 16px 0 20px;
 }
 
-/* <~>
-Switches lesson prose tables to Hallmark's horizontal-rule style: no outer box or
-vertical gridlines, tabular numerals on cells, and transparent header row with a
-slightly stronger bottom rule.
-<~> */
 .reader-column table {
-  /* set width 100%, border-collapse collapse, margin 0, font-family var(--ui-font), font-size 0.88em, font-variant-numeric tabular-nums */
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-family: var(--ui-font);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
 }
 
 .reader-column th,
 .reader-column td {
-  /* remove 4-sided grid borders; use border none and border-bottom 1px solid var(--border-subtle) */
-  /* set padding 8px 10px, text-align left, vertical-align top */
-  /* remove left padding on first-child and right padding on last-child for flush prose alignment */
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.reader-column th:first-child,
+.reader-column td:first-child {
+  padding-left: 0;
+}
+
+.reader-column th:last-child,
+.reader-column td:last-child {
+  padding-right: 0;
 }
 
 .reader-column th {
-  /* use background transparent, color var(--text-heading), font-weight 600, border-bottom 1px solid var(--border), white-space nowrap */
+  background: transparent;
+  color: var(--text-heading);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 .wikilink {
@@ -873,33 +896,31 @@ slightly stronger bottom rule.
   border-bottom-style: solid;
 }
 
-/* <~>
-Replaces multi-colored left-stripe callout cards with Hallmark's Surface Ladder:
-a quiet borderless tinted well (--surface-bg) for all prose callouts, keeping
-warnings/cautions subtly distinguished by a neutral 1px border instead of rotating
-blue, green, amber, and coral stripes. Interactive lesson widgets below keep their
-own card framing and semantic state colors.
-<~> */
 .lesson-callout {
-  /* remove colored left border and soft-color washes; use border none, background var(--surface-bg) */
-  /* set border-radius 6px, padding 16px 20px, margin 20px 0 */
-  /* remove bottom margin on last child paragraph inside callout so top/bottom padding stays balanced */
+  border: none;
+  background: var(--surface-bg);
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin: 20px 0;
 }
 
-.lesson-callout.kind-tip,
-.lesson-callout.kind-walkthrough,
-.lesson-callout.kind-important,
-.lesson-callout.kind-source {
-  /* inherit the same quiet neutral well (.lesson-callout) without per-kind accent stripe overrides */
+.lesson-callout > :last-child,
+.lesson-callout p:last-child {
+  margin-bottom: 0;
 }
 
 .lesson-callout.kind-warning,
 .lesson-callout.kind-caution {
-  /* keep neutral background var(--surface-bg) with a subtle 1px solid var(--border) hairline instead of amber wash or colored stripe */
+  background: var(--surface-bg);
+  border: 1px solid var(--border);
 }
 
 .callout-title {
-  /* set font-family var(--ui-font), font-weight 600, font-size 0.92em, margin-bottom 8px, color var(--text-heading) */
+  font-family: var(--ui-font);
+  font-weight: 600;
+  font-size: 0.92em;
+  margin-bottom: 8px;
+  color: var(--text-heading);
 }
 
 .lesson-code-block {

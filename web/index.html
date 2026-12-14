@@ -86,10 +86,6 @@
       <div class="browser-controls">
         <select id="map-select" class="control-select" aria-label="Concept Map"></select>
         <input id="browser-search" class="control-input" type="search" placeholder="Search concepts, tags&hellip;" autocomplete="off">
-        <!-- <~>
-        Removes the unused All/Lessons/Skeleton/External filter chips and adds a
-        Collapse All / Expand All button in the sort row for folder tier navigation.
-        <~> -->
         <div class="browser-sort-row">
           <select id="sort-select" class="control-select compact" aria-label="Sort Mode">
             <option value="tier_asc">Tier (low to high)</option>
@@ -100,7 +96,7 @@
             <input id="flat-mode-checkbox" type="checkbox">
             <span>Flat list</span>
           </label>
-          <!-- add button #browser-collapse-toggle-btn (class "tool-btn", type "button", label "Collapse All") right of flat-mode checkbox -->
+          <button id="browser-collapse-toggle-btn" class="tool-btn" type="button">Collapse All</button>
           <span id="browser-count" class="browser-count">0/0 cards</span>
         </div>
       </div>
@@ -121,7 +117,6 @@
             <button id="nav-forward-btn" class="tool-btn" type="button" disabled>Forward</button>
             <button id="nav-up-btn" class="tool-btn" type="button" disabled>Up</button>
           </div>
-          <!-- <~> Removed #lock-root-btn from the reader toolbar; root locking now happens on sidebar click or via the Prerequisite Tree pane. <~> -->
         </div>
         <div id="reader-breadcrumbs" class="reader-breadcrumbs"></div>
       </div>
@@ -141,8 +136,7 @@
         <div class="tree-controls-row">
           <span id="tree-root-label" class="tree-root-label">Locked: none</span>
           <span id="tree-stats" class="tree-stats"></span>
-          <!-- <~> Adds a "Lock as Root" button beside Center so users can promote the currently selected graph/lesson node to root. <~> -->
-          <!-- add button #tree-lock-selected-btn (class "tool-btn", type "button", label "Lock as Root", disabled by default) before #tree-center-btn -->
+          <button id="tree-lock-selected-btn" class="tool-btn" type="button" disabled>Lock as Root</button>
           <button id="tree-center-btn" class="tool-btn" type="button">Center</button>
         </div>
         <div class="tree-controls-row wrap">

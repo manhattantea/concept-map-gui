@@ -242,9 +242,9 @@ function wireGlobalControls() {
 		renderFileBrowser(navigateToCard);
 	});
 
-	// <~> Removed retired .status-chips filter listener and wired the Collapse All / Expand All tiers button in the File Browser. <~>
-	// on #browser-collapse-toggle-btn click
-	// call toggleAllTiers(navigateToCard)
+	$("browser-collapse-toggle-btn")?.addEventListener("click", () => {
+		toggleAllTiers(navigateToCard);
+	});
 
 	const sortSelect = $("sort-select");
 	if (sortSelect) {
@@ -297,8 +297,6 @@ function wireGlobalControls() {
 		}
 	});
 
-	// <~> Removed #lock-root-btn listener from the reader toolbar; root locking now runs from File Browser click and #tree-lock-selected-btn. <~>
-
 	$("reader-content")?.addEventListener("click", (ev) => {
 		const target = ev.target.closest("[data-concept-id]");
 		if (!target) return;
@@ -340,8 +338,6 @@ async function init() {
 	state.prefs = cloneDefaultPrefs();
 	loadPrefs();
 	applyThemeAndTypography();
-
-	// <~> Removed retired .status-chips active-state sync on init. <~>
 
 	wireGlobalControls();
 	wirePaneDragAndResize(handleTreeResize);

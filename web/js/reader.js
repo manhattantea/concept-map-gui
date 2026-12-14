@@ -501,8 +501,6 @@ export function renderLessonReader(onNavigate) {
 			!(state.lockedRootId && state.lockedRootId !== state.activeCardId);
 	}
 
-	// <~> Removed #lock-root-btn state sync from the reader toolbar; root locking lives in the File Browser and Prerequisite Tree pane. <~>
-
 	if (crumbsEl) {
 		crumbsEl.innerHTML = "";
 		const trail = [];

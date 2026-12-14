@@ -31,7 +31,6 @@ export const DEFAULT_PREFS = {
 	paneVisible: { browser: true, reader: true, tree: true },
 	paneWidths: { browser: 23, reader: 47, tree: 30 },
 	sortMode: "tier_asc",
-	// <~> Removed statusFilter default now that status filter chips are retired; loadPrefs stays tolerant of older saved prefs. <~>
 	flatMode: false,
 	treeStyle: "layered_tree",
 	treeDirection: "root_top_basics_bottom",
