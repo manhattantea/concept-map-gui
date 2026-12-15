@@ -14,8 +14,10 @@ import urllib.request
 from pathlib import Path
 
 SNAPSHOT_ENDPOINT = "/__div_inspector__/snapshot"
+CURSOR_ENDPOINT = "/__div_inspector__/cursor"
 EVENTS_ENDPOINT = "/__div_inspector__/events"
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+MAX_CURSOR_BYTES = 1 * 1024 * 1024
 WATCH_EXTENSIONS = {
     ".html",
     ".htm",
@@ -175,8 +177,16 @@ INJECTED_CLIENT_SCRIPT = r"""
   }
 
   if (typeof MutationObserver === "function" && document.documentElement) {
-    var observer = new MutationObserver(function () {
+    var observer = new MutationObserver(function (records) {
+      // <~>
+      // Ignores DOM mutations caused by our own highlight overlay or live-CSS tag
+      // so moving the highlight never triggers an infinite snapshot loop, while
+      // still repositioning the highlight when real app DOM shifts dynamically.
+      // <~>
+      // check if any record in records targets a node outside [data-oi-bridge]
+      // if all records belong to [data-oi-bridge] elements, return early
       scheduleCapture(false);
+      // call scheduleHighlightSync() so overlay tracks dynamic layout/DOM shifts
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -186,12 +196,76 @@ INJECTED_CLIENT_SCRIPT = r"""
     });
   }
 
+  // <~>
+  // Draws a light, non-blocking highlight box and tag pill over the live element
+  // matching the OpenIDEA caret, plus an in-place live CSS style tag, driven by
+  // SSE events from bridge/bridge.py without reloading the running app.
+  // <~>
+  // state variables: currentCursorPayload (null), highlightedEl (null), matchCount (0), overlayEl (null), labelEl (null), liveCssEl (null), syncRafId (0)
+
+  // function ensureOverlayElements()
+    // if overlayEl is not created or disconnected from document.documentElement
+      // create fixed-position div with data-oi-bridge="overlay", pointer-events: none, z-index: 2147483647, display: none
+      // style box with light cyan border (1.5px solid rgba(56, 189, 248, 0.85)), subtle tint (rgba(56, 189, 248, 0.10)), 3px radius, and 90ms position/size transition
+      // create child pill div with data-oi-bridge="label" pinned at top-left above box (-20px top, clamped inside viewport when near top edge)
+      // style pill with dark translucent background, 11px monospace light text, 2px 6px padding, pointer-events: none
+      // append overlayEl to document.documentElement
+
+  // function ensureLiveCssElement()
+    // if liveCssEl is not created or disconnected
+      // create style tag with data-oi-bridge="live-css" and append to document.head
+
+  // function isVisibleLiveElement(el)
+    // reject null, non-element nodes, or elements inside [data-oi-bridge]
+    // read getBoundingClientRect() and return true when width > 0 and height > 0
+
+  // function findMatchingElement(selectors)
+    // for each selector in selectors
+      // run document.querySelectorAll(selector) inside try/catch (skip invalid selectors)
+      // filter out elements inside [data-oi-bridge]
+      // if any matches exist
+        // pick first visible match via isVisibleLiveElement, falling back to first match
+        // return { element, count: matches.length }
+    // return { element: null, count: 0 }
+
+  // function positionHighlight()
+    // if highlightedEl is null or not connected to document
+      // hide overlayEl (display: none) and return
+    // read rect = highlightedEl.getBoundingClientRect()
+    // if rect.width === 0 and rect.height === 0
+      // hide overlayEl and return
+    // set overlayEl left/top/width/height to rect values and display: block
+    // position labelEl above box unless rect.top < 24, in which case tuck inside top-left (top: 2px)
+    // format label text as activeTagSummary (or tagName) plus " (1/N)" when matchCount > 1
+
+  // function scheduleHighlightSync()
+    // if syncRafId is non-zero, return
+    // schedule requestAnimationFrame to clear syncRafId, re-resolve highlightedEl if disconnected, and call positionHighlight()
+
+  // function applyCursorPayload(payload)
+    // store payload in currentCursorPayload
+    // if payload.fileName ends with ".css"
+      // call ensureLiveCssElement() and set liveCssEl.textContent = payload.liveCssOverride || ""
+    // call ensureOverlayElements()
+    // resolve { element, count } = findMatchingElement(payload.focusSelectors || [])
+    // store element in highlightedEl and count in matchCount
+    // call positionHighlight()
+
+  // function hotReloadStylesheets()
+    // query all link[rel="stylesheet"] elements in document
+    // for each link with an href attribute
+      // append or replace "_oi_ts=<Date.now()>" query param on href so browser fetches updated CSS without reloading JS/data state
+    // clear liveCssEl.textContent after stylesheets start reloading
+
   window.addEventListener("load", function () {
     scheduleCapture(true);
+    // call scheduleHighlightSync()
   });
   window.addEventListener("resize", function () {
     scheduleCapture(false);
+    // call scheduleHighlightSync()
   });
+  // attach capture-phase "scroll" listener on window calling scheduleHighlightSync() so highlight tracks scrolling containers and graph panes
 
   if (document.readyState === "complete") {
     scheduleCapture(true);
@@ -203,6 +277,8 @@ INJECTED_CLIENT_SCRIPT = r"""
       source.addEventListener("reload", function () {
         window.location.reload();
       });
+      // add "css-reload" listener calling hotReloadStylesheets() so saving .css preserves live JS state and loaded data
+      // add "cursor" listener parsing JSON event.data and calling applyCursorPayload(parsed)
     } catch (_err) {}
   }
 })();
@@ -219,7 +295,8 @@ class BridgeState:
         self.watch_dir = watch_dir
         self.write_lock = threading.Lock()
         self.clients_lock = threading.Lock()
-        self.sse_clients: list[queue.Queue[str]] = []
+        self.sse_clients: list[queue.Queue[tuple[str, str]]] = []
+        self.last_cursor_json: str | None = None
         self.last_capture_count = 0
 
     def write_snapshot(self, raw_bytes: bytes) -> None:
@@ -248,14 +325,39 @@ class BridgeState:
                 flush=True,
             )
 
-    def broadcast_reload(self, changed_path: str) -> None:
-        with self.clients_lock:
-            clients = list(self.sse_clients)
+    # <~>
+    # Stores the latest cursor/live-CSS JSON from OpenIDEA and broadcasts it over SSE
+    # to every connected live preview tab, dropping stale queued frames if a client lags.
+    # <~>
+    def update_cursor(self, raw_bytes: bytes) -> None:
+        # validate len(raw_bytes) <= MAX_CURSOR_BYTES, raising ValueError if exceeded
+        # decode UTF-8 and parse JSON, requiring a JSON object dict
+        # re-serialize compact single-line JSON (separators=(",", ":")) so SSE data framing stays single-line
+        # under self.clients_lock, store compact JSON in self.last_cursor_json and snapshot self.sse_clients
+        # call self._enqueue_event(clients, "cursor", compact_json)
+
+    # <~>
+    # Delivers a named SSE event to all connected preview clients without blocking,
+    # evicting the oldest unread event when a slow client's queue is full.
+    # <~>
+    def _enqueue_event(
+        self,
+        clients: list[queue.Queue[tuple[str, str]]],
+        event_name: str,
+        data: str,
+    ) -> None:
         for client_queue in clients:
-            try:
-                client_queue.put_nowait(changed_path)
-            except queue.Full:
-                pass
+            # try client_queue.put_nowait((event_name, data))
+            # if queue.Full: drop one oldest item via get_nowait() (ignoring queue.Empty) and retry put_nowait once
+
+    def broadcast_reload(self, changed_path: str) -> None:
+        # <~>
+        # Routes .css file saves to an in-place "css-reload" SSE event so loaded app
+        # data and JS graph state survive CSS saves; all other files trigger full "reload".
+        # <~>
+        # choose event_name = "css-reload" if changed_path.lower().endswith(".css") else "reload"
+        # snapshot self.sse_clients under self.clients_lock
+        # call self._enqueue_event(clients, event_name, "1")
 
 
 class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
@@ -270,6 +372,9 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path == SNAPSHOT_ENDPOINT:
             self.handle_snapshot_post()
+            return
+        if self.path == CURSOR_ENDPOINT:
+            self.handle_cursor_post()
             return
         self.proxy_request("POST")
 
@@ -310,6 +415,16 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    # <~>
+    # Receives live caret selector and CSS buffer updates posted by the OpenIDEA plugin
+    # and forwards them into BridgeState for SSE broadcast.
+    # <~>
+    def handle_cursor_post(self) -> None:
+        # validate Content-Length header exists, parses as int, and is in 0..=MAX_CURSOR_BYTES (respond 413/400 on error)
+        # read content_length bytes from self.rfile
+        # call self.state.update_cursor(body); on ValueError respond 400 with error message
+        # respond 204 No Content with Content-Length 0
+
     def handle_sse_stream(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -317,15 +432,18 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self.end_headers()
 
-        client_queue: queue.Queue[str] = queue.Queue(maxsize=8)
+        client_queue: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=16)
         with self.state.clients_lock:
             self.state.sse_clients.append(client_queue)
+            initial_cursor = self.state.last_cursor_json
 
         try:
+            # if initial_cursor is not None
+                # write b"event: cursor\ndata: " + initial_cursor.encode("utf-8") + b"\n\n" and flush so newly opened/reloaded previews restore highlight immediately
             while True:
                 try:
-                    client_queue.get(timeout=15.0)
-                    self.wfile.write(b"event: reload\ndata: 1\n\n")
+                    event_name, event_data = client_queue.get(timeout=15.0)
+                    # write f"event: {event_name}\ndata: {event_data}\n\n".encode("utf-8")
                 except queue.Empty:
                     self.wfile.write(b": keepalive\n\n")
                 self.wfile.flush()

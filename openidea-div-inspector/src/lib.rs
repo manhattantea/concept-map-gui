@@ -4,7 +4,7 @@ mod js_dom_cursor;
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, Invocation, Plugin, host, register_plugin,
+    Context, Error, Event, EventKind, HttpRequest, Invocation, Plugin, host, register_plugin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,7 @@ pub struct DivInspectorPlugin {
     last_col: u32,
     last_active_tag: Option<String>,
     last_payload_json: Option<String>,
+    last_bridge_cursor_json: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,8 +38,27 @@ struct CaretMovedPayload {
 #[serde(rename_all = "camelCase")]
 struct DivInspectorConfig {
     snapshot_path: Option<String>,
+    bridge_url: Option<String>,
     viewport_width: Option<u32>,
     viewport_height: Option<u32>,
+}
+
+// <~>
+// Outbound payload pushed from OpenIDEA to bridge/bridge.py whenever the caret
+// moves or an unsaved CSS buffer changes, driving the light element highlight and
+// live CSS overlay inside the real running site preview.
+// <~>
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveCursorPayload {
+    file_name: String,
+    file_path: String,
+    line: u32,
+    col: u32,
+    active_tag_summary: String,
+    focus_selectors: Vec<String>,
+    live_css_override: String,
+    isolate_mode: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -306,9 +326,11 @@ impl DivInspectorPlugin {
         let mut body_class = String::new();
         let mut full_page = false;
 
-        if let Some(live) = load_live_snapshot(ctx, &path)
+        let mut live_config: Option<DivInspectorConfig> = None;
+        if let Some((live, cfg)) = load_live_snapshot(ctx, &path)
             && !live.body_html.trim().is_empty()
         {
+            live_config = cfg;
             live_mode = true;
             full_page = true;
             annotated_html = live.body_html;
@@ -378,13 +400,26 @@ impl DivInspectorPlugin {
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
-            self.last_path = Some(path);
+            self.last_path = Some(path.clone());
             self.last_line = line;
             self.last_col = col;
-            self.last_active_tag = Some(parsed.active_tag_summary);
+            self.last_active_tag = Some(snapshot.active_tag_summary.clone());
             self.last_payload_json = Some(json.clone());
             self.post_to_views(target_view, &json);
         }
+
+        // <~>
+        // Pushes the active caret selectors and live CSS buffer out to bridge/bridge.py
+        // so the real site preview (OpenIDEA's built-in preview or external browser)
+        // highlights the live element under the cursor in real time.
+        // <~>
+        // call resolve_bridge_origin with snapshot.live_url and live_config
+        // if a loopback bridge origin is resolved
+            // build LiveCursorPayload from snapshot fields (file_name, file_path, line, col, active_tag_summary, focus_selectors, live_css_override, isolate_mode)
+            // serialize LiveCursorPayload to compact JSON
+            // if serialized JSON differs from self.last_bridge_cursor_json
+                // store serialized JSON in self.last_bridge_cursor_json
+                // call push_live_cursor with resolved origin and serialized JSON
     }
 
     fn post_unsupported(&mut self, file_name: &str, target_view: Option<&str>) {
@@ -466,7 +501,35 @@ fn apply_config_viewport_defaults(
     }
 }
 
-fn load_live_snapshot(ctx: &Invocation, file_path: &str) -> Option<LiveDomSnapshot> {
+// <~>
+// Resolves the local bridge/bridge.py HTTP origin from config or live snapshot URL,
+// restricting outbound requests to loopback hosts so cursor data never leaves the machine.
+// <~>
+fn resolve_bridge_origin(live_url: &str, config: Option<&DivInspectorConfig>) -> Option<String> {
+    // pick candidate URL: trimmed config.bridge_url if non-empty, otherwise live_url
+    // require candidate to start with "http://"
+    // extract authority slice between "http://" and the next '/', '?', or '#'
+    // parse host without port (supporting IPv4, hostname, or bracketed IPv6 "[::1]")
+    // allow only loopback hosts: "127.0.0.1", "localhost", or "[::1]"
+    // return Some("http://<authority>") without trailing slash, or None if invalid or non-loopback
+    None
+}
+
+// <~>
+// Sends the serialized LiveCursorPayload to bridge/bridge.py over loopback HTTP
+// with a short timeout so offline bridges or denied net capabilities never stall typing.
+// <~>
+fn push_live_cursor(origin: &str, payload_json: &str) {
+    // build URL "{origin}/__div_inspector__/cursor"
+    // construct HttpRequest::post with payload_json bytes and "Content-Type: application/json" header
+    // set timeout_ms to 150ms so an unreachable bridge never blocks caret events
+    // call host::fetch and discard any Ok/Err result silently
+}
+
+fn load_live_snapshot(
+    ctx: &Invocation,
+    file_path: &str,
+) -> Option<(LiveDomSnapshot, Option<DivInspectorConfig>)> {
     let project = ctx.project()?;
 
     let mut current = file_path
@@ -489,7 +552,7 @@ fn load_live_snapshot(ctx: &Invocation, file_path: &str) -> Option<LiveDomSnapsh
                 && let Ok(mut snap) = serde_json::from_str::<LiveDomSnapshot>(&raw)
             {
                 apply_config_viewport_defaults(&mut snap, Some(cfg));
-                return Some(snap);
+                return Some((snap, config));
             }
         }
 
@@ -498,7 +561,7 @@ fn load_live_snapshot(ctx: &Invocation, file_path: &str) -> Option<LiveDomSnapsh
             && let Ok(mut snap) = serde_json::from_str::<LiveDomSnapshot>(&raw)
         {
             apply_config_viewport_defaults(&mut snap, config.as_ref());
-            return Some(snap);
+            return Some((snap, config));
         }
 
         if current.is_empty() || current == "/" {
