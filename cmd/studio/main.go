@@ -34,11 +34,7 @@ type ServerState struct {
 	mapsDir      string
 	diskMaps     []cmap.MapBundle
 	uploadedMaps []cmap.MapBundle
-	// <~>
-	// Tracks local folder and .zip paths opened via the native picker so Reload Local
-	// Maps can re-read them directly from disk alongside auto-discovered maps.
-	// <~>
-	openedPaths []string
+	openedPaths  []string
 }
 
 func main() {
@@ -190,63 +186,135 @@ func (s *ServerState) buildPayload() cmap.BundlePayload {
 func (s *ServerState) reloadDiskMaps() {
 	loaded := cmap.DiscoverAndLoadDir(s.mapsDir)
 
-	// <~>
-	// Re-loads any local folders or .zip files previously opened via the native picker
-	// so manual edits on disk are reflected when the user clicks Reload Local Maps.
-	// <~>
-	// snapshot s.openedPaths under read lock
-	// for each saved path in snapshot
-		// call loadLocalPath(path) to re-read from disk
-		// if load succeeds and bundle has cards
-			// replace existing bundle with matching Name in loaded, or append it
+	s.mu.RLock()
+	opened := append([]string(nil), s.openedPaths...)
+	s.mu.RUnlock()
+
+	for _, p := range opened {
+		bundle, err := loadLocalPath(p)
+		if err != nil || len(bundle.Cards) == 0 {
+			continue
+		}
+		replaced := false
+		for i := range loaded {
+			if loaded[i].Name == bundle.Name {
+				loaded[i] = bundle
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			loaded = append(loaded, bundle)
+		}
+	}
 
 	s.mu.Lock()
 	s.diskMaps = loaded
 	s.mu.Unlock()
 }
 
-// <~>
-// Loads a single concept map folder or .zip file directly from a local filesystem
-// path without HTTP upload, normalizing if the user picked the inner concepts/ folder.
-// <~>
 func loadLocalPath(targetPath string) (cmap.MapBundle, error) {
-	// stat targetPath; if error return error
-	// if targetPath is a directory
-		// if basename is "concepts" (case-insensitive) and targetPath directly contains .json files
-			// promote targetPath to its parent directory so LoadFolder finds concepts/
-		// call cmap.LoadFolder(targetPath)
-		// if resulting bundle has 0 cards, return error describing missing concept JSONs
-		// return compiled bundle and nil
-	// if targetPath ends with ".zip" (case-insensitive)
-		// read bytes from disk with os.ReadFile(targetPath)
-		// call cmap.LoadZipBytes(filepath.Base(targetPath), data) and return result
-	// otherwise return unsupported local file error
+	info, err := os.Stat(targetPath)
+	if err != nil {
+		return cmap.MapBundle{}, err
+	}
+
+	if info.IsDir() {
+		loadDir := targetPath
+		if strings.EqualFold(filepath.Base(targetPath), "concepts") {
+			if entries, readErr := os.ReadDir(targetPath); readErr == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+						loadDir = filepath.Dir(targetPath)
+						break
+					}
+				}
+			}
+		}
+		bundle := cmap.LoadFolder(loadDir)
+		if len(bundle.Cards) == 0 {
+			return cmap.MapBundle{}, fmt.Errorf("no concept JSON files found in %s", targetPath)
+		}
+		return bundle, nil
+	}
+
+	if strings.HasSuffix(strings.ToLower(targetPath), ".zip") {
+		data, readErr := os.ReadFile(targetPath)
+		if readErr != nil {
+			return cmap.MapBundle{}, readErr
+		}
+		return cmap.LoadZipBytes(filepath.Base(targetPath), data)
+	}
+
+	return cmap.MapBundle{}, fmt.Errorf("unsupported local file: %s", targetPath)
 }
 
-// <~>
-// Handles POST /api/open-local by opening the native OS folder or .zip picker,
-// loading the chosen path directly from disk, and registering it for future reloads.
-// <~>
 func (s *ServerState) handleOpenLocal(w http.ResponseWriter, r *http.Request) {
-	// reject non-POST methods with 405 Method Not Allowed
-	// decode JSON request body into struct { Kind string } ("folder" or "zip")
-	// call pickLocalPath(req.Kind)
-	// if err is ErrPickerCanceled
-		// return 200 OK with { "canceled": true }
-	// if err is ErrPickerUnavailable
-		// return 501 Not Implemented with { "error": err.Error(), "fallback": true }
-	// if any other picker error
-		// return 500 Internal Server Error with error JSON
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 
-	// call loadLocalPath(selectedPath)
-	// if load fails
-		// return 400 Bad Request with error JSON
+	var req struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
+		return
+	}
 
-	// acquire write lock on s.mu
-		// append selectedPath to s.openedPaths if not already present (case-normalized on Windows)
-		// upsert compiled bundle into s.diskMaps by matching Name
-	// release write lock
-	// return 200 OK with { "bundle": s.buildPayload(), "selectedMapName": compiled.Name }
+	selectedPath, err := pickLocalPath(req.Kind)
+	if errors.Is(err, ErrPickerCanceled) {
+		writeJSON(w, http.StatusOK, map[string]any{"canceled": true})
+		return
+	}
+	if errors.Is(err, ErrPickerUnavailable) {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{
+			"error":    err.Error(),
+			"fallback": true,
+		})
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	compiled, loadErr := loadLocalPath(selectedPath)
+	if loadErr != nil {
+		writeJSONError(w, http.StatusBadRequest, loadErr.Error())
+		return
+	}
+
+	s.mu.Lock()
+	alreadyTracked := false
+	for _, existing := range s.openedPaths {
+		if (runtime.GOOS == "windows" && strings.EqualFold(existing, selectedPath)) || existing == selectedPath {
+			alreadyTracked = true
+			break
+		}
+	}
+	if !alreadyTracked {
+		s.openedPaths = append(s.openedPaths, selectedPath)
+	}
+
+	replaced := false
+	for i := range s.diskMaps {
+		if s.diskMaps[i].Name == compiled.Name {
+			s.diskMaps[i] = compiled
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		s.diskMaps = append(s.diskMaps, compiled)
+	}
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"bundle":          s.buildPayload(),
+		"selectedMapName": compiled.Name,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

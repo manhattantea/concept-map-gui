@@ -195,8 +195,7 @@ function wireGlobalControls() {
 	fontBtn?.addEventListener("click", (ev) => {
 		ev.stopPropagation();
 		if (!fontPopover) return;
-		// <~> Dismisses sibling top-bar menus (View, Open Map) before opening Font Settings. <~>
-		// call closeTopBarMenus("font-popover")
+		closeTopBarMenus("font-popover");
 		const nextHidden = !fontPopover.hidden;
 		fontPopover.hidden = nextHidden;
 		fontBtn.setAttribute("aria-expanded", String(!nextHidden));

@@ -81,21 +81,42 @@ export async function uploadFolderFiles(fileList) {
 	return await res.json();
 }
 
-// <~>
-// Requests the local Go server to open a native OS folder or .zip picker and load
-// the chosen map directly from disk, avoiding browser file-upload prompts.
-// Returns { status: "loaded" | "canceled" | "fallback", bundle?, selectedMapName? }.
-// <~>
 export async function openLocalMap(kind) {
-	// send POST /api/open-local with JSON body { kind }
-	// if fetch throws (offline file:// mode) or response status is 501 (picker unavailable)
-		// return { status: "fallback" }
-	// if response is not ok
-		// parse error message from JSON body (fallback to res.statusText) and throw Error
-	// parse JSON payload
-	// if payload.canceled is true
-		// return { status: "canceled" }
-	// return { status: "loaded", bundle: payload.bundle, selectedMapName: payload.selectedMapName }
+	let res;
+	try {
+		res = await fetch("/api/open-local", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ kind }),
+		});
+	} catch {
+		return { status: "fallback" };
+	}
+
+	if (res.status === 501) {
+		return { status: "fallback" };
+	}
+
+	if (!res.ok) {
+		let msg = res.statusText || "Failed to open local map";
+		try {
+			const errBody = await res.json();
+			if (errBody?.error) msg = errBody.error;
+		} catch {
+			// Use statusText fallback.
+		}
+		throw new Error(msg);
+	}
+
+	const payload = await res.json();
+	if (payload?.canceled) {
+		return { status: "canceled" };
+	}
+	return {
+		status: "loaded",
+		bundle: payload.bundle,
+		selectedMapName: payload.selectedMapName,
+	};
 }
 
 export async function reloadDiskMaps() {
@@ -129,8 +150,7 @@ export function wireMapLoaderControls({ onBundleLoaded, onStatusMessage }) {
 	if (openBtn && openMenu) {
 		openBtn.addEventListener("click", (ev) => {
 			ev.stopPropagation();
-			// <~> Dismisses sibling top-bar menus (View, Font Settings) before opening Open Map. <~>
-			// call closeTopBarMenus("open-map-dropdown")
+			closeTopBarMenus("open-map-dropdown");
 			const nextHidden = !openMenu.hidden;
 			openMenu.hidden = nextHidden;
 			openBtn.setAttribute("aria-expanded", String(!nextHidden));
@@ -149,31 +169,35 @@ export function wireMapLoaderControls({ onBundleLoaded, onStatusMessage }) {
 		});
 	}
 
-	// <~>
-	// Opens a local .zip or folder via the native OS picker first, falling back to the
-	// hidden browser file inputs only when running offline or without a native picker.
-	// <~>
 	const handleOpenLocal = async (kind, fallbackInput) => {
-		// set status message to "Waiting for local folder..." or "Waiting for local .zip..."
-		// try calling openLocalMap(kind)
-			// if result.status is "loaded"
-				// call onBundleLoaded(result.bundle, result.selectedMapName)
-			// else if result.status is "canceled"
-				// clear transient status message (pass null to restore default status bar)
-			// else if result.status is "fallback"
-				// clear transient status message and trigger fallbackInput?.click()
-		// catch err
-			// call onStatusMessage(`Error: ${err.message}`)
+		onStatusMessage?.(
+			kind === "folder"
+				? "Waiting for local folder..."
+				: "Waiting for local .zip...",
+		);
+		try {
+			const result = await openLocalMap(kind);
+			if (result.status === "loaded") {
+				onBundleLoaded?.(result.bundle, result.selectedMapName);
+			} else if (result.status === "canceled") {
+				onStatusMessage?.(null);
+			} else if (result.status === "fallback") {
+				onStatusMessage?.(null);
+				fallbackInput?.click();
+			}
+		} catch (err) {
+			onStatusMessage?.(`Error: ${err.message}`);
+		}
 	};
 
 	$("open-zip-btn")?.addEventListener("click", () => {
 		closeOpenMenu();
-		// call handleOpenLocal("zip", zipInput)
+		handleOpenLocal("zip", zipInput);
 	});
 
 	$("open-folder-btn")?.addEventListener("click", () => {
 		closeOpenMenu();
-		// call handleOpenLocal("folder", folderInput)
+		handleOpenLocal("folder", folderInput);
 	});
 
 	$("reload-maps-btn")?.addEventListener("click", async () => {
