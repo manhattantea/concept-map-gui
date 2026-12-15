@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-# <~>
-# Reverse-proxy and live DOM snapshot bridge for OpenIDEA Div Inspector.
-# Proxies any local web dev server (e.g. http://127.0.0.1:8765), injects a lightweight
-# observer script into HTML pages, and atomically writes the hydrated DOM + CSS snapshot
-# to .openidea/div-inspector.snapshot.json so Div Inspector can render the real live page.
-# <~>
 
 import argparse
 import http.server
 import json
 import os
 import queue
+import re
 import socketserver
 import sys
 import threading
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,42 +40,176 @@ IGNORE_DIRS = {
 
 INJECTED_CLIENT_SCRIPT = r"""
 <script data-oi-bridge="true">
-/* <~>
- * Runs inside the user's real browser tab on the proxied origin.
- * Captures the hydrated DOM, html attributes, viewport size, and loaded stylesheets
- * on load, mutation, and resize, then POSTs snapshots back to the bridge server.
- * Listens on SSE for file-save reload signals from the bridge watcher.
- * <~> */
 (function () {
-  // prevent duplicate initialization if script is re-evaluated
-  // create debounced capture scheduler (250ms quiet window, plus immediate capture on load)
+  if (window.__oiDivInspectorBridgeInit) {
+    return;
+  }
+  window.__oiDivInspectorBridgeInit = true;
 
-  // collectCss(): iterate document.styleSheets in document order
-    // try reading sheet.cssRules and concatenating each rule.cssText
-    // catch cross-origin SecurityError and skip unreadable external sheets
-    // return combined CSS string
+  var captureTimer = null;
 
-  // collectHtmlAttrs(): iterate document.documentElement.attributes
-    // skip internal attributes starting with "data-oi-"
-    // return array of [name, value] pairs (preserves data-theme, class, lang)
+  function scheduleCapture(immediate) {
+    if (captureTimer !== null) {
+      clearTimeout(captureTimer);
+      captureTimer = null;
+    }
+    if (immediate) {
+      postSnapshot();
+      return;
+    }
+    captureTimer = setTimeout(function () {
+      captureTimer = null;
+      postSnapshot();
+    }, 250);
+  }
 
-  // cloneAndCleanBody(): clone document.body deeply
-    // strip all <script> elements and any [data-oi-bridge] nodes from the clone
-    // sync live <input>, <textarea>, and <select> values onto attributes so form state survives innerHTML serialization
-    // return clone.innerHTML
+  function collectCss() {
+    var parts = [];
+    var sheets = document.styleSheets || [];
+    for (var i = 0; i < sheets.length; i += 1) {
+      var sheet = sheets[i];
+      try {
+        var rules = sheet.cssRules;
+        if (!rules) {
+          continue;
+        }
+        var sheetText = [];
+        for (var j = 0; j < rules.length; j += 1) {
+          sheetText.push(rules[j].cssText);
+        }
+        if (sheetText.length > 0) {
+          parts.push(sheetText.join("\n"));
+        }
+      } catch (_err) {
+        // Skip cross-origin stylesheets blocked by SecurityError.
+      }
+    }
+    return parts.join("\n");
+  }
 
-  // postSnapshot(): build JSON payload { version: 1, url: window.location.href, capturedAt: Date.now(), viewport: { width: window.innerWidth, height: window.innerHeight }, htmlAttrs, bodyClass: document.body.className, bodyHtml, css }
-    // send POST to "/__div_inspector__/snapshot" with Content-Type application/json (keepalive false, ignore transient network errors)
+  function collectHtmlAttrs() {
+    var out = [];
+    var root = document.documentElement;
+    if (!root || !root.attributes) {
+      return out;
+    }
+    for (var i = 0; i < root.attributes.length; i += 1) {
+      var attr = root.attributes[i];
+      if (attr.name && attr.name.indexOf("data-oi-") === 0) {
+        continue;
+      }
+      out.push([attr.name, attr.value]);
+    }
+    return out;
+  }
 
-  // attach MutationObserver on document.documentElement watching childList, subtree, attributes, characterData
-    // schedule debounced capture on any mutation
-  // attach window "load" and "resize" listeners to schedule capture
+  function cloneAndCleanBody() {
+    if (!document.body) {
+      return "";
+    }
+    var clone = document.body.cloneNode(true);
+    var origFields = document.body.querySelectorAll("input, textarea, select");
+    var cloneFields = clone.querySelectorAll("input, textarea, select");
+    var count = Math.min(origFields.length, cloneFields.length);
+    for (var i = 0; i < count; i += 1) {
+      var orig = origFields[i];
+      var copy = cloneFields[i];
+      var tag = orig.tagName;
+      if (tag === "INPUT") {
+        var type = (orig.type || "").toLowerCase();
+        if (type === "checkbox" || type === "radio") {
+          if (orig.checked) {
+            copy.setAttribute("checked", "");
+          } else {
+            copy.removeAttribute("checked");
+          }
+        } else {
+          copy.setAttribute("value", orig.value);
+        }
+      } else if (tag === "TEXTAREA") {
+        copy.textContent = orig.value;
+      } else if (tag === "SELECT") {
+        var origOpts = orig.options || [];
+        var copyOpts = copy.options || [];
+        var optCount = Math.min(origOpts.length, copyOpts.length);
+        for (var j = 0; j < optCount; j += 1) {
+          if (origOpts[j].selected) {
+            copyOpts[j].setAttribute("selected", "");
+          } else {
+            copyOpts[j].removeAttribute("selected");
+          }
+        }
+      }
+    }
 
-  // connect EventSource("/__div_inspector__/events")
-    // on "reload" event, call window.location.reload()
+    var stripped = clone.querySelectorAll("script, [data-oi-bridge]");
+    for (var k = 0; k < stripped.length; k += 1) {
+      stripped[k].remove();
+    }
+    return clone.innerHTML;
+  }
+
+  function postSnapshot() {
+    var payload = {
+      version: 1,
+      url: window.location.href,
+      capturedAt: Date.now(),
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight
+      },
+      htmlAttrs: collectHtmlAttrs(),
+      bodyClass: document.body ? document.body.className : "",
+      bodyHtml: cloneAndCleanBody(),
+      css: collectCss()
+    };
+
+    try {
+      fetch("/__div_inspector__/snapshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        keepalive: false
+      }).catch(function () {});
+    } catch (_err) {}
+  }
+
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    var observer = new MutationObserver(function () {
+      scheduleCapture(false);
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true
+    });
+  }
+
+  window.addEventListener("load", function () {
+    scheduleCapture(true);
+  });
+  window.addEventListener("resize", function () {
+    scheduleCapture(false);
+  });
+
+  if (document.readyState === "complete") {
+    scheduleCapture(true);
+  }
+
+  if (typeof EventSource === "function") {
+    try {
+      var source = new EventSource("/__div_inspector__/events");
+      source.addEventListener("reload", function () {
+        window.location.reload();
+      });
+    } catch (_err) {}
+  }
 })();
 </script>
 """
+
+_BODY_CLOSE_RE = re.compile(r"</body\s*>", re.IGNORECASE)
 
 
 class BridgeState:
@@ -94,104 +222,211 @@ class BridgeState:
         self.sse_clients: list[queue.Queue[str]] = []
         self.last_capture_count = 0
 
-    # <~>
-    # Atomically writes incoming snapshot JSON to disk using a sibling temp file
-    # and os.replace so the WASM plugin never observes a half-written file.
-    # <~>
     def write_snapshot(self, raw_bytes: bytes) -> None:
-        # reject payloads larger than MAX_SNAPSHOT_BYTES with ValueError
-        # validate raw_bytes parses as a JSON object containing "bodyHtml"
-        # acquire self.write_lock
-        # ensure self.snapshot_path.parent directory exists
-        # write raw_bytes to sibling temp path (snapshot_path with ".tmp" appended)
-        # atomically replace self.snapshot_path with temp path via os.replace
-        # increment self.last_capture_count and print compact status line with byte size and URL
-        pass
+        if len(raw_bytes) > MAX_SNAPSHOT_BYTES:
+            raise ValueError(f"snapshot exceeds {MAX_SNAPSHOT_BYTES} byte limit")
 
-    # <~>
-    # Registers and notifies connected SSE browser tabs whenever the file watcher
-    # detects a saved source file change.
-    # <~>
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid snapshot JSON: {exc}") from exc
+
+        if not isinstance(parsed, dict) or "bodyHtml" not in parsed:
+            raise ValueError('snapshot JSON must be an object containing "bodyHtml"')
+
+        with self.write_lock:
+            self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.snapshot_path.with_name(self.snapshot_path.name + ".tmp")
+            tmp_path.write_bytes(raw_bytes)
+            # Atomic rename prevents the WASM plugin from reading a partial snapshot.
+            os.replace(tmp_path, self.snapshot_path)
+            self.last_capture_count += 1
+            url = parsed.get("url", "")
+            print(
+                f"[div-inspector-bridge] capture #{self.last_capture_count}: "
+                f"{len(raw_bytes)} bytes ({url})",
+                flush=True,
+            )
+
     def broadcast_reload(self, changed_path: str) -> None:
-        # acquire self.clients_lock and iterate a shallow copy of self.sse_clients
-        for client_queue in list(self.sse_clients):
-            # push "reload" payload non-blocking; if queue is full, drop message rather than stalling watcher
-            pass
+        with self.clients_lock:
+            clients = list(self.sse_clients)
+        for client_queue in clients:
+            try:
+                client_queue.put_nowait(changed_path)
+            except queue.Full:
+                pass
 
 
 class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
     state: BridgeState
 
-    # <~>
-    # Routes internal bridge endpoints (/events, /snapshot) and transparently
-    # reverse-proxies all other HTTP requests to the target dev server, injecting
-    # INJECTED_CLIENT_SCRIPT before </body> on text/html responses.
-    # <~>
     def do_GET(self) -> None:
-        # if self.path equals EVENTS_ENDPOINT
-        # delegate to self.handle_sse_stream() and return
-        # delegate to self.proxy_request("GET")
-        pass
+        if self.path == EVENTS_ENDPOINT:
+            self.handle_sse_stream()
+            return
+        self.proxy_request("GET")
 
     def do_POST(self) -> None:
-        # if self.path equals SNAPSHOT_ENDPOINT
-        # delegate to self.handle_snapshot_post() and return
-        # delegate to self.proxy_request("POST")
-        pass
+        if self.path == SNAPSHOT_ENDPOINT:
+            self.handle_snapshot_post()
+            return
+        self.proxy_request("POST")
 
     def do_PUT(self) -> None:
-        # delegate to self.proxy_request("PUT")
-        pass
+        self.proxy_request("PUT")
 
     def do_DELETE(self) -> None:
-        # delegate to self.proxy_request("DELETE")
-        pass
+        self.proxy_request("DELETE")
 
     def do_HEAD(self) -> None:
-        # delegate to self.proxy_request("HEAD")
-        pass
+        self.proxy_request("HEAD")
 
     def do_OPTIONS(self) -> None:
-        # delegate to self.proxy_request("OPTIONS")
-        pass
+        self.proxy_request("OPTIONS")
 
     def handle_snapshot_post(self) -> None:
-        # read Content-Length header; if missing or > MAX_SNAPSHOT_BYTES, respond 413 and return
-        # read exact request body bytes from self.rfile
-        # call self.state.write_snapshot(body)
-        # if ValueError -> respond 400 with error text
-        # else -> respond 204 No Content
-        pass
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            self._send_text(413, "Missing Content-Length header")
+            return
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            self._send_text(400, "Invalid Content-Length header")
+            return
+        if content_length < 0 or content_length > MAX_SNAPSHOT_BYTES:
+            self._send_text(413, f"Snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes")
+            return
+
+        body = self.rfile.read(content_length)
+        try:
+            self.state.write_snapshot(body)
+        except ValueError as exc:
+            self._send_text(400, str(exc))
+            return
+
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def handle_sse_stream(self) -> None:
-        # send 200 OK with Content-Type: text/event-stream, Cache-Control: no-cache, Connection: keep-alive
-        # register a bounded queue (maxsize 8) in self.state.sse_clients under clients_lock
-        # loop waiting on queue with 15s timeout
-        # if reload message arrives -> write "event: reload\ndata: 1\n\n" and flush
-        # if timeout -> write ": keepalive\n\n" and flush
-        # on BrokenPipeError or ConnectionResetError -> break loop
-        # remove queue from self.state.sse_clients in finally block
-        pass
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+
+        client_queue: queue.Queue[str] = queue.Queue(maxsize=8)
+        with self.state.clients_lock:
+            self.state.sse_clients.append(client_queue)
+
+        try:
+            while True:
+                try:
+                    client_queue.get(timeout=15.0)
+                    self.wfile.write(b"event: reload\ndata: 1\n\n")
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with self.state.clients_lock:
+                if client_queue in self.state.sse_clients:
+                    self.state.sse_clients.remove(client_queue)
 
     def proxy_request(self, method: str) -> None:
-        # build upstream URL by concatenating self.state.target_url + self.path
-        # read request body if Content-Length header is present
-        # forward request headers except hop-by-hop headers (Host, Connection, Accept-Encoding so upstream sends uncompressed HTML)
-        # issue urllib.request.urlopen with 10 second timeout; capture HTTPError responses so 4xx/5xx pass through verbatim
-        # if upstream is unreachable (URLError) -> respond 502 with plain-text hint showing target_url and return
+        upstream_url = f"{self.state.target_url}{self.path}"
 
-        # <~> Injects the live observer script into HTML pages before forwarding the response. <~>
-        # inspect upstream Content-Type header
-        # if Content-Type starts with "text/html" and method is not "HEAD"
-        # decode body as UTF-8 (errors="replace")
-        # insert INJECTED_CLIENT_SCRIPT right before the last case-insensitive "</body>" (or append at end if absent)
-        # re-encode body as UTF-8 and update Content-Length header
-        # send upstream status code, filtered response headers (excluding Transfer-Encoding, Content-Encoding, Content-Length), explicit Content-Length, and body
-        pass
+        req_body: bytes | None = None
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is not None:
+            try:
+                content_length = int(raw_len)
+            except ValueError:
+                content_length = 0
+            if content_length > 0:
+                req_body = self.rfile.read(content_length)
+
+        # Strip Accept-Encoding so upstream sends uncompressed HTML for script injection.
+        skip_req_headers = {"host", "connection", "accept-encoding"}
+        forward_headers = {
+            key: value
+            for key, value in self.headers.items()
+            if key.lower() not in skip_req_headers
+        }
+
+        request = urllib.request.Request(
+            upstream_url,
+            data=req_body,
+            headers=forward_headers,
+            method=method,
+        )
+
+        status: int
+        resp_headers: list[tuple[str, str]]
+        resp_body: bytes
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                status = response.status
+                resp_headers = list(response.getheaders())
+                resp_body = b"" if method == "HEAD" else response.read()
+        except urllib.error.HTTPError as err:
+            status = err.code
+            resp_headers = list(err.headers.items()) if err.headers else []
+            resp_body = b"" if method == "HEAD" else err.read()
+        except urllib.error.URLError as err:
+            self._send_text(
+                502,
+                f"Upstream unreachable at {self.state.target_url}: {err.reason}\n",
+            )
+            return
+
+        content_type = ""
+        for key, value in resp_headers:
+            if key.lower() == "content-type":
+                content_type = value
+                break
+
+        if content_type.lower().startswith("text/html") and method != "HEAD":
+            html_text = resp_body.decode("utf-8", errors="replace")
+            matches = list(_BODY_CLOSE_RE.finditer(html_text))
+            if matches:
+                insert_at = matches[-1].start()
+                html_text = (
+                    html_text[:insert_at]
+                    + INJECTED_CLIENT_SCRIPT
+                    + html_text[insert_at:]
+                )
+            else:
+                html_text = html_text + INJECTED_CLIENT_SCRIPT
+            resp_body = html_text.encode("utf-8")
+
+        skip_resp_headers = {
+            "transfer-encoding",
+            "content-encoding",
+            "content-length",
+        }
+        self.send_response(status)
+        for key, value in resp_headers:
+            if key.lower() not in skip_resp_headers:
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(resp_body)))
+        self.end_headers()
+        if method != "HEAD" and resp_body:
+            self.wfile.write(resp_body)
+
+    def _send_text(self, status: int, message: str) -> None:
+        encoded = message.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
 
     def log_message(self, format: str, *args) -> None:
-        # suppress noisy per-asset access logs unless verbose mode is enabled
-        pass
+        return
 
 
 class ThreadingBridgeServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -199,41 +434,110 @@ class ThreadingBridgeServer(socketserver.ThreadingMixIn, http.server.HTTPServer)
     allow_reuse_address = True
 
 
-# <~>
-# Polls watch_dir every 400ms for mtime changes on web source files and triggers
-# browser reload via SSE so saved JS/HTML/CSS edits automatically re-capture live DOM.
-# <~>
+def _scan_watch_mtimes(watch_dir: Path) -> dict[str, int]:
+    snapshot: dict[str, int] = {}
+    for root, dirs, files in os.walk(watch_dir):
+        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+        root_path = Path(root)
+        for filename in files:
+            file_path = root_path / filename
+            if file_path.suffix.lower() not in WATCH_EXTENSIONS:
+                continue
+            try:
+                mtime_ns = file_path.stat().st_mtime_ns
+            except OSError:
+                continue
+            rel_path = str(file_path.relative_to(watch_dir))
+            snapshot[rel_path] = mtime_ns
+    return snapshot
+
+
 def run_file_watcher(state: BridgeState, stop_event: threading.Event) -> None:
-    # if state.watch_dir is None -> return immediately
-    # build initial mtime snapshot dict mapping relative path -> mtime_ns (skipping IGNORE_DIRS and non-WATCH_EXTENSIONS)
+    if state.watch_dir is None:
+        return
+
+    previous = _scan_watch_mtimes(state.watch_dir)
     while not stop_event.is_set():
-        # sleep 0.4 seconds via stop_event.wait(0.4)
-        # walk state.watch_dir pruning IGNORE_DIRS in place
-        # compare current mtime_ns against previous snapshot for files matching WATCH_EXTENSIONS
-        # if any file changed or was added
-        # update snapshot dict and call state.broadcast_reload(changed_path) once per poll cycle
-        pass
+        if stop_event.wait(0.4):
+            break
+        current = _scan_watch_mtimes(state.watch_dir)
+        changed_path: str | None = None
+        for rel_path, mtime_ns in current.items():
+            if previous.get(rel_path) != mtime_ns:
+                changed_path = rel_path
+                break
+        if changed_path is not None:
+            previous = current
+            state.broadcast_reload(changed_path)
 
 
 def parse_args() -> argparse.Namespace:
-    # configure argparse with:
-    #   --target (default "http://127.0.0.1:8765")
-    #   --host (default "127.0.0.1")
-    #   --port (type int, default 8766)
-    #   --out (default ".openidea/div-inspector.snapshot.json")
-    #   --watch (optional directory path to watch for live reload, e.g. "web")
-    # return parsed namespace
-    pass
+    parser = argparse.ArgumentParser(
+        description="Reverse-proxy and live DOM snapshot bridge for OpenIDEA Div Inspector."
+    )
+    parser.add_argument(
+        "--target",
+        default="http://127.0.0.1:8765",
+        help="Target local dev server URL (default: http://127.0.0.1:8765)",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bridge listen host (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8766,
+        help="Bridge listen port (default: 8766)",
+    )
+    parser.add_argument(
+        "--out",
+        default=".openidea/div-inspector.snapshot.json",
+        help="Output snapshot JSON path (default: .openidea/div-inspector.snapshot.json)",
+    )
+    parser.add_argument(
+        "--watch",
+        default=None,
+        help="Optional directory path to watch for live reload (e.g. web)",
+    )
+    return parser.parse_args()
 
 
 def main() -> int:
-    # parse CLI arguments via parse_args()
-    # resolve snapshot_path and optional watch_dir to absolute Paths
-    # construct BridgeState and bind it to BridgeProxyHandler.state
-    # create ThreadingBridgeServer((args.host, args.port), BridgeProxyHandler)
-    # start daemon watcher thread running run_file_watcher if watch_dir is set
-    # print startup banner showing proxy URL ("http://<host>:<port>"), target URL, snapshot path, and watch dir
-    # serve_forever() until KeyboardInterrupt, then signal stop_event and shut down cleanly
+    args = parse_args()
+    snapshot_path = Path(args.out).resolve()
+    watch_dir = Path(args.watch).resolve() if args.watch else None
+
+    state = BridgeState(args.target, snapshot_path, watch_dir)
+    BridgeProxyHandler.state = state
+
+    server = ThreadingBridgeServer((args.host, args.port), BridgeProxyHandler)
+    stop_event = threading.Event()
+    if watch_dir is not None:
+        watcher = threading.Thread(
+            target=run_file_watcher,
+            args=(state, stop_event),
+            daemon=True,
+        )
+        watcher.start()
+
+    print(
+        f"[div-inspector-bridge] proxy=http://{args.host}:{args.port} "
+        f"target={state.target_url} out={snapshot_path} "
+        f"watch={watch_dir if watch_dir is not None else 'disabled'}",
+        flush=True,
+    )
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_event.set()
+        server.shutdown()
+        server.server_close()
+
     return 0
 
 

@@ -278,14 +278,13 @@ pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
 
     let mut nodes = Vec::with_capacity(spans.len());
     for span in spans {
-        // <~> Populates a clean CSS selector on each tree node so live full-page mode can query the matching element. <~>
-        // compute primary selector from build_selector_candidates(span).into_iter().next()
+        let selector = build_selector_candidates(span).into_iter().next();
         nodes.push(TreeNode {
             id: span.id,
             parent_id: span.parent_id,
             label: format_tag_label(span),
             tag: span.tag.clone(),
-            selector: None,
+            selector,
             line: span.open_line,
             col: span.open_col,
             has_children: parent_ids.contains(&span.id),
@@ -294,26 +293,76 @@ pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
     nodes
 }
 
-// <~>
-// Builds ordered CSS selector candidates from an ElementSpan (most specific to
-// broadest) while stripping dynamic template expressions like {expr} or ${expr}
-// so live DOM querySelectorAll calls succeed against hydrated pages.
-// <~>
 pub(crate) fn build_selector_candidates(span: &ElementSpan) -> Vec<String> {
-    // initialize candidates vec
-    // sanitize span.tag (skip if empty or contains template braces)
-    // sanitize span.id_attr (keep only static identifier characters [A-Za-z0-9_-]; reject if it contains '{' or '$' or whitespace)
-    // split span.class_attr on whitespace and filter out dynamic tokens containing '{', '}', '$', '?', ':', or quotes
-    // if static id exists
-    // push "#<id>" first (exact match in live DOM)
-    // if static classes exist
-    // push "<tag>.<class1>.<class2>..." (all static classes together)
-    // push ".<class1>.<class2>..." (class-only fallback in case JS renders a different wrapper tag)
-    // if more than 1 static class exists, also push "<tag>.<class1>" (primary class fallback when modifier classes like .active are conditional)
-    // if candidates is still empty and tag is a non-generic semantic/form tag (or any valid tag as last resort)
-    // push "<tag>"
-    // return deduplicated candidates vec
-    Vec::new()
+    let mut candidates: Vec<String> = Vec::new();
+    let mut push_unique = |sel: String| {
+        if !sel.is_empty() && !candidates.contains(&sel) {
+            candidates.push(sel);
+        }
+    };
+
+    let tag = span.tag.trim();
+    let valid_tag = !tag.is_empty()
+        && !tag.contains('{')
+        && !tag.contains('}')
+        && !tag.contains('$')
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+
+    let static_id = span.id_attr.as_deref().map(str::trim).filter(|id| {
+        !id.is_empty()
+            && !id.contains('{')
+            && !id.contains('}')
+            && !id.contains('$')
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    });
+
+    let static_classes: Vec<&str> = span
+        .class_attr
+        .as_deref()
+        .map(|raw| {
+            raw.split_whitespace()
+                .filter(|tok| {
+                    !tok.is_empty()
+                        && !tok.contains('{')
+                        && !tok.contains('}')
+                        && !tok.contains('$')
+                        && !tok.contains('?')
+                        && !tok.contains(':')
+                        && !tok.contains('"')
+                        && !tok.contains('\'')
+                        && tok
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if let Some(id) = static_id {
+        push_unique(format!("#{id}"));
+    }
+
+    if !static_classes.is_empty() {
+        let class_chain = format!(".{}", static_classes.join("."));
+        if valid_tag {
+            push_unique(format!("{tag}{class_chain}"));
+        }
+        push_unique(class_chain);
+        if static_classes.len() > 1 && valid_tag {
+            push_unique(format!("{tag}.{}", static_classes[0]));
+        }
+    }
+
+    drop(push_unique);
+    if candidates.is_empty() && valid_tag {
+        candidates.push(tag.to_string());
+    }
+
+    candidates
 }
 
 pub(crate) fn parse_html_fragment_at_offset(

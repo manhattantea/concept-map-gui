@@ -410,19 +410,81 @@
       background: #ffffff;
     }
 
-    /* <~>
-     * Full-page live camera container and status/match controls.
-     * In live mode, #stage becomes a non-scrolling viewport canvas where #camera-viewport
-     * holds the virtual desktop page (e.g. 1280x800) and moves via GPU translate/scale.
-     * <~> */
-    /* .stage.live-camera { overflow: hidden; background: #14141a; cursor: grab; } */
-    /* .stage.live-camera.panning { cursor: grabbing; } */
-    /* .camera-viewport { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45); } */
-    /* .camera-viewport.animating { transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); } */
-    /* .live-pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 999px; font-size: 10px; font-family: ui-monospace, monospace; background: rgba(148, 163, 184, 0.14); color: var(--openidea-fg-muted, #cbd5e1); white-space: nowrap; } */
-    /* .live-pill.connected { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); } */
-    /* .match-stepper { display: inline-flex; align-items: center; gap: 2px; } */
-    /* .match-stepper.hidden { display: none; } */
+    .stage.live-camera {
+      overflow: hidden;
+      background: #14141a;
+      cursor: grab;
+    }
+
+    .stage.live-camera.panning {
+      cursor: grabbing;
+    }
+
+    .camera-viewport {
+      position: relative;
+      width: 100%;
+      min-height: 100%;
+    }
+
+    .stage.live-camera .camera-viewport {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+      background: #ffffff;
+    }
+
+    .camera-viewport.animating {
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--openidea-fg-muted, #cbd5e1);
+      white-space: nowrap;
+    }
+
+    .live-pill.connected {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .live-pill.connected::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #34d399;
+    }
+
+    .match-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      color: var(--openidea-fg-muted, #cbd5e1);
+    }
+
+    .match-stepper button {
+      height: 22px;
+      padding: 0 5px;
+    }
+
+    .match-stepper.hidden {
+      display: none;
+    }
 
     .stage.isolate {
       background-color: #18181f;
@@ -508,13 +570,16 @@
           <input id="toggle-auto" type="checkbox" checked />
           Auto
         </label>
-        <!-- <~> Live snapshot indicator, multi-match stepper, and Focus/Fit/Isolate camera toggle in the top header bar. <~> -->
-        <!-- span#live-pill.live-pill showing "Live: <host>" (green dot) when liveMode is true, or "Static" otherwise -->
-        <!-- div#match-stepper.match-stepper.hidden with buttons "<" (#btn-match-prev), span#match-count ("1 / N"), and ">" (#btn-match-next) -->
+        <span id="live-pill" class="live-pill">Static</span>
+        <div id="match-stepper" class="match-stepper hidden">
+          <button id="btn-match-prev" type="button" title="Previous matching element">&lt;</button>
+          <span id="match-count">1 / 1</span>
+          <button id="btn-match-next" type="button" title="Next matching element">&gt;</button>
+        </div>
         <span id="size-pill" class="size-pill"></span>
         <div class="segmented" role="group" aria-label="Preview mode">
-          <!-- add button#btn-fit ("Fit") between Highlight/Focus and Isolate so users can switch between Focus (camera zoom to element), Fit (full page overview), and Isolate (dim non-ancestors) -->
           <button id="btn-highlight" type="button" class="active">Highlight</button>
+          <button id="btn-fit" type="button">Fit</button>
           <button id="btn-isolate" type="button">Isolate</button>
         </div>
       </div>
@@ -532,7 +597,6 @@
       </aside>
       <div id="splitter" class="splitter" role="separator" aria-label="Resize element tree"></div>
       <main id="stage" class="stage">
-        <!-- <~> Wraps #stage-host inside #camera-viewport so live full-page mode can pan and zoom smoothly without rebuilding ShadowRoot. <~> -->
         <div id="camera-viewport" class="camera-viewport">
           <div id="stage-host"></div>
         </div>
@@ -547,12 +611,19 @@
   <script>
     (function () {
       const breadcrumbsEl = document.getElementById("breadcrumbs");
+      const livePillEl = document.getElementById("live-pill");
+      const matchStepperEl = document.getElementById("match-stepper");
+      const btnMatchPrev = document.getElementById("btn-match-prev");
+      const matchCountEl = document.getElementById("match-count");
+      const btnMatchNext = document.getElementById("btn-match-next");
       const sizePillEl = document.getElementById("size-pill");
       const btnRefresh = document.getElementById("btn-refresh");
       const autoToggle = document.getElementById("toggle-auto");
       const btnHighlight = document.getElementById("btn-highlight");
+      const btnFit = document.getElementById("btn-fit");
       const btnIsolate = document.getElementById("btn-isolate");
       const stageEl = document.getElementById("stage");
+      const cameraViewportEl = document.getElementById("camera-viewport");
       const stageHostEl = document.getElementById("stage-host");
       const dimLayerEl = document.getElementById("dim-layer");
       const activeBadgeEl = document.getElementById("active-badge");
@@ -591,6 +662,8 @@
       let renderedHtmlKey = null;
       let renderedCssKey = null;
       let renderedIsolateKey = null;
+      let renderedBodyClassKey = null;
+      let renderedLiveModeKey = null;
       let renderedLiveCssOverride = "";
       let liveMode = false;
       let cameraMode = "focus"; // "focus" | "fit"
@@ -598,6 +671,7 @@
       let matchedElements = [];
       let matchedIndex = 0;
       let appliedHostAttrNames = [];
+      let suppressNextClick = false;
       // Suppresses stale same-line caret echo for 500ms after a tree click.
       let pendingTreeSelect = null;
       let treeSizePx = 240;
@@ -1018,20 +1092,25 @@
 
         const chain = getAncestorChain(selectedId);
         renderBreadcrumbs(chain.labels, chain.ids);
-        // <~>
-        // In live full-page mode, resolves the clicked tree node's CSS selector against the
-        // hydrated ShadowRoot DOM and moves the camera focal point onto the matched element.
-        // <~>
-        // if liveMode is true
-            // derive selectors from treeById.get(selectedId).selector (fallback to currentSnapshot.focusSelectors)
-            // call applyLiveSelectorFocus(selectors, Boolean(currentSnapshot && currentSnapshot.isolateMode), Boolean(scrollPreview))
-        // else
-            // keep existing applyActiveSelectionToShadow(selectedId, isolated, scrollPreview) call
-        applyActiveSelectionToShadow(
-          selectedId,
-          Boolean(currentSnapshot && currentSnapshot.isolateMode),
-          Boolean(scrollPreview)
-        );
+        const isolated = Boolean(currentSnapshot && currentSnapshot.isolateMode);
+        if (liveMode) {
+          const node = hasNode ? treeById.get(selectedId) : null;
+          const selectors = [];
+          if (node && node.selector) {
+            selectors.push(node.selector);
+          }
+          if (currentSnapshot && Array.isArray(currentSnapshot.focusSelectors)) {
+            for (let i = 0; i < currentSnapshot.focusSelectors.length; i += 1) {
+              const sel = currentSnapshot.focusSelectors[i];
+              if (sel && selectors.indexOf(sel) === -1) {
+                selectors.push(sel);
+              }
+            }
+          }
+          applyLiveSelectorFocus(selectors, isolated, Boolean(scrollPreview));
+        } else {
+          applyActiveSelectionToShadow(selectedId, isolated, Boolean(scrollPreview));
+        }
 
         const ancestorsExpanded = selectedId !== null ? expandAncestorsOf(selectedId) : false;
         if (ancestorsExpanded) {
@@ -1119,7 +1198,8 @@
 
       function setModeButtons(isolateMode) {
         const isolated = Boolean(isolateMode);
-        btnHighlight.classList.toggle("active", !isolated);
+        btnHighlight.classList.toggle("active", !isolated && cameraMode === "focus");
+        btnFit.classList.toggle("active", !isolated && cameraMode === "fit");
         btnIsolate.classList.toggle("active", isolated);
         stageEl.classList.toggle("isolate", isolated);
       }
@@ -1147,7 +1227,9 @@
 
         const rect = activeEl.getBoundingClientRect();
         const stageRect = stageEl.getBoundingClientRect();
-        sizePillEl.textContent = Math.round(rect.width) + " × " + Math.round(rect.height) + " px";
+        const scale = liveMode && cameraState.scale > 0 ? cameraState.scale : 1;
+        sizePillEl.textContent =
+          Math.round(rect.width / scale) + " × " + Math.round(rect.height / scale) + " px";
 
         const relTop = rect.top - stageRect.top + stageEl.scrollTop;
         const relLeft = rect.left - stageRect.left + stageEl.scrollLeft;
@@ -1194,7 +1276,9 @@
           cur = cur.parentElement;
         }
 
-        const allAnnotated = root.querySelectorAll("[data-oi-id]");
+        const allAnnotated = liveMode
+          ? root.querySelectorAll(".oi-preview-body *")
+          : root.querySelectorAll("[data-oi-id]");
         allAnnotated.forEach(function (el) {
           if (!keep.has(el) && !targetEl.contains(el)) {
             el.setAttribute("data-oi-isolated-dim", "true");
@@ -1202,110 +1286,276 @@
         });
       }
 
-      // <~>
-      // Syncs <html> attributes from the live snapshot (such as data-theme="dark") onto
-      // #stage-host so :host([data-theme="dark"]) CSS rules match inside the ShadowRoot.
-      // <~>
       function applyHtmlAttrsToHost(attrs) {
-        // remove any previously applied attribute names in appliedHostAttrNames from stageHostEl
-        // reset appliedHostAttrNames to []
-        // for each [name, value] pair in attrs
-            // skip unsafe or reserved attribute names ("id", "style", "class", or starting with "on")
-            // call stageHostEl.setAttribute(name, String(value)) and record name in appliedHostAttrNames
+        for (let i = 0; i < appliedHostAttrNames.length; i += 1) {
+          stageHostEl.removeAttribute(appliedHostAttrNames[i]);
+        }
+        appliedHostAttrNames = [];
+        if (!Array.isArray(attrs)) {
+          return;
+        }
+        for (let i = 0; i < attrs.length; i += 1) {
+          const pair = attrs[i];
+          if (!Array.isArray(pair) || pair.length < 2) {
+            continue;
+          }
+          const name = String(pair[0] || "").trim();
+          const lower = name.toLowerCase();
+          if (
+            !name ||
+            lower === "id" ||
+            lower === "style" ||
+            lower === "class" ||
+            lower.startsWith("on")
+          ) {
+            continue;
+          }
+          try {
+            stageHostEl.setAttribute(name, String(pair[1]));
+            appliedHostAttrNames.push(name);
+          } catch (_err) {}
+        }
       }
 
-      // <~>
-      // Resolves prioritized CSS selectors against the hydrated ShadowRoot DOM, highlights
-      // the active match, updates the 1/N stepper, and smoothly pans/zooms the camera onto it.
-      // <~>
+      function updateMatchStepperUi() {
+        if (matchedElements.length > 1) {
+          matchCountEl.textContent = (matchedIndex + 1) + " / " + matchedElements.length;
+          matchStepperEl.classList.remove("hidden");
+        } else {
+          matchStepperEl.classList.add("hidden");
+        }
+      }
+
       function applyLiveSelectorFocus(selectors, isolated, animateCamera) {
-        // clear previous data-oi-active and data-oi-isolated-dim attributes inside shadowRoot
-        // reset matchedElements = [] and matchedIndex = 0
-        // iterate selectors in priority order until shadowRoot.querySelectorAll(sel) returns >= 1 element
-            // wrap querySelectorAll in try/catch to ignore malformed selectors safely
-            // filter out zero-size hidden elements only if at least one visible element exists in the match set
-        // update #match-stepper visibility and text ("1 / N" when matchedElements.length > 1, hidden otherwise)
-        // set activeEl = matchedElements[0] or null
-        // if activeEl exists
-            // set data-oi-active="true" on activeEl
-            // if isolated -> call applyIsolateDimming(shadowRoot, activeEl)
-            // if cameraMode is "fit" -> call fitCameraToViewport(animateCamera)
-            // else -> call focusCameraOnElement(activeEl, animateCamera)
-        // else
-            // call fitCameraToViewport(animateCamera) so the full live page remains visible
-        // schedule updateOverlayGeometry on requestAnimationFrame (and again on camera transitionend)
+        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
+          el.removeAttribute("data-oi-active");
+        });
+        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
+          el.removeAttribute("data-oi-isolated-dim");
+        });
+
+        matchedElements = [];
+        matchedIndex = 0;
+
+        if (Array.isArray(selectors)) {
+          for (let i = 0; i < selectors.length; i += 1) {
+            const sel = selectors[i];
+            if (!sel || typeof sel !== "string") {
+              continue;
+            }
+            let found = [];
+            try {
+              found = Array.from(shadowRoot.querySelectorAll(sel));
+            } catch (_err) {
+              continue;
+            }
+            if (found.length === 0) {
+              continue;
+            }
+            const visible = found.filter(function (el) {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            });
+            matchedElements = visible.length > 0 ? visible : found;
+            break;
+          }
+        }
+
+        updateMatchStepperUi();
+        activeEl = matchedElements.length > 0 ? matchedElements[0] : null;
+
+        if (activeEl) {
+          activeEl.setAttribute("data-oi-active", "true");
+          if (isolated) {
+            applyIsolateDimming(shadowRoot, activeEl);
+          }
+          if (cameraMode === "fit") {
+            fitCameraToViewport(animateCamera);
+          } else {
+            focusCameraOnElement(activeEl, animateCamera);
+          }
+        } else {
+          fitCameraToViewport(animateCamera);
+        }
+
+        requestAnimationFrame(updateOverlayGeometry);
       }
 
-      // <~>
-      // Computes a camera transform (x, y, scale) that frames targetEl centered inside #stage
-      // with 36px breathing room, clamped to [0.35x .. 1.6x] so large panes fit and small buttons stay legible.
-      // <~>
       function focusCameraOnElement(targetEl, animate) {
-        // read stageRect = stageEl.getBoundingClientRect() and viewport size (currentSnapshot.viewportWidth x viewportHeight)
-        // compute targetEl's unscaled layout rect relative to #camera-viewport by dividing getBoundingClientRect delta by current cameraState.scale
-        // compute ideal scale to fit (elWidth + 72) x (elHeight + 72) inside stageRect, clamped to [0.35, 1.6]
-        // if element is smaller than 60% of stage width and height at 1.0x -> prefer scale = Math.min(1.15, idealScale) so text stays crisp
-        // compute tx = (stageRect.width - elWidth * scale) / 2 - elLeft * scale
-        // compute ty = (stageRect.height - elHeight * scale) / 2 - elTop * scale
-        // call setCameraTransform(tx, ty, scale, animate)
+        if (!targetEl || !targetEl.isConnected) {
+          return;
+        }
+        const stageRect = stageEl.getBoundingClientRect();
+        if (stageRect.width <= 0 || stageRect.height <= 0) {
+          return;
+        }
+        const curScale = cameraState.scale > 0 ? cameraState.scale : 1;
+        const vpRect = cameraViewportEl.getBoundingClientRect();
+        const elRect = targetEl.getBoundingClientRect();
+        const elLeft = (elRect.left - vpRect.left) / curScale;
+        const elTop = (elRect.top - vpRect.top) / curScale;
+        const elWidth = Math.max(1, elRect.width / curScale);
+        const elHeight = Math.max(1, elRect.height / curScale);
+
+        const rawIdeal = Math.min(
+          stageRect.width / (elWidth + 72),
+          stageRect.height / (elHeight + 72)
+        );
+        let scale = Math.max(0.35, Math.min(1.6, rawIdeal));
+        if (elWidth < stageRect.width * 0.6 && elHeight < stageRect.height * 0.6) {
+          scale = Math.min(1.15, scale);
+        }
+
+        const tx = (stageRect.width - elWidth * scale) / 2 - elLeft * scale;
+        const ty = (stageRect.height - elHeight * scale) / 2 - elTop * scale;
+        setCameraTransform(tx, ty, scale, animate);
       }
 
-      // <~>
-      // Scales and centers the entire virtual desktop page (viewportWidth x viewportHeight)
-      // inside #stage for a full-page overview with the active element highlighted in place.
-      // <~>
       function fitCameraToViewport(animate) {
-        // read stageRect = stageEl.getBoundingClientRect()
-        // compute scale = Math.min((stageRect.width - 16) / vw, (stageRect.height - 16) / vh), clamped to [0.15, 1.2]
-        // center horizontally: tx = Math.max(8, (stageRect.width - vw * scale) / 2)
-        // align near top with small margin: ty = Math.max(8, (stageRect.height - vh * scale) / 2)
-        // call setCameraTransform(tx, ty, scale, animate)
+        const stageRect = stageEl.getBoundingClientRect();
+        if (stageRect.width <= 0 || stageRect.height <= 0) {
+          return;
+        }
+        const vw = Math.max(1, (currentSnapshot && currentSnapshot.viewportWidth) || 1280);
+        const vh = Math.max(1, (currentSnapshot && currentSnapshot.viewportHeight) || 800);
+        const rawScale = Math.min((stageRect.width - 16) / vw, (stageRect.height - 16) / vh);
+        const scale = Math.max(0.15, Math.min(1.2, rawScale));
+        const tx = Math.max(8, (stageRect.width - vw * scale) / 2);
+        const ty = Math.max(8, (stageRect.height - vh * scale) / 2);
+        setCameraTransform(tx, ty, scale, animate);
       }
 
       function setCameraTransform(x, y, scale, animate) {
-        // update cameraState = { x, y, scale }
-        // toggle "animating" class on cameraViewportEl based on animate flag
-        // set cameraViewportEl.style.transform = "translate(" + x + "px, " + y + "px) scale(" + scale + ")"
-        // schedule updateOverlayGeometry on requestAnimationFrame
+        cameraState = { x: x, y: y, scale: scale };
+        cameraViewportEl.classList.toggle("animating", Boolean(animate));
+        cameraViewportEl.style.transform =
+          "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
+        requestAnimationFrame(updateOverlayGeometry);
       }
 
       function cycleMatch(delta) {
-        // if matchedElements.length <= 1 -> return
-        // advance matchedIndex = (matchedIndex + delta + matchedElements.length) % matchedElements.length
-        // clear old data-oi-active, mark matchedElements[matchedIndex] as activeEl, update #match-count text
-        // if cameraMode is "focus" -> call focusCameraOnElement(activeEl, true)
-        // schedule updateOverlayGeometry
+        if (matchedElements.length <= 1) {
+          return;
+        }
+        matchedIndex = (matchedIndex + delta + matchedElements.length) % matchedElements.length;
+        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
+          el.removeAttribute("data-oi-active");
+        });
+        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
+          el.removeAttribute("data-oi-isolated-dim");
+        });
+        activeEl = matchedElements[matchedIndex];
+        if (activeEl) {
+          activeEl.setAttribute("data-oi-active", "true");
+          if (currentSnapshot && currentSnapshot.isolateMode) {
+            applyIsolateDimming(shadowRoot, activeEl);
+          }
+          if (cameraMode === "focus") {
+            focusCameraOnElement(activeEl, true);
+          }
+        }
+        updateMatchStepperUi();
+        requestAnimationFrame(updateOverlayGeometry);
+      }
+
+      function formatLiveHost(url) {
+        if (!url) {
+          return "Live";
+        }
+        try {
+          const parsed = new URL(url);
+          return "Live: " + parsed.host;
+        } catch (_err) {
+          return "Live";
+        }
       }
 
       function renderShadowPreview(snapshot, targetId) {
-        // <~>
-        // Supports two rendering paths:
-        // 1. Live full-page mode: sets #camera-viewport to viewportWidth x viewportHeight,
-        //    applies htmlAttrs onto #stage-host, updates <style data-oi-live-css> in place
-        //    on CSS edits without rebuilding DOM, and focuses the camera via focusSelectors.
-        // 2. Static fallback mode: keeps existing per-file ShadowRoot preview unchanged.
-        // <~>
-        // update liveMode = Boolean(snapshot.liveMode) and toggle "live-camera" class on stageEl
-        // update #live-pill text ("Live: <host>" with .connected class when liveMode, else "Static")
-        // if liveMode is true
-            // size cameraViewportEl to snapshot.viewportWidth + "px" by snapshot.viewportHeight + "px"
-            // call applyHtmlAttrsToHost(snapshot.htmlAttrs || [])
-            // build/reuse ShadowRoot DOM when rawHtml, rawCss, bodyClass, or isolated changes (preserve <style data-oi-live-css> element)
-            // if snapshot.liveCssOverride !== renderedLiveCssOverride -> update <style data-oi-live-css>.textContent = scopeCssForShadow(snapshot.liveCssOverride) in place without rebuilding DOM
-            // call applyLiveSelectorFocus(snapshot.focusSelectors || [], isolated, true) and return
-        // else
-            // clear cameraViewportEl inline width/height/transform and reset stageHostEl htmlAttrs so static mode behaves identically to before
-
-        const prevScrollTop = stageEl.scrollTop;
-        const prevScrollLeft = stageEl.scrollLeft;
         const isolated = Boolean(snapshot.isolateMode);
         const rawHtml = snapshot.annotatedHtml || "";
         const rawCss = snapshot.inlineCss || "";
+        const bodyClass = snapshot.bodyClass ? String(snapshot.bodyClass).trim() : "";
+        const liveCssOverride = snapshot.liveCssOverride || "";
+
+        liveMode = Boolean(snapshot.liveMode);
+        stageEl.classList.toggle("live-camera", liveMode);
+        livePillEl.classList.toggle("connected", liveMode);
+        livePillEl.textContent = liveMode ? formatLiveHost(snapshot.liveUrl) : "Static";
+
+        if (liveMode) {
+          const vw = snapshot.viewportWidth || 1280;
+          const vh = snapshot.viewportHeight || 800;
+          cameraViewportEl.style.width = vw + "px";
+          cameraViewportEl.style.height = vh + "px";
+          applyHtmlAttrsToHost(snapshot.htmlAttrs || []);
+
+          const needsDomRebuild =
+            rawHtml !== renderedHtmlKey ||
+            rawCss !== renderedCssKey ||
+            isolated !== renderedIsolateKey ||
+            bodyClass !== renderedBodyClassKey ||
+            renderedLiveModeKey !== true;
+
+          if (needsDomRebuild) {
+            const inspectorCss = [
+              ".oi-preview-body { display: block; min-height: 100%; position: relative;" +
+                (isolated ? " background: transparent !important;" : "") +
+                " }",
+              "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }",
+              isolated ? "[data-oi-isolated-dim='true'] { opacity: 0.06 !important; }" : ""
+            ].join("\n");
+
+            const scopedCss = scopeCssForShadow(rawCss);
+            const scopedOverride = scopeCssForShadow(liveCssOverride);
+            const safeHtml = sanitizePreviewHtml(rawHtml);
+            const bodyClassAttr = bodyClass
+              ? "oi-preview-body " + bodyClass.replace(/"/g, "&quot;")
+              : "oi-preview-body";
+
+            shadowRoot.innerHTML =
+              "<style>" + scopedCss + "</style>" +
+              '<style data-oi-live-css="true">' + scopedOverride + "</style>" +
+              "<style>" + inspectorCss + "</style>" +
+              '<div class="' + bodyClassAttr + '">' + safeHtml + "</div>";
+
+            renderedHtmlKey = rawHtml;
+            renderedCssKey = rawCss;
+            renderedIsolateKey = isolated;
+            renderedBodyClassKey = bodyClass;
+            renderedLiveModeKey = true;
+            renderedLiveCssOverride = liveCssOverride;
+          } else if (liveCssOverride !== renderedLiveCssOverride) {
+            const liveStyleEl = shadowRoot.querySelector('style[data-oi-live-css="true"]');
+            if (liveStyleEl) {
+              liveStyleEl.textContent = scopeCssForShadow(liveCssOverride);
+            }
+            renderedLiveCssOverride = liveCssOverride;
+          }
+
+          applyLiveSelectorFocus(snapshot.focusSelectors || [], isolated, true);
+          return;
+        }
+
+        cameraViewportEl.style.width = "";
+        cameraViewportEl.style.height = "";
+        cameraViewportEl.style.transform = "";
+        cameraViewportEl.classList.remove("animating");
+        cameraState = { x: 0, y: 0, scale: 1 };
+        applyHtmlAttrsToHost([]);
+        matchedElements = [];
+        matchedIndex = 0;
+        matchStepperEl.classList.add("hidden");
+        renderedBodyClassKey = null;
+        renderedLiveCssOverride = "";
+
+        const prevScrollTop = stageEl.scrollTop;
+        const prevScrollLeft = stageEl.scrollLeft;
 
         if (
           rawHtml !== renderedHtmlKey ||
           rawCss !== renderedCssKey ||
-          isolated !== renderedIsolateKey
+          isolated !== renderedIsolateKey ||
+          renderedLiveModeKey !== false
         ) {
           const inspectorCss = [
             ".oi-preview-body { display: block; min-height: 100%; position: relative;" +
@@ -1326,6 +1576,7 @@
           renderedHtmlKey = rawHtml;
           renderedCssKey = rawCss;
           renderedIsolateKey = isolated;
+          renderedLiveModeKey = false;
         }
 
         applyActiveSelectionToShadow(targetId, isolated, targetId !== null && targetId !== undefined);
@@ -1340,6 +1591,12 @@
         renderedHtmlKey = null;
         renderedCssKey = null;
         renderedIsolateKey = null;
+        renderedBodyClassKey = null;
+        renderedLiveModeKey = null;
+        renderedLiveCssOverride = "";
+        matchedElements = [];
+        matchedIndex = 0;
+        matchStepperEl.classList.add("hidden");
         activeEl = null;
         selectedId = null;
         dimLayerEl.textContent = "";
@@ -1378,7 +1635,7 @@
         if (!snapshot.supported) {
           emptyStateEl.classList.remove("hidden");
           clearPreviewAndOverlays();
-          emptyCardEl.textContent = "Open an HTML, JSX, or JS file and move the caret onto an element.";
+          emptyCardEl.textContent = "Open an HTML, JSX, JS, or CSS file and move the caret onto an element.";
           return;
         }
 
@@ -1427,6 +1684,11 @@
       }
 
       shadowRoot.addEventListener("click", function (ev) {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          ev.preventDefault();
+          return;
+        }
         const origin = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target && ev.target.parentElement;
         const target = origin && typeof origin.closest === "function" ? origin.closest("[data-oi-id]") : null;
         if (!target) {
@@ -1636,42 +1898,148 @@
 
       btnHighlight.addEventListener("click", function () {
         cameraMode = "focus";
+        setModeButtons(false);
         postToHost({ type: "set-isolate", enabled: false });
+        if (liveMode && activeEl) {
+          focusCameraOnElement(activeEl, true);
+        }
+      });
+
+      btnFit.addEventListener("click", function () {
+        cameraMode = "fit";
+        setModeButtons(false);
+        if (currentSnapshot && currentSnapshot.isolateMode) {
+          postToHost({ type: "set-isolate", enabled: false });
+        }
+        if (liveMode) {
+          fitCameraToViewport(true);
+        }
       });
 
       btnIsolate.addEventListener("click", function () {
         postToHost({ type: "set-isolate", enabled: true });
       });
 
-      // <~>
-      // Wires live camera mode switching (Fit Page), multi-match cycling (< 1 / N >),
-      // mouse-wheel zoom anchored at cursor, and pointer drag-to-pan on #stage.
-      // <~>
-      // on btnFit click -> set cameraMode = "fit", disable isolate if active, call fitCameraToViewport(true)
-      // on btnMatchPrev click -> call cycleMatch(-1)
-      // on btnMatchNext click -> call cycleMatch(1)
-      // on cameraViewportEl "transitionend" -> call updateOverlayGeometry()
+      btnMatchPrev.addEventListener("click", function () {
+        cycleMatch(-1);
+      });
 
-      // on stageEl "wheel" (passive: false) when liveMode is true
-          // prevent default scroll; compute new scale = clamp(cameraState.scale * (deltaY < 0 ? 1.12 : 0.89), 0.15, 3.0)
-          // adjust tx/ty so the point under the mouse cursor stays fixed on screen
-          // call setCameraTransform(nextX, nextY, nextScale, false)
+      btnMatchNext.addEventListener("click", function () {
+        cycleMatch(1);
+      });
 
-      // on stageEl pointerdown / pointermove / pointerup when liveMode is true
-          // track drag start (clientX, clientY, cameraState.x, cameraState.y); treat movement > 4px as camera pan
-          // while panning, add "panning" class to stageEl and call setCameraTransform(startX + dx, startY + dy, cameraState.scale, false)
-          // on pointerup after a pan, suppress click selection so panning does not accidentally trigger element click
+      cameraViewportEl.addEventListener("transitionend", function () {
+        updateOverlayGeometry();
+      });
+
+      stageEl.addEventListener(
+        "wheel",
+        function (ev) {
+          if (!liveMode) {
+            return;
+          }
+          ev.preventDefault();
+          const stageRect = stageEl.getBoundingClientRect();
+          const cursorX = ev.clientX - stageRect.left;
+          const cursorY = ev.clientY - stageRect.top;
+          const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+          const nextScale = Math.max(0.15, Math.min(3.0, cameraState.scale * factor));
+          const ratio = nextScale / (cameraState.scale || 1);
+          const nextX = cursorX - (cursorX - cameraState.x) * ratio;
+          const nextY = cursorY - (cursorY - cameraState.y) * ratio;
+          setCameraTransform(nextX, nextY, nextScale, false);
+        },
+        { passive: false }
+      );
+
+      let panDrag = null;
+      stageEl.addEventListener("pointerdown", function (ev) {
+        if (!liveMode || ev.button !== 0) {
+          return;
+        }
+        panDrag = {
+          pointerId: ev.pointerId,
+          startClientX: ev.clientX,
+          startClientY: ev.clientY,
+          startCamX: cameraState.x,
+          startCamY: cameraState.y,
+          panning: false
+        };
+      });
+
+      stageEl.addEventListener("pointermove", function (ev) {
+        if (!panDrag || ev.pointerId !== panDrag.pointerId) {
+          return;
+        }
+        const dx = ev.clientX - panDrag.startClientX;
+        const dy = ev.clientY - panDrag.startClientY;
+        if (!panDrag.panning && Math.hypot(dx, dy) > 4) {
+          panDrag.panning = true;
+          stageEl.classList.add("panning");
+          if (typeof stageEl.setPointerCapture === "function") {
+            try {
+              stageEl.setPointerCapture(ev.pointerId);
+            } catch (_err) {}
+          }
+        }
+        if (panDrag.panning) {
+          setCameraTransform(
+            panDrag.startCamX + dx,
+            panDrag.startCamY + dy,
+            cameraState.scale,
+            false
+          );
+        }
+      });
+
+      function endCameraPan(ev) {
+        if (!panDrag || ev.pointerId !== panDrag.pointerId) {
+          return;
+        }
+        const wasPanning = panDrag.panning;
+        panDrag = null;
+        stageEl.classList.remove("panning");
+        if (
+          typeof stageEl.hasPointerCapture === "function" &&
+          stageEl.hasPointerCapture(ev.pointerId)
+        ) {
+          stageEl.releasePointerCapture(ev.pointerId);
+        }
+        if (wasPanning) {
+          suppressNextClick = true;
+          setTimeout(function () {
+            suppressNextClick = false;
+          }, 0);
+        }
+      }
+
+      stageEl.addEventListener("pointerup", endCameraPan);
+      stageEl.addEventListener("pointercancel", endCameraPan);
 
       stageEl.addEventListener("scroll", updateOverlayGeometry, { passive: true });
       if (typeof ResizeObserver === "function") {
         const ro = new ResizeObserver(function () {
           updateWorkspaceLayout();
+          if (liveMode) {
+            if (cameraMode === "fit" || !activeEl) {
+              fitCameraToViewport(false);
+            } else {
+              focusCameraOnElement(activeEl, false);
+            }
+          }
         });
         ro.observe(stageEl);
         ro.observe(workspaceEl);
       } else {
         window.addEventListener("resize", function () {
           updateWorkspaceLayout();
+          if (liveMode) {
+            if (cameraMode === "fit" || !activeEl) {
+              fitCameraToViewport(false);
+            } else {
+              focusCameraOnElement(activeEl, false);
+            }
+          }
         });
       }
 
