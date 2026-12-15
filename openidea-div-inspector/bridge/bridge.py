@@ -176,17 +176,59 @@ INJECTED_CLIENT_SCRIPT = r"""
     } catch (_err) {}
   }
 
+  function isBridgeNode(node) {
+    if (!node) {
+      return false;
+    }
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    return !!(el && typeof el.closest === "function" && el.closest("[data-oi-bridge]"));
+  }
+
+  function isBridgeMutation(record) {
+    if (isBridgeNode(record.target)) {
+      return true;
+    }
+    if (record.type === "childList") {
+      var added = record.addedNodes || [];
+      var removed = record.removedNodes || [];
+      if (added.length > 0 || removed.length > 0) {
+        var allBridge = true;
+        for (var i = 0; i < added.length; i += 1) {
+          if (!isBridgeNode(added[i])) {
+            allBridge = false;
+            break;
+          }
+        }
+        if (allBridge) {
+          for (var j = 0; j < removed.length; j += 1) {
+            if (!isBridgeNode(removed[j])) {
+              allBridge = false;
+              break;
+            }
+          }
+        }
+        if (allBridge) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   if (typeof MutationObserver === "function" && document.documentElement) {
     var observer = new MutationObserver(function (records) {
-      // <~>
-      // Ignores DOM mutations caused by our own highlight overlay or live-CSS tag
-      // so moving the highlight never triggers an infinite snapshot loop, while
-      // still repositioning the highlight when real app DOM shifts dynamically.
-      // <~>
-      // check if any record in records targets a node outside [data-oi-bridge]
-      // if all records belong to [data-oi-bridge] elements, return early
+      var hasAppMutation = false;
+      for (var i = 0; i < records.length; i += 1) {
+        if (!isBridgeMutation(records[i])) {
+          hasAppMutation = true;
+          break;
+        }
+      }
+      if (!hasAppMutation) {
+        return;
+      }
       scheduleCapture(false);
-      // call scheduleHighlightSync() so overlay tracks dynamic layout/DOM shifts
+      scheduleHighlightSync();
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -196,76 +238,201 @@ INJECTED_CLIENT_SCRIPT = r"""
     });
   }
 
-  // <~>
-  // Draws a light, non-blocking highlight box and tag pill over the live element
-  // matching the OpenIDEA caret, plus an in-place live CSS style tag, driven by
-  // SSE events from bridge/bridge.py without reloading the running app.
-  // <~>
-  // state variables: currentCursorPayload (null), highlightedEl (null), matchCount (0), overlayEl (null), labelEl (null), liveCssEl (null), syncRafId (0)
+  var currentCursorPayload = null;
+  var highlightedEl = null;
+  var matchCount = 0;
+  var overlayEl = null;
+  var labelEl = null;
+  var liveCssEl = null;
+  var syncRafId = 0;
 
-  // function ensureOverlayElements()
-    // if overlayEl is not created or disconnected from document.documentElement
-      // create fixed-position div with data-oi-bridge="overlay", pointer-events: none, z-index: 2147483647, display: none
-      // style box with light cyan border (1.5px solid rgba(56, 189, 248, 0.85)), subtle tint (rgba(56, 189, 248, 0.10)), 3px radius, and 90ms position/size transition
-      // create child pill div with data-oi-bridge="label" pinned at top-left above box (-20px top, clamped inside viewport when near top edge)
-      // style pill with dark translucent background, 11px monospace light text, 2px 6px padding, pointer-events: none
-      // append overlayEl to document.documentElement
+  function ensureOverlayElements() {
+    if (overlayEl && overlayEl.isConnected) {
+      return;
+    }
+    overlayEl = document.createElement("div");
+    overlayEl.setAttribute("data-oi-bridge", "overlay");
+    overlayEl.style.position = "fixed";
+    overlayEl.style.pointerEvents = "none";
+    overlayEl.style.zIndex = "2147483647";
+    overlayEl.style.display = "none";
+    overlayEl.style.boxSizing = "border-box";
+    overlayEl.style.border = "1.5px solid rgba(56, 189, 248, 0.85)";
+    overlayEl.style.background = "rgba(56, 189, 248, 0.10)";
+    overlayEl.style.borderRadius = "3px";
+    overlayEl.style.transition =
+      "left 90ms ease-out, top 90ms ease-out, width 90ms ease-out, height 90ms ease-out";
 
-  // function ensureLiveCssElement()
-    // if liveCssEl is not created or disconnected
-      // create style tag with data-oi-bridge="live-css" and append to document.head
+    labelEl = document.createElement("div");
+    labelEl.setAttribute("data-oi-bridge", "label");
+    labelEl.style.position = "absolute";
+    labelEl.style.left = "0";
+    labelEl.style.top = "-20px";
+    labelEl.style.background = "rgba(15, 23, 42, 0.9)";
+    labelEl.style.color = "#e0f2fe";
+    labelEl.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    labelEl.style.fontSize = "11px";
+    labelEl.style.lineHeight = "1.2";
+    labelEl.style.padding = "2px 6px";
+    labelEl.style.borderRadius = "3px";
+    labelEl.style.whiteSpace = "nowrap";
+    labelEl.style.pointerEvents = "none";
 
-  // function isVisibleLiveElement(el)
-    // reject null, non-element nodes, or elements inside [data-oi-bridge]
-    // read getBoundingClientRect() and return true when width > 0 and height > 0
+    overlayEl.appendChild(labelEl);
+    if (document.documentElement) {
+      document.documentElement.appendChild(overlayEl);
+    }
+  }
 
-  // function findMatchingElement(selectors)
-    // for each selector in selectors
-      // run document.querySelectorAll(selector) inside try/catch (skip invalid selectors)
-      // filter out elements inside [data-oi-bridge]
-      // if any matches exist
-        // pick first visible match via isVisibleLiveElement, falling back to first match
-        // return { element, count: matches.length }
-    // return { element: null, count: 0 }
+  function ensureLiveCssElement() {
+    if (liveCssEl && liveCssEl.isConnected) {
+      return;
+    }
+    liveCssEl = document.createElement("style");
+    liveCssEl.setAttribute("data-oi-bridge", "live-css");
+    (document.head || document.documentElement).appendChild(liveCssEl);
+  }
 
-  // function positionHighlight()
-    // if highlightedEl is null or not connected to document
-      // hide overlayEl (display: none) and return
-    // read rect = highlightedEl.getBoundingClientRect()
-    // if rect.width === 0 and rect.height === 0
-      // hide overlayEl and return
-    // set overlayEl left/top/width/height to rect values and display: block
-    // position labelEl above box unless rect.top < 24, in which case tuck inside top-left (top: 2px)
-    // format label text as activeTagSummary (or tagName) plus " (1/N)" when matchCount > 1
+  function isVisibleLiveElement(el) {
+    if (!el || el.nodeType !== 1 || isBridgeNode(el)) {
+      return false;
+    }
+    var rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
 
-  // function scheduleHighlightSync()
-    // if syncRafId is non-zero, return
-    // schedule requestAnimationFrame to clear syncRafId, re-resolve highlightedEl if disconnected, and call positionHighlight()
+  function findMatchingElement(selectors) {
+    for (var i = 0; i < selectors.length; i += 1) {
+      var selector = selectors[i];
+      if (!selector) {
+        continue;
+      }
+      var nodes;
+      try {
+        nodes = document.querySelectorAll(selector);
+      } catch (_err) {
+        continue;
+      }
+      var matches = [];
+      for (var j = 0; j < nodes.length; j += 1) {
+        if (!isBridgeNode(nodes[j])) {
+          matches.push(nodes[j]);
+        }
+      }
+      if (matches.length > 0) {
+        var chosen = matches[0];
+        for (var k = 0; k < matches.length; k += 1) {
+          if (isVisibleLiveElement(matches[k])) {
+            chosen = matches[k];
+            break;
+          }
+        }
+        return { element: chosen, count: matches.length };
+      }
+    }
+    return { element: null, count: 0 };
+  }
 
-  // function applyCursorPayload(payload)
-    // store payload in currentCursorPayload
-    // if payload.fileName ends with ".css"
-      // call ensureLiveCssElement() and set liveCssEl.textContent = payload.liveCssOverride || ""
-    // call ensureOverlayElements()
-    // resolve { element, count } = findMatchingElement(payload.focusSelectors || [])
-    // store element in highlightedEl and count in matchCount
-    // call positionHighlight()
+  function positionHighlight() {
+    if (!overlayEl) {
+      return;
+    }
+    if (!highlightedEl || !highlightedEl.isConnected) {
+      overlayEl.style.display = "none";
+      return;
+    }
+    var rect = highlightedEl.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      overlayEl.style.display = "none";
+      return;
+    }
+    overlayEl.style.left = rect.left + "px";
+    overlayEl.style.top = rect.top + "px";
+    overlayEl.style.width = rect.width + "px";
+    overlayEl.style.height = rect.height + "px";
+    overlayEl.style.display = "block";
 
-  // function hotReloadStylesheets()
-    // query all link[rel="stylesheet"] elements in document
-    // for each link with an href attribute
-      // append or replace "_oi_ts=<Date.now()>" query param on href so browser fetches updated CSS without reloading JS/data state
-    // clear liveCssEl.textContent after stylesheets start reloading
+    if (labelEl) {
+      labelEl.style.top = rect.top < 24 ? "2px" : "-20px";
+      var summary =
+        (currentCursorPayload && currentCursorPayload.activeTagSummary) ||
+        highlightedEl.tagName.toLowerCase();
+      labelEl.textContent = matchCount > 1 ? summary + " (1/" + matchCount + ")" : summary;
+    }
+  }
+
+  function scheduleHighlightSync() {
+    if (syncRafId !== 0) {
+      return;
+    }
+    syncRafId = window.requestAnimationFrame(function () {
+      syncRafId = 0;
+      if (currentCursorPayload && (!highlightedEl || !highlightedEl.isConnected)) {
+        var found = findMatchingElement(currentCursorPayload.focusSelectors || []);
+        highlightedEl = found.element;
+        matchCount = found.count;
+      }
+      positionHighlight();
+    });
+  }
+
+  function applyCursorPayload(payload) {
+    currentCursorPayload = payload;
+    if (
+      payload &&
+      typeof payload.fileName === "string" &&
+      payload.fileName.toLowerCase().slice(-4) === ".css"
+    ) {
+      ensureLiveCssElement();
+      liveCssEl.textContent = payload.liveCssOverride || "";
+    }
+    ensureOverlayElements();
+    var found = findMatchingElement((payload && payload.focusSelectors) || []);
+    highlightedEl = found.element;
+    matchCount = found.count;
+    positionHighlight();
+  }
+
+  function hotReloadStylesheets() {
+    var links = document.querySelectorAll('link[rel="stylesheet"]');
+    var ts = String(Date.now());
+    for (var i = 0; i < links.length; i += 1) {
+      var link = links[i];
+      var href = link.getAttribute("href");
+      if (!href) {
+        continue;
+      }
+      try {
+        var url = new URL(href, window.location.href);
+        url.searchParams.set("_oi_ts", ts);
+        link.setAttribute("href", url.toString());
+      } catch (_err) {
+        var clean = href.replace(/([?&])_oi_ts=[^&]*/g, "").replace(/[?&]$/, "");
+        var sep = clean.indexOf("?") === -1 ? "?" : "&";
+        link.setAttribute("href", clean + sep + "_oi_ts=" + ts);
+      }
+    }
+    if (liveCssEl) {
+      liveCssEl.textContent = "";
+    }
+  }
 
   window.addEventListener("load", function () {
     scheduleCapture(true);
-    // call scheduleHighlightSync()
+    scheduleHighlightSync();
   });
   window.addEventListener("resize", function () {
     scheduleCapture(false);
-    // call scheduleHighlightSync()
+    scheduleHighlightSync();
   });
-  // attach capture-phase "scroll" listener on window calling scheduleHighlightSync() so highlight tracks scrolling containers and graph panes
+  // Capture-phase scroll tracks nested scroll containers and graph panes.
+  window.addEventListener(
+    "scroll",
+    function () {
+      scheduleHighlightSync();
+    },
+    true
+  );
 
   if (document.readyState === "complete") {
     scheduleCapture(true);
@@ -277,8 +444,14 @@ INJECTED_CLIENT_SCRIPT = r"""
       source.addEventListener("reload", function () {
         window.location.reload();
       });
-      // add "css-reload" listener calling hotReloadStylesheets() so saving .css preserves live JS state and loaded data
-      // add "cursor" listener parsing JSON event.data and calling applyCursorPayload(parsed)
+      source.addEventListener("css-reload", function () {
+        hotReloadStylesheets();
+      });
+      source.addEventListener("cursor", function (event) {
+        try {
+          applyCursorPayload(JSON.parse(event.data));
+        } catch (_err) {}
+      });
     } catch (_err) {}
   }
 })();
@@ -325,21 +498,26 @@ class BridgeState:
                 flush=True,
             )
 
-    # <~>
-    # Stores the latest cursor/live-CSS JSON from OpenIDEA and broadcasts it over SSE
-    # to every connected live preview tab, dropping stale queued frames if a client lags.
-    # <~>
     def update_cursor(self, raw_bytes: bytes) -> None:
-        # validate len(raw_bytes) <= MAX_CURSOR_BYTES, raising ValueError if exceeded
-        # decode UTF-8 and parse JSON, requiring a JSON object dict
-        # re-serialize compact single-line JSON (separators=(",", ":")) so SSE data framing stays single-line
-        # under self.clients_lock, store compact JSON in self.last_cursor_json and snapshot self.sse_clients
-        # call self._enqueue_event(clients, "cursor", compact_json)
+        if len(raw_bytes) > MAX_CURSOR_BYTES:
+            raise ValueError(f"cursor payload exceeds {MAX_CURSOR_BYTES} byte limit")
 
-    # <~>
-    # Delivers a named SSE event to all connected preview clients without blocking,
-    # evicting the oldest unread event when a slow client's queue is full.
-    # <~>
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid cursor JSON: {exc}") from exc
+
+        if not isinstance(parsed, dict):
+            raise ValueError("cursor JSON must be an object")
+
+        # Compact single-line JSON keeps SSE data framing on one line.
+        compact_json = json.dumps(parsed, separators=(",", ":"))
+        with self.clients_lock:
+            self.last_cursor_json = compact_json
+            clients = list(self.sse_clients)
+
+        self._enqueue_event(clients, "cursor", compact_json)
+
     def _enqueue_event(
         self,
         clients: list[queue.Queue[tuple[str, str]]],
@@ -347,17 +525,23 @@ class BridgeState:
         data: str,
     ) -> None:
         for client_queue in clients:
-            # try client_queue.put_nowait((event_name, data))
-            # if queue.Full: drop one oldest item via get_nowait() (ignoring queue.Empty) and retry put_nowait once
+            try:
+                client_queue.put_nowait((event_name, data))
+            except queue.Full:
+                try:
+                    client_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    client_queue.put_nowait((event_name, data))
+                except queue.Full:
+                    pass
 
     def broadcast_reload(self, changed_path: str) -> None:
-        # <~>
-        # Routes .css file saves to an in-place "css-reload" SSE event so loaded app
-        # data and JS graph state survive CSS saves; all other files trigger full "reload".
-        # <~>
-        # choose event_name = "css-reload" if changed_path.lower().endswith(".css") else "reload"
-        # snapshot self.sse_clients under self.clients_lock
-        # call self._enqueue_event(clients, event_name, "1")
+        event_name = "css-reload" if changed_path.lower().endswith(".css") else "reload"
+        with self.clients_lock:
+            clients = list(self.sse_clients)
+        self._enqueue_event(clients, event_name, "1")
 
 
 class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
@@ -415,15 +599,30 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    # <~>
-    # Receives live caret selector and CSS buffer updates posted by the OpenIDEA plugin
-    # and forwards them into BridgeState for SSE broadcast.
-    # <~>
     def handle_cursor_post(self) -> None:
-        # validate Content-Length header exists, parses as int, and is in 0..=MAX_CURSOR_BYTES (respond 413/400 on error)
-        # read content_length bytes from self.rfile
-        # call self.state.update_cursor(body); on ValueError respond 400 with error message
-        # respond 204 No Content with Content-Length 0
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            self._send_text(413, "Missing Content-Length header")
+            return
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            self._send_text(400, "Invalid Content-Length header")
+            return
+        if content_length < 0 or content_length > MAX_CURSOR_BYTES:
+            self._send_text(413, f"Cursor payload exceeds {MAX_CURSOR_BYTES} bytes")
+            return
+
+        body = self.rfile.read(content_length)
+        try:
+            self.state.update_cursor(body)
+        except ValueError as exc:
+            self._send_text(400, str(exc))
+            return
+
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def handle_sse_stream(self) -> None:
         self.send_response(200)
@@ -438,12 +637,17 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
             initial_cursor = self.state.last_cursor_json
 
         try:
-            # if initial_cursor is not None
-                # write b"event: cursor\ndata: " + initial_cursor.encode("utf-8") + b"\n\n" and flush so newly opened/reloaded previews restore highlight immediately
+            if initial_cursor is not None:
+                self.wfile.write(
+                    b"event: cursor\ndata: " + initial_cursor.encode("utf-8") + b"\n\n"
+                )
+                self.wfile.flush()
             while True:
                 try:
                     event_name, event_data = client_queue.get(timeout=15.0)
-                    # write f"event: {event_name}\ndata: {event_data}\n\n".encode("utf-8")
+                    self.wfile.write(
+                        f"event: {event_name}\ndata: {event_data}\n\n".encode("utf-8")
+                    )
                 except queue.Empty:
                     self.wfile.write(b": keepalive\n\n")
                 self.wfile.flush()

@@ -15,11 +15,6 @@ activation = [
 
 [capabilities]
 required = ["editor.read", "events"]
-# <~>
-# Grants optional loopback HTTP access so the plugin can push live caret selectors
-# and unsaved CSS buffers straight to bridge/bridge.py for real-time highlighting
-# inside OpenIDEA's built-in site preview sidepanel or an external browser.
-# <~>
 optional = ["project.read", "net:127.0.0.1", "net:localhost"]
 
 [[contributes.customEditors]]

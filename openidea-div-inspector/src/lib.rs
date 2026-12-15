@@ -43,11 +43,6 @@ struct DivInspectorConfig {
     viewport_height: Option<u32>,
 }
 
-// <~>
-// Outbound payload pushed from OpenIDEA to bridge/bridge.py whenever the caret
-// moves or an unsaved CSS buffer changes, driving the light element highlight and
-// live CSS overlay inside the real running site preview.
-// <~>
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LiveCursorPayload {
@@ -408,18 +403,24 @@ impl DivInspectorPlugin {
             self.post_to_views(target_view, &json);
         }
 
-        // <~>
-        // Pushes the active caret selectors and live CSS buffer out to bridge/bridge.py
-        // so the real site preview (OpenIDEA's built-in preview or external browser)
-        // highlights the live element under the cursor in real time.
-        // <~>
-        // call resolve_bridge_origin with snapshot.live_url and live_config
-        // if a loopback bridge origin is resolved
-            // build LiveCursorPayload from snapshot fields (file_name, file_path, line, col, active_tag_summary, focus_selectors, live_css_override, isolate_mode)
-            // serialize LiveCursorPayload to compact JSON
-            // if serialized JSON differs from self.last_bridge_cursor_json
-                // store serialized JSON in self.last_bridge_cursor_json
-                // call push_live_cursor with resolved origin and serialized JSON
+        if let Some(origin) = resolve_bridge_origin(&snapshot.live_url, live_config.as_ref()) {
+            let cursor_payload = LiveCursorPayload {
+                file_name: snapshot.file_name,
+                file_path: snapshot.file_path,
+                line,
+                col,
+                active_tag_summary: snapshot.active_tag_summary,
+                focus_selectors: snapshot.focus_selectors,
+                live_css_override: snapshot.live_css_override,
+                isolate_mode: snapshot.isolate_mode,
+            };
+            if let Ok(cursor_json) = serde_json::to_string(&cursor_payload)
+                && self.last_bridge_cursor_json.as_deref() != Some(cursor_json.as_str())
+            {
+                self.last_bridge_cursor_json = Some(cursor_json.clone());
+                push_live_cursor(&origin, &cursor_json);
+            }
+        }
     }
 
     fn post_unsupported(&mut self, file_name: &str, target_view: Option<&str>) {
@@ -501,29 +502,46 @@ fn apply_config_viewport_defaults(
     }
 }
 
-// <~>
-// Resolves the local bridge/bridge.py HTTP origin from config or live snapshot URL,
-// restricting outbound requests to loopback hosts so cursor data never leaves the machine.
-// <~>
 fn resolve_bridge_origin(live_url: &str, config: Option<&DivInspectorConfig>) -> Option<String> {
-    // pick candidate URL: trimmed config.bridge_url if non-empty, otherwise live_url
-    // require candidate to start with "http://"
-    // extract authority slice between "http://" and the next '/', '?', or '#'
-    // parse host without port (supporting IPv4, hostname, or bracketed IPv6 "[::1]")
-    // allow only loopback hosts: "127.0.0.1", "localhost", or "[::1]"
-    // return Some("http://<authority>") without trailing slash, or None if invalid or non-loopback
-    None
+    let candidate = config
+        .and_then(|cfg| cfg.bridge_url.as_deref())
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| live_url.trim());
+
+    let rest = candidate.strip_prefix("http://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return None;
+    }
+
+    let host = if let Some(after_open) = authority.strip_prefix('[') {
+        let close_idx = after_open.find(']')?;
+        let after_close = &after_open[close_idx + 1..];
+        if !after_close.is_empty() && !after_close.starts_with(':') {
+            return None;
+        }
+        &authority[..close_idx + 2]
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+
+    let is_loopback =
+        host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "[::1]";
+    if !is_loopback {
+        return None;
+    }
+
+    Some(format!("http://{authority}"))
 }
 
-// <~>
-// Sends the serialized LiveCursorPayload to bridge/bridge.py over loopback HTTP
-// with a short timeout so offline bridges or denied net capabilities never stall typing.
-// <~>
 fn push_live_cursor(origin: &str, payload_json: &str) {
-    // build URL "{origin}/__div_inspector__/cursor"
-    // construct HttpRequest::post with payload_json bytes and "Content-Type: application/json" header
-    // set timeout_ms to 150ms so an unreachable bridge never blocks caret events
-    // call host::fetch and discard any Ok/Err result silently
+    let url = format!("{origin}/__div_inspector__/cursor");
+    let mut request = HttpRequest::post(&url, payload_json.as_bytes())
+        .header("Content-Type", "application/json");
+    // Short timeout so an unreachable bridge or denied net capability never blocks caret events.
+    request.timeout_ms = Some(150);
+    let _ = host::fetch(&request);
 }
 
 fn load_live_snapshot(
