@@ -20,7 +20,7 @@ optional = ["project.read"]
 [[contributes.customEditors]]
 id = "preview"
 title = "Div Inspector"
-patterns = ["*.html", "*.htm", "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.js", "*.mjs", "*.cjs", "*.ts"]
+patterns = ["*.html", "*.htm", "*.jsx", "*.tsx", "*.vue", "*.svelte", "*.js", "*.mjs", "*.cjs", "*.ts", "*.css"]
 # Keep "option" priority so Open With works without colliding with OpenIDEA's built-in web.html wrapper.
 priority = "option"
 layout = "split"

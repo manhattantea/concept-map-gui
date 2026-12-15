@@ -22,6 +22,7 @@ pub struct TreeNode {
     pub parent_id: Option<usize>,
     pub label: String,
     pub tag: String,
+    pub selector: Option<String>,
     pub line: u32,
     pub col: u32,
     pub has_children: bool,
@@ -277,17 +278,42 @@ pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
 
     let mut nodes = Vec::with_capacity(spans.len());
     for span in spans {
+        // <~> Populates a clean CSS selector on each tree node so live full-page mode can query the matching element. <~>
+        // compute primary selector from build_selector_candidates(span).into_iter().next()
         nodes.push(TreeNode {
             id: span.id,
             parent_id: span.parent_id,
             label: format_tag_label(span),
             tag: span.tag.clone(),
+            selector: None,
             line: span.open_line,
             col: span.open_col,
             has_children: parent_ids.contains(&span.id),
         });
     }
     nodes
+}
+
+// <~>
+// Builds ordered CSS selector candidates from an ElementSpan (most specific to
+// broadest) while stripping dynamic template expressions like {expr} or ${expr}
+// so live DOM querySelectorAll calls succeed against hydrated pages.
+// <~>
+pub(crate) fn build_selector_candidates(span: &ElementSpan) -> Vec<String> {
+    // initialize candidates vec
+    // sanitize span.tag (skip if empty or contains template braces)
+    // sanitize span.id_attr (keep only static identifier characters [A-Za-z0-9_-]; reject if it contains '{' or '$' or whitespace)
+    // split span.class_attr on whitespace and filter out dynamic tokens containing '{', '}', '$', '?', ':', or quotes
+    // if static id exists
+    // push "#<id>" first (exact match in live DOM)
+    // if static classes exist
+    // push "<tag>.<class1>.<class2>..." (all static classes together)
+    // push ".<class1>.<class2>..." (class-only fallback in case JS renders a different wrapper tag)
+    // if more than 1 static class exists, also push "<tag>.<class1>" (primary class fallback when modifier classes like .active are conditional)
+    // if candidates is still empty and tag is a non-generic semantic/form tag (or any valid tag as last resort)
+    // push "<tag>"
+    // return deduplicated candidates vec
+    Vec::new()
 }
 
 pub(crate) fn parse_html_fragment_at_offset(

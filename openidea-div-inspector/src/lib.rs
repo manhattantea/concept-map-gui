@@ -1,3 +1,4 @@
+mod css_cursor;
 mod html_cursor;
 mod js_dom_cursor;
 
@@ -32,6 +33,47 @@ struct CaretMovedPayload {
     settled: bool,
 }
 
+// <~>
+// Optional project manifest (.openidea/div-inspector.json) allowing any webdev repo
+// to point Div Inspector at a custom live DOM snapshot path or default viewport size.
+// <~>
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DivInspectorConfig {
+    snapshot_path: Option<String>,
+    viewport_width: Option<u32>,
+    viewport_height: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveViewport {
+    width: u32,
+    height: u32,
+}
+
+// <~>
+// Hydrated live page payload written atomically by openidea-div-inspector/bridge/bridge.py
+// (or any external capture tool) to .openidea/div-inspector.snapshot.json.
+// <~>
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveDomSnapshot {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    captured_at: u64,
+    viewport: Option<LiveViewport>,
+    #[serde(default)]
+    html_attrs: Vec<(String, String)>,
+    #[serde(default)]
+    body_class: String,
+    #[serde(default)]
+    body_html: String,
+    #[serde(default)]
+    css: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreviewSnapshot {
@@ -39,10 +81,19 @@ struct PreviewSnapshot {
     file_path: String,
     annotated_html: String,
     inline_css: String,
+    live_css_override: String,
     active_id: Option<usize>,
     breadcrumb: Vec<String>,
     active_tag_summary: String,
     tree: Vec<html_cursor::TreeNode>,
+    focus_selectors: Vec<String>,
+    live_mode: bool,
+    live_url: String,
+    live_captured_at: u64,
+    viewport_width: u32,
+    viewport_height: u32,
+    html_attrs: Vec<(String, String)>,
+    body_class: String,
     isolate_mode: bool,
     supported: bool,
 }
@@ -219,6 +270,32 @@ impl DivInspectorPlugin {
                 .unwrap_or((0, 0))
         });
 
+        // <~>
+        // Dispatches active editor buffer to CSS, JS, or HTML cursor parsers, then merges
+        // the live hydrated DOM snapshot (.openidea/div-inspector.snapshot.json) when present
+        // so the preview renders the full running page and focuses the camera on matching nodes.
+        // <~>
+        // if is_css_path(&path)
+        // call css_cursor::parse_and_annotate_css(&doc.text, line, col) -> (css_parsed, css_focus_selectors)
+        // set live_css_override = doc.text.clone() so unsaved CSS edits reflect immediately on the live page
+        // else if is_js_script_path(&path)
+        // keep existing js_dom_cursor::parse_and_annotate_js(&doc.text, line, col) + collect_js_project_css flow
+        // derive focus_selectors from active node in parsed.tree (and its parent chain if needed)
+        // else
+        // keep existing html_cursor::parse_and_annotate(&doc.text, line, col) + collect_linked_css flow
+        // derive focus_selectors from active node in parsed.tree
+
+        // attempt to load hydrated full-page snapshot via load_live_snapshot(ctx, &path)
+        // if Some(live) is returned and live.body_html is non-empty
+        // set live_mode = true, annotated_html = live.body_html, inline_css = live.css
+        // set live_url = live.url, live_captured_at = live.captured_at, html_attrs = live.html_attrs, body_class = live.body_class
+        // set viewport_width / viewport_height from live.viewport (defaulting to 1280 x 800 when missing or zero)
+        // keep parsed.tree, parsed.active_id, parsed.breadcrumb, and parsed.active_tag_summary from the edited file so the folder tree still mirrors the open file
+        // keep live_css_override non-empty only when editing a .css file
+        // else (no live snapshot on disk)
+        // if editing a .css file without a live snapshot -> load nearest index.html + linked CSS via project.read as a static full-page fallback, applying live_css_override on top
+        // else -> keep existing static per-file annotated_html + inline_css with live_mode = false
+
         let parsed = if is_js_script_path(&path) {
             let mut js_parsed = js_dom_cursor::parse_and_annotate_js(&doc.text, line, col);
             let project_css = collect_js_project_css(ctx, &path);
@@ -248,10 +325,19 @@ impl DivInspectorPlugin {
             file_path: path.clone(),
             annotated_html: parsed.annotated_html,
             inline_css: parsed.inline_css,
+            live_css_override: String::new(),
             active_id: parsed.active_id,
             breadcrumb: parsed.breadcrumb,
             active_tag_summary: parsed.active_tag_summary.clone(),
             tree: parsed.tree,
+            focus_selectors: Vec::new(),
+            live_mode: false,
+            live_url: String::new(),
+            live_captured_at: 0,
+            viewport_width: 1280,
+            viewport_height: 800,
+            html_attrs: Vec::new(),
+            body_class: String::new(),
             isolate_mode: self.isolate_mode,
             supported: true,
         };
@@ -272,10 +358,19 @@ impl DivInspectorPlugin {
             file_path: String::new(),
             annotated_html: String::new(),
             inline_css: String::new(),
+            live_css_override: String::new(),
             active_id: None,
             breadcrumb: Vec::new(),
             active_tag_summary: String::new(),
             tree: Vec::new(),
+            focus_selectors: Vec::new(),
+            live_mode: false,
+            live_url: String::new(),
+            live_captured_at: 0,
+            viewport_width: 1280,
+            viewport_height: 800,
+            html_attrs: Vec::new(),
+            body_class: String::new(),
             isolate_mode: self.isolate_mode,
             supported: false,
         };
@@ -304,13 +399,57 @@ fn is_supported_markup_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     matches!(
         lower.rsplit('.').next(),
-        Some("html" | "htm" | "jsx" | "tsx" | "vue" | "svelte" | "js" | "mjs" | "cjs" | "ts")
+        Some(
+            "html" | "htm" | "jsx" | "tsx" | "vue" | "svelte" | "js" | "mjs" | "cjs" | "ts" | "css"
+        )
     )
 }
 
 fn is_js_script_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     matches!(lower.rsplit('.').next(), Some("js" | "mjs" | "cjs" | "ts"))
+}
+
+fn is_css_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    matches!(lower.rsplit('.').next(), Some("css"))
+}
+
+// <~>
+// Walks upward from the active editor file (up to 6 parent directories) to locate
+// .openidea/div-inspector.json (optional custom snapshot path) and read the live
+// hydrated DOM snapshot (.openidea/div-inspector.snapshot.json) via project.read.
+// <~>
+fn load_live_snapshot(ctx: &Invocation, file_path: &str) -> Option<LiveDomSnapshot> {
+    // return None if ctx.project() is unavailable
+    // walk up from file_path's parent directory up to 6 levels (stopping at root or empty dir)
+    for _level in 0..6 {
+        // check optional "<dir>/.openidea/div-inspector.json" via project.read_file
+        // if valid DivInspectorConfig with snapshot_path is found
+        // resolve relative snapshot_path against <dir> and try reading + parsing LiveDomSnapshot
+        // apply config.viewport_width / config.viewport_height defaults if snapshot.viewport is None
+        // check default "<dir>/.openidea/div-inspector.snapshot.json" via project.read_file
+        // if file reads and parses as LiveDomSnapshot -> return Some(snapshot)
+        // step current dir up to its parent; break if empty or "/"
+    }
+    None
+}
+
+// <~>
+// Builds a prioritized list of CSS selectors for the currently active tree node
+// (falling back to parent selectors if the active node has no static id or class)
+// so the webview camera can locate the corresponding live element in the full page.
+// <~>
+fn build_focus_selectors_for_tree(
+    tree: &[html_cursor::TreeNode],
+    active_id: Option<usize>,
+) -> Vec<String> {
+    // if active_id is None -> return empty vec
+    // locate active TreeNode by id in tree
+    // if active node has a Some(selector), push it first
+    // if active node has a parent_id with a selector, push "<parent_selector> <active_selector>" as a more specific candidate ahead of bare tag selectors
+    // deduplicate and return selector list
+    Vec::new()
 }
 
 fn collect_js_project_css(ctx: &Invocation, js_path: &str) -> String {
