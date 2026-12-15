@@ -667,13 +667,9 @@
       let renderedLiveCssOverride = "";
       let liveMode = false;
       let desktopCameraMode = false;
-      // <~>
-      // Defaults desktop camera to focus mode and tracks the active selector key and
-      // whether the camera has been positioned, preventing focus jumps during typing.
-      // <~>
-      // default cameraMode to "focus" so live mode focuses the element under the caret
-      // track lastFocusSelectorKey (string) to preserve matchedIndex across edits on the same selector
-      // track hasCameraPositioned (boolean, initially false) so empty-match edits do not snap out to fit
+      let cameraMode = "focus";
+      let lastFocusSelectorKey = "";
+      let hasCameraPositioned = false;
       let cameraState = { x: 0, y: 0, scale: 1 };
       let matchedElements = [];
       let matchedIndex = 0;
@@ -1426,8 +1422,11 @@
 
         const rect = activeEl.getBoundingClientRect();
         const stageRect = stageEl.getBoundingClientRect();
-        // <~> Uses actual rendered viewport scale so the size pill stays accurate during camera transitions. <~>
-        // compute scale from cameraViewportEl rendered width / offsetWidth when in desktopCameraMode, else 1
+        const vpRect = desktopCameraMode ? cameraViewportEl.getBoundingClientRect() : null;
+        const scale =
+          desktopCameraMode && vpRect && vpRect.width > 0 && cameraViewportEl.offsetWidth > 0
+            ? vpRect.width / cameraViewportEl.offsetWidth
+            : 1;
         sizePillEl.textContent =
           Math.round(rect.width / scale) + " × " + Math.round(rect.height / scale) + " px";
 
@@ -1527,58 +1526,114 @@
       }
 
       function applyLiveSelectorFocus(selectors, isolated, animateCamera) {
-        // <~>
-        // Resolves live focus selectors inside ShadowRoot while keeping the camera and
-        // match index stable across rapid edits (e.g. tweaking math in tree.js#564).
-        // Connects to renderShadowPreview and cycleMatch.
-        // <~>
-        // clear existing data-oi-active and data-oi-isolated-dim attributes inside shadowRoot
+        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
+          el.removeAttribute("data-oi-active");
+        });
+        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
+          el.removeAttribute("data-oi-isolated-dim");
+        });
 
-        // compute selectorKey from normalized selectors array (empty string when absent)
-        // preserve previous matchedIndex when selectorKey matches lastFocusSelectorKey; otherwise reset to 0
-        // update lastFocusSelectorKey to selectorKey and clear matchedElements
+        const normalizedSelectors = Array.isArray(selectors)
+          ? selectors
+              .map(function (s) {
+                return typeof s === "string" ? s.trim() : "";
+              })
+              .filter(Boolean)
+          : [];
+        const selectorKey = normalizedSelectors.join("||");
+        const sameSelector = selectorKey === lastFocusSelectorKey;
+        if (!sameSelector) {
+          matchedIndex = 0;
+        }
+        lastFocusSelectorKey = selectorKey;
+        matchedElements = [];
 
-        // iterate selectors in priority order, querying shadowRoot for each valid selector string
-          // filter matches to elements with positive width and height, falling back to all matches if none are visible
-          // stop at the first selector that yields at least one match
+        for (let i = 0; i < normalizedSelectors.length; i += 1) {
+          const sel = normalizedSelectors[i];
+          let found = [];
+          try {
+            found = Array.from(shadowRoot.querySelectorAll(sel));
+          } catch (_err) {
+            found = [];
+          }
+          if (found.length > 0) {
+            const visible = found.filter(function (el) {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            });
+            matchedElements = visible.length > 0 ? visible : found;
+            break;
+          }
+        }
 
-        // clamp matchedIndex into 0..matchedElements.length-1 (or 0 when empty)
-        // call updateMatchStepperUi and set activeEl to matchedElements[matchedIndex] or null
+        if (matchedElements.length > 0) {
+          matchedIndex = Math.max(0, Math.min(matchedElements.length - 1, matchedIndex));
+        } else {
+          matchedIndex = 0;
+        }
+        updateMatchStepperUi();
+        activeEl = matchedElements.length > 0 ? matchedElements[matchedIndex] : null;
 
-        // if activeEl exists
-          // set data-oi-active="true" on activeEl and applyIsolateDimming when isolated is true
-          // if cameraMode is "fit"
-            // call fitCameraToViewport(animateCamera)
-          // else
-            // disable camera animation when selectorKey is unchanged to avoid mid-edit jitter
-            // call focusCameraOnElement(activeEl, shouldAnimate)
-        // else
-          // if cameraMode is "fit" or hasCameraPositioned is false
-            // call fitCameraToViewport(animateCamera)
-          // else keep current camera transform steady so transient mid-edit syntax errors do not snap out to fit
+        if (activeEl) {
+          activeEl.setAttribute("data-oi-active", "true");
+          if (isolated) {
+            applyIsolateDimming(shadowRoot, activeEl);
+          }
+          if (cameraMode === "fit") {
+            fitCameraToViewport(animateCamera);
+          } else {
+            const shouldAnimate = Boolean(animateCamera) && !sameSelector;
+            focusCameraOnElement(activeEl, shouldAnimate);
+          }
+        } else if (cameraMode === "fit" || !hasCameraPositioned) {
+          fitCameraToViewport(animateCamera);
+        }
 
-        // schedule updateOverlayGeometry on next animation frame
+        requestAnimationFrame(updateOverlayGeometry);
       }
 
       function focusCameraOnElement(targetEl, animate) {
-        // <~>
-        // Centers and scales the desktop camera onto targetEl using the viewport's actual
-        // rendered scale rather than target cameraState.scale, eliminating mid-transition
-        // coordinate corruption when overlapping edits arrive.
-        // <~>
-        // return early if targetEl is missing or disconnected, or if stageRect has non-positive dimensions
-        // measure vpRect from cameraViewportEl and elRect from targetEl
-        // compute actualScale from vpRect.width / cameraViewportEl.offsetWidth when both are positive, else fall back to cameraState.scale or 1
-        // convert elRect into unscaled viewport coordinates (elLeft, elTop, elWidth, elHeight) using actualScale
+        if (!targetEl || !targetEl.isConnected) {
+          return;
+        }
+        const stageRect = stageEl.getBoundingClientRect();
+        if (stageRect.width <= 0 || stageRect.height <= 0) {
+          return;
+        }
+        const vpRect = cameraViewportEl.getBoundingClientRect();
+        const elRect = targetEl.getBoundingClientRect();
+        const actualScale =
+          vpRect.width > 0 && cameraViewportEl.offsetWidth > 0
+            ? vpRect.width / cameraViewportEl.offsetWidth
+            : cameraState.scale || 1;
+        const elLeft = (elRect.left - vpRect.left) / actualScale;
+        const elTop = (elRect.top - vpRect.top) / actualScale;
+        const elWidth = Math.max(1, elRect.width / actualScale);
+        const elHeight = Math.max(1, elRect.height / actualScale);
 
-        // compute ideal scale fitting elWidth + 72 and elHeight + 72 inside stageRect, clamped to 0.35..1.6
-        // cap scale at 1.15 when element is smaller than 60% of stage width and height
-        // compute centered translation (tx, ty) for elLeft, elTop, elWidth, elHeight at scale
+        const pad = 72;
+        const rawScale = Math.min(
+          stageRect.width / (elWidth + pad),
+          stageRect.height / (elHeight + pad)
+        );
+        let scale = Math.max(0.35, Math.min(1.6, rawScale));
+        if (elWidth < stageRect.width * 0.6 && elHeight < stageRect.height * 0.6) {
+          scale = Math.min(scale, 1.15);
+        }
+        const tx = stageRect.width / 2 - (elLeft + elWidth / 2) * scale;
+        const ty = stageRect.height / 2 - (elTop + elHeight / 2) * scale;
 
-        // if hasCameraPositioned is true and target (tx, ty, scale) is within 2px translation and 0.01 scale of cameraState
-          // skip redundant transform update and only schedule updateOverlayGeometry
-        // else
-          // mark hasCameraPositioned = true and call setCameraTransform(tx, ty, scale, animate)
+        if (
+          hasCameraPositioned &&
+          Math.abs(tx - cameraState.x) <= 2 &&
+          Math.abs(ty - cameraState.y) <= 2 &&
+          Math.abs(scale - cameraState.scale) <= 0.01
+        ) {
+          requestAnimationFrame(updateOverlayGeometry);
+          return;
+        }
+        hasCameraPositioned = true;
+        setCameraTransform(tx, ty, scale, animate);
       }
 
       function fitCameraToViewport(animate) {
@@ -1597,14 +1652,12 @@
 
       function setCameraTransform(x, y, scale, animate) {
         cameraState = { x: x, y: y, scale: scale };
-        // set hasCameraPositioned to true
+        hasCameraPositioned = true;
         cameraViewportEl.classList.toggle("animating", Boolean(animate));
         cameraViewportEl.style.transform =
           "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
         requestAnimationFrame(updateOverlayGeometry);
       }
-
-      // on cameraViewportEl transitionend for "transform", call updateOverlayGeometry so the spotlight aligns after animation settles
 
       function cycleMatch(delta) {
         if (matchedElements.length <= 1) {
@@ -2116,8 +2169,10 @@
         cycleMatch(1);
       });
 
-      cameraViewportEl.addEventListener("transitionend", function () {
-        updateOverlayGeometry();
+      cameraViewportEl.addEventListener("transitionend", function (ev) {
+        if (ev.propertyName === "transform") {
+          updateOverlayGeometry();
+        }
       });
 
       stageEl.addEventListener(
