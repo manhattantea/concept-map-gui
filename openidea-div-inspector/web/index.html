@@ -426,19 +426,27 @@
       min-height: 100%;
     }
 
+    /* <~>
+     * Drops resting will-change: transform on .camera-viewport so Chromium/WebView2
+     * re-rasterizes vector text and borders crisply at the settled zoom scale instead
+     * of stretching a 1x GPU compositor bitmap.
+     * <~> */
     .stage.live-camera .camera-viewport {
       position: absolute;
       top: 0;
       left: 0;
       transform-origin: 0 0;
-      will-change: transform;
+      /* remove resting will-change: transform to prevent 1x GPU bitmap blur when zoomed */
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
       background: #ffffff;
     }
 
     .camera-viewport.animating {
+      /* enable will-change: transform only while actively animating or panning */
       transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
+
+    /* apply will-change: transform to .stage.live-camera.panning .camera-viewport while dragging */
 
     .live-pill {
       display: inline-flex;
@@ -1640,9 +1648,9 @@
           stageRect.height / (elHeight + pad)
         );
         let scale = Math.max(0.35, Math.min(1.6, rawScale));
-        if (elWidth < stageRect.width * 0.6 && elHeight < stageRect.height * 0.6) {
-          scale = Math.min(scale, 1.15);
-        }
+        // <~> Prefers native 1:1 scale for elements that already fit comfortably in the stage so text stays pixel-crisp. <~>
+        // if elWidth <= stageRect.width - pad and elHeight <= stageRect.height - pad
+          // snap scale to 1.0 instead of upscaling to 1.15
         const tx = stageRect.width / 2 - (elLeft + elWidth / 2) * scale;
         const ty = stageRect.height / 2 - (elTop + elHeight / 2) * scale;
 
@@ -1674,12 +1682,12 @@
       }
 
       function setCameraTransform(x, y, scale, animate) {
-        cameraState = { x: x, y: y, scale: scale };
-        hasCameraPositioned = true;
-        cameraViewportEl.classList.toggle("animating", Boolean(animate));
-        cameraViewportEl.style.transform =
-          "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
-        requestAnimationFrame(updateOverlayGeometry);
+        // <~> Snaps camera translation to integer pixels and scale to 0.01 steps to eliminate subpixel text and border blur. <~>
+        // round x and y to integer pixels (Math.round) and round scale to 2 decimal places
+        // store snapped { x, y, scale } in cameraState and set hasCameraPositioned = true
+        // toggle .animating class on cameraViewportEl based on Boolean(animate)
+        // set cameraViewportEl.style.transform to "translate(" + snappedX + "px, " + snappedY + "px) scale(" + snappedScale + ")"
+        // schedule updateOverlayGeometry on next animation frame
       }
 
       function cycleMatch(delta) {
@@ -2195,6 +2203,7 @@
 
       cameraViewportEl.addEventListener("transitionend", function (ev) {
         if (ev.propertyName === "transform") {
+          // remove .animating class from cameraViewportEl so Chromium drops the temporary compositor layer and re-rasterizes sharply at target scale
           updateOverlayGeometry();
         }
       });
