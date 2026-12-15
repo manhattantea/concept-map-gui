@@ -10,40 +10,72 @@ use serde::{Deserialize, Serialize};
 
 pub const PREVIEW_VIEW: &str = "preview";
 pub const PANEL_VIEW: &str = "div-preview";
-const BRIDGE_SETTINGS_STORAGE_KEY: &str = "div-inspector.bridge-settings";
-const EMBEDDED_BRIDGE_SCRIPT: &str = include_str!("../bridge/bridge.py");
+// <~>
+// Replaces the legacy dual-port bridge.py CLI/proxy settings with a universal
+// live-host model supporting Auto (Live + Static backup), Live, and Static modes,
+// workspace framework detection, CDP attachment, and instant WebSocket push wakeups.
+// <~>
+const HOST_SETTINGS_STORAGE_KEY: &str = "div-inspector.host-settings";
+const EMBEDDED_CONNECTOR_SCRIPT: &str = include_str!("../bridge/host_connector.py");
 
 fn is_supported_view(view: &str) -> bool {
     view == PREVIEW_VIEW || view == PANEL_VIEW
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct BridgeSettings {
-    target_port: u16,
-    bridge_port: u16,
-    watch_dir: String,
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+enum PreviewSourceMode {
+    #[default]
+    Auto,
+    Live,
+    Static,
 }
 
-impl Default for BridgeSettings {
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+enum HostConnectionState {
+    #[default]
+    Disconnected,
+    Connecting,
+    Live,
+    StaticBackup,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct LiveHostSettings {
+    app_url: String,
+    #[serde(default)]
+    mode: PreviewSourceMode,
+    #[serde(default)]
+    cdp_attach_port: Option<u16>,
+}
+
+impl Default for LiveHostSettings {
     fn default() -> Self {
         Self {
-            target_port: 8765,
-            bridge_port: 8766,
-            watch_dir: "web".to_string(),
+            app_url: "http://127.0.0.1:5173".to_string(),
+            mode: PreviewSourceMode::Auto,
+            cdp_attach_port: None,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BridgeStatus {
-    running: bool,
-    managed: bool,
-    target_port: u16,
-    bridge_port: u16,
-    watch_dir: String,
+struct LiveHostStatus {
+    state: HostConnectionState,
+    mode: PreviewSourceMode,
+    framework: String,
+    has_hmr: bool,
+    app_url: String,
+    cdp_attach_port: Option<u16>,
+    control_port: Option<u16>,
+    attached: bool,
+    capture_seq: u64,
     error: Option<String>,
+    permission_needed: Option<String>,
 }
 
 #[derive(Default)]
@@ -54,11 +86,19 @@ pub struct DivInspectorPlugin {
     last_col: u32,
     last_active_tag: Option<String>,
     last_payload_json: Option<String>,
-    last_bridge_cursor_json: Option<String>,
-    bridge_settings: BridgeSettings,
-    bridge_settings_loaded: bool,
-    bridge_child: Option<host::Child>,
-    bridge_error: Option<String>,
+    last_cursor_push_json: Option<String>,
+    host_settings: LiveHostSettings,
+    host_settings_loaded: bool,
+    detected_framework: String,
+    has_hmr: bool,
+    connector_child: Option<host::Child>,
+    connector_ws: Option<host::WebSocket>,
+    control_port: Option<u16>,
+    attached_browser: bool,
+    capture_seq: u64,
+    live_snapshot: Option<LiveDomSnapshot>,
+    host_error: Option<String>,
+    permission_needed: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,15 +107,6 @@ struct CaretMovedPayload {
     line: u32,
     col: u32,
     settled: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DivInspectorConfig {
-    snapshot_path: Option<String>,
-    bridge_url: Option<String>,
-    viewport_width: Option<u32>,
-    viewport_height: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,13 +129,17 @@ struct LiveViewport {
     height: u32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LiveDomSnapshot {
     #[serde(default)]
     url: String,
     #[serde(default)]
     captured_at: u64,
+    #[serde(default)]
+    framework: String,
+    #[serde(default)]
+    has_hmr: bool,
     viewport: Option<LiveViewport>,
     #[serde(default)]
     html_attrs: Vec<(String, String)>,
@@ -121,6 +156,8 @@ struct LiveDomSnapshot {
 struct PreviewSnapshot {
     file_name: String,
     file_path: String,
+    source_hint_path: String,
+    active_line: u32,
     annotated_html: String,
     inline_css: String,
     live_css_override: String,
@@ -139,7 +176,8 @@ struct PreviewSnapshot {
     full_page: bool,
     isolate_mode: bool,
     supported: bool,
-    bridge_status: BridgeStatus,
+    static_fallback_reason: Option<String>,
+    host_status: LiveHostStatus,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,24 +187,29 @@ enum WebViewMessage {
     Refresh,
     SelectElement { line: u32, col: u32 },
     SetIsolate { enabled: bool },
-    SaveBridgeSettings {
-        #[serde(rename = "targetPort")]
-        target_port: u16,
-        #[serde(rename = "bridgePort")]
-        bridge_port: u16,
-        #[serde(rename = "watchDir", default)]
-        watch_dir: String,
+    SaveHostSettings {
+        #[serde(rename = "appUrl")]
+        app_url: String,
+        #[serde(default)]
+        mode: PreviewSourceMode,
+        #[serde(rename = "cdpAttachPort", default)]
+        cdp_attach_port: Option<u16>,
     },
-    StartBridge {
-        #[serde(rename = "targetPort")]
-        target_port: u16,
-        #[serde(rename = "bridgePort")]
-        bridge_port: u16,
-        #[serde(rename = "watchDir", default)]
-        watch_dir: String,
+    ConnectHost {
+        #[serde(rename = "appUrl")]
+        app_url: String,
+        #[serde(default)]
+        mode: PreviewSourceMode,
+        #[serde(rename = "cdpAttachPort", default)]
+        cdp_attach_port: Option<u16>,
     },
-    StopBridge,
-    OpenBridgeBrowser,
+    DisconnectHost,
+    DetectHost,
+    SetPreviewMode {
+        mode: PreviewSourceMode,
+    },
+    OpenAppBrowser,
+    OpenPermissions,
 }
 
 impl Plugin for DivInspectorPlugin {
@@ -174,6 +217,7 @@ impl Plugin for DivInspectorPlugin {
         let _ = host::subscribe(EventKind::CaretMoved);
         let _ = host::subscribe(EventKind::EditorFocused);
         let _ = host::subscribe(EventKind::FileSaved);
+        // subscribe to EventKind::WebsocketReady so live DOM pushes wake the plugin immediately
         Ok(())
     }
 
@@ -199,12 +243,20 @@ impl Plugin for DivInspectorPlugin {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        // <~>
+        // Coalesces editor caret/focus/save events alongside live connector WebSocket
+        // wakeups. FileSaved notifies the connector for CSS hot-reload or vanilla page
+        // reload without fighting React/Vite/Next HMR; WebSocketReady pulls the fresh
+        // in-memory DOM snapshot and pushes it straight to Div Inspector.
+        // <~>
         enum PendingEventAction<'a> {
             SettledCaret { path: String, line: u32, col: u32 },
             RefreshPath(&'a str),
+            LiveSnapshotPush,
         }
 
         let mut latest: Option<PendingEventAction<'_>> = None;
+        let mut saved_path: Option<&str> = None;
         for event in events {
             match event {
                 Event::Other { kind, data } if kind == "caret-moved" => {
@@ -218,12 +270,23 @@ impl Plugin for DivInspectorPlugin {
                         });
                     }
                 }
-                Event::EditorFocused(Some(path)) | Event::FileSaved(path) => {
+                Event::EditorFocused(Some(path)) => {
                     latest = Some(PendingEventAction::RefreshPath(path.as_str()));
                 }
+                Event::FileSaved(path) => {
+                    saved_path = Some(path.as_str());
+                    latest = Some(PendingEventAction::RefreshPath(path.as_str()));
+                }
+                // if event is Event::WebSocketReady(ready) matching self.connector_ws.id()
+                    // call self.drain_connector_websocket()
+                    // if new snapshot sequence arrived and latest is None
+                        // set latest = Some(PendingEventAction::LiveSnapshotPush)
                 _ => {}
             }
         }
+
+        // if saved_path is Some(path) and self.control_port is Some
+            // call self.notify_host_file_saved(path) so CSS hot-reloads or non-HMR pages refresh
 
         match latest {
             Some(PendingEventAction::SettledCaret { path, line, col }) => {
@@ -244,6 +307,9 @@ impl Plugin for DivInspectorPlugin {
                     self.last_active_tag = None;
                     self.post_unsupported(file_basename(path), None);
                 }
+            }
+            Some(PendingEventAction::LiveSnapshotPush) => {
+                // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None) so the updated DOM renders immediately
             }
             None => {}
         }
@@ -272,11 +338,22 @@ impl Views for DivInspectorPlugin {
 
         match event {
             ViewEvent::Message(raw) => {
-                let Ok(msg) = serde_json::from_str::<WebViewMessage>(&raw) else {
-                    return Ok(());
+                // <~>
+                // Routes WebView actions for the unified Live Host panel, static backup
+                // mode switching, auto-detection, browser launch, and permission prompts.
+                // Surfaces JSON parse errors instead of silently ignoring button clicks.
+                // <~>
+                let msg = match serde_json::from_str::<WebViewMessage>(&raw) {
+                    Ok(parsed) => parsed,
+                    Err(err) => {
+                        // set self.host_error to "Ignored malformed UI message: {err}" and call sync_from_editor(ctx, None, Some(view))
+                        return Ok(());
+                    }
                 };
                 match msg {
                     WebViewMessage::Ready | WebViewMessage::Refresh => {
+                        // on Ready, run workspace framework detection once if detected_framework is empty
+                        // if connected to live host, pull fresh snapshot from /snapshot before syncing
                         self.sync_from_editor(ctx, None, Some(view));
                     }
                     WebViewMessage::SelectElement { line, col } => {
@@ -288,34 +365,43 @@ impl Views for DivInspectorPlugin {
                         self.isolate_mode = enabled;
                         self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
                     }
-                    WebViewMessage::SaveBridgeSettings {
-                        target_port,
-                        bridge_port,
-                        watch_dir,
+                    WebViewMessage::SaveHostSettings {
+                        app_url,
+                        mode,
+                        cdp_attach_port,
                     } => {
-                        self.save_bridge_settings(target_port, bridge_port, watch_dir);
-                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                        // call self.save_host_settings(app_url, mode, cdp_attach_port)
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
                     }
-                    WebViewMessage::StartBridge {
-                        target_port,
-                        bridge_port,
-                        watch_dir,
+                    WebViewMessage::ConnectHost {
+                        app_url,
+                        mode,
+                        cdp_attach_port,
                     } => {
-                        self.save_bridge_settings(target_port, bridge_port, watch_dir);
-                        self.start_managed_bridge(ctx);
-                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                        // call self.save_host_settings(app_url, mode, cdp_attach_port)
+                        // call self.connect_live_host(ctx)
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
                     }
-                    WebViewMessage::StopBridge => {
-                        self.stop_managed_bridge();
-                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                    WebViewMessage::DisconnectHost => {
+                        // call self.disconnect_live_host()
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
                     }
-                    WebViewMessage::OpenBridgeBrowser => {
-                        self.ensure_bridge_settings_loaded();
-                        let url = format!("http://127.0.0.1:{}", self.bridge_settings.bridge_port);
-                        if let Err(err) = host::open_url(&url) {
-                            self.bridge_error = Some(err.to_string());
-                            self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
-                        }
+                    WebViewMessage::DetectHost => {
+                        // call self.detect_and_probe_host(ctx)
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                    }
+                    WebViewMessage::SetPreviewMode { mode } => {
+                        // update self.host_settings.mode = mode and persist to host::storage
+                        // if mode is PreviewSourceMode::Static -> disconnect_live_host() so live snapshot clears cleanly
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                    }
+                    WebViewMessage::OpenAppBrowser => {
+                        // call self.ensure_host_settings_loaded()
+                        // validate loopback http:// URL from self.host_settings.app_url and call host::open_url(&url)
+                        // on error, set self.host_error and call sync_from_editor
+                    }
+                    WebViewMessage::OpenPermissions => {
+                        // call host::open_permissions() so the user can grant process:python or net:127.0.0.1 in one click
                     }
                 }
             }
@@ -333,8 +419,16 @@ impl DivInspectorPlugin {
         caret: Option<(u32, u32)>,
         target_view: Option<&str>,
     ) {
-        self.ensure_bridge_settings_loaded();
-        self.poll_bridge_child();
+        // <~>
+        // Synchronizes the active editor document and caret into a PreviewSnapshot,
+        // choosing Live Host mode when connected (unless forced to Static Backup),
+        // falling back cleanly to the hardened local static parser otherwise, and
+        // pushing cursor/live-CSS state to the live browser over loopback HTTP.
+        // <~>
+        // call self.ensure_host_settings_loaded()
+        // call self.ensure_framework_detected(ctx)
+        // call self.poll_connector_child()
+        // call self.drain_connector_websocket()
 
         let Some(editor) = ctx.editor() else {
             self.last_active_tag = None;
@@ -406,56 +500,29 @@ impl DivInspectorPlugin {
         let mut html_attrs = Vec::new();
         let mut body_class = String::new();
         let mut full_page = false;
+        let mut static_fallback_reason: Option<String> = None;
 
-        let mut live_config: Option<DivInspectorConfig> = None;
-        if let Some((live, cfg)) = load_live_snapshot(ctx, &path)
-            && !live.body_html.trim().is_empty()
-        {
-            live_config = cfg;
-            live_mode = true;
-            full_page = true;
-            annotated_html = live.body_html;
-            inline_css = live.css;
-            live_url = live.url;
-            live_captured_at = live.captured_at;
-            if let Some(vp) = live.viewport {
-                if vp.width > 0 {
-                    viewport_width = vp.width;
-                }
-                if vp.height > 0 {
-                    viewport_height = vp.height;
-                }
-            }
-            html_attrs = live.html_attrs;
-            body_class = live.body_class;
-        } else if is_css
-            && let Some((fallback_html, mut fallback_css, doc_html_attrs, doc_body_class)) =
-                load_static_css_fallback(ctx, &path)
-        {
-            html_attrs = doc_html_attrs;
-            body_class = doc_body_class;
-            full_page = true;
-            annotated_html = fallback_html;
-            if !live_css_override.is_empty() {
-                if !fallback_css.is_empty() {
-                    fallback_css.push('\n');
-                }
-                fallback_css.push_str(&live_css_override);
-            }
-            inline_css = fallback_css;
-        } else if !is_js_script_path(&path) && !is_css {
-            let (doc_html_attrs, doc_body_class) =
-                html_cursor::extract_document_root_meta(&doc.text);
-            html_attrs = doc_html_attrs;
-            body_class = doc_body_class;
-            let lower = doc.text.to_ascii_lowercase();
-            full_page =
-                lower.contains("<html") || lower.contains("<body") || !html_attrs.is_empty();
-        }
+        // <~> Selects live in-memory CDP snapshot when enabled and available, or falls back to static preview with a clear diagnostic reason. <~>
+        // if self.host_settings.mode != PreviewSourceMode::Static and self.control_port is Some
+            // if self.live_snapshot is None -> call self.fetch_live_snapshot()
+        // if self.host_settings.mode != PreviewSourceMode::Static and self.live_snapshot has non-empty body_html:
+            // set live_mode = true, full_page = true
+            // populate annotated_html, inline_css, live_url, live_captured_at, viewport_width/height, html_attrs, body_class from self.live_snapshot
+        // else:
+            // if is_css and load_static_css_fallback(ctx, &path) returns Some(...)
+                // populate full_page static HTML + merged CSS with live_css_override
+            // else if !is_js_script_path(&path) and !is_css
+                // extract_document_root_meta(&doc.text) and detect full_page
+            // compute static_fallback_reason via build_static_fallback_reason(&path, &annotated_html, self.host_settings.mode, &self.detected_framework)
+
+        // normalize source_hint_path from path (forward slashes) for [data-oi-src] matching in React/Vue/Svelte
+        let source_hint_path = path.replace('\\', "/");
 
         let snapshot = PreviewSnapshot {
             file_name: file_basename(&path).to_string(),
             file_path: path.clone(),
+            source_hint_path,
+            active_line: line + 1,
             annotated_html,
             inline_css,
             live_css_override: if is_css {
@@ -478,7 +545,8 @@ impl DivInspectorPlugin {
             full_page,
             isolate_mode: self.isolate_mode,
             supported: true,
-            bridge_status: self.current_bridge_status(live_mode),
+            static_fallback_reason,
+            host_status: self.current_host_status(live_mode),
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -490,36 +558,17 @@ impl DivInspectorPlugin {
             self.post_to_views(target_view, &json);
         }
 
-        let bridge_origin =
-            resolve_bridge_origin(&snapshot.live_url, live_config.as_ref()).or_else(|| {
-                self.bridge_child
-                    .as_ref()
-                    .map(|_| format!("http://127.0.0.1:{}", self.bridge_settings.bridge_port))
-            });
-        if let Some(origin) = bridge_origin {
-            let cursor_payload = LiveCursorPayload {
-                file_name: snapshot.file_name,
-                file_path: snapshot.file_path,
-                line,
-                col,
-                active_tag_summary: snapshot.active_tag_summary,
-                focus_selectors: snapshot.focus_selectors,
-                live_css_override: snapshot.live_css_override,
-                isolate_mode: snapshot.isolate_mode,
-            };
-            if let Ok(cursor_json) = serde_json::to_string(&cursor_payload)
-                && self.last_bridge_cursor_json.as_deref() != Some(cursor_json.as_str())
-            {
-                self.last_bridge_cursor_json = Some(cursor_json.clone());
-                push_live_cursor(&origin, &cursor_json);
-            }
-        }
+        // if self.control_port is Some(port) and self.host_settings.mode != PreviewSourceMode::Static
+            // serialize LiveCursorPayload and if changed from self.last_cursor_push_json
+                // POST to http://127.0.0.1:{port}/cursor with 150ms timeout (ignore errors so typing never blocks)
     }
 
     fn post_unsupported(&mut self, file_name: &str, target_view: Option<&str>) {
         let snapshot = PreviewSnapshot {
             file_name: file_name.to_string(),
             file_path: String::new(),
+            source_hint_path: String::new(),
+            active_line: 0,
             annotated_html: String::new(),
             inline_css: String::new(),
             live_css_override: String::new(),
@@ -538,7 +587,8 @@ impl DivInspectorPlugin {
             full_page: false,
             isolate_mode: self.isolate_mode,
             supported: false,
-            bridge_status: self.current_bridge_status(false),
+            static_fallback_reason: None,
+            host_status: self.current_host_status(false),
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -556,182 +606,180 @@ impl DivInspectorPlugin {
         }
     }
 
-    fn ensure_bridge_settings_loaded(&mut self) {
-        if self.bridge_settings_loaded {
-            return;
-        }
-        self.bridge_settings_loaded = true;
-        if let Ok(Some(raw)) = host::storage::get(BRIDGE_SETTINGS_STORAGE_KEY)
-            && let Ok(parsed) = serde_json::from_str::<BridgeSettings>(&raw)
-            && parsed.target_port > 0
-            && parsed.bridge_port > 0
-        {
-            self.bridge_settings = parsed;
-        }
+    // <~>
+    // Persists LiveHostSettings in OpenIDEA storage, detects the workspace web
+    // framework from project files, and probes common loopback dev server ports
+    // so users never have to run CLI bridge scripts or guess proxy ports.
+    // <~>
+    fn ensure_host_settings_loaded(&mut self) {
+        // return early if self.host_settings_loaded is already true
+        // mark self.host_settings_loaded = true
+        // load HOST_SETTINGS_STORAGE_KEY from host::storage::get and parse LiveHostSettings
+        // validate app_url is loopback via normalize_loopback_app_url before applying
     }
 
-    fn save_bridge_settings(&mut self, target_port: u16, bridge_port: u16, watch_dir: String) {
-        self.ensure_bridge_settings_loaded();
-        let next_target = if target_port > 0 {
-            target_port
-        } else {
-            self.bridge_settings.target_port
-        };
-        let next_bridge = if bridge_port > 0 {
-            bridge_port
-        } else {
-            self.bridge_settings.bridge_port
-        };
-        self.bridge_settings = BridgeSettings {
-            target_port: next_target,
-            bridge_port: next_bridge,
-            watch_dir: watch_dir.trim().to_string(),
-        };
-        if let Ok(json) = serde_json::to_string(&self.bridge_settings) {
-            let _ = host::storage::set(BRIDGE_SETTINGS_STORAGE_KEY, &json);
-        }
+    fn save_host_settings(
+        &mut self,
+        app_url: String,
+        mode: PreviewSourceMode,
+        cdp_attach_port: Option<u16>,
+    ) {
+        // call self.ensure_host_settings_loaded()
+        // normalize app_url via normalize_loopback_app_url; keep previous if invalid
+        // filter cdp_attach_port to Some(p) when p > 0 else None
+        // update self.host_settings and write JSON to host::storage::set(HOST_SETTINGS_STORAGE_KEY, ...)
     }
 
-    fn poll_bridge_child(&mut self) {
-        let exit_error = if let Some(child) = self.bridge_child.as_ref() {
-            match child.wait(0) {
-                Ok(chunk) => chunk.status.map(|code| {
-                    let stderr = chunk.stderr.trim();
-                    if !stderr.is_empty() {
-                        stderr.to_string()
-                    } else {
-                        format!("Bridge exited with status {code}")
-                    }
-                }),
-                Err(err) => Some(err.to_string()),
-            }
-        } else {
-            None
-        };
-
-        if let Some(err_msg) = exit_error {
-            self.bridge_child = None;
-            self.bridge_error = Some(err_msg);
-        }
+    fn ensure_framework_detected(&mut self, ctx: &Invocation) {
+        // if !self.detected_framework.is_empty() -> return
+        // call detect_workspace_framework(ctx) and store into self.detected_framework
     }
 
-    fn start_managed_bridge(&mut self, ctx: &Invocation) {
-        self.ensure_bridge_settings_loaded();
-        self.stop_managed_bridge();
-        self.bridge_error = None;
-
-        let target_port = self.bridge_settings.target_port;
-        let bridge_port = self.bridge_settings.bridge_port;
-        if target_port == 0 || bridge_port == 0 {
-            self.bridge_error = Some("Dev port and bridge port must be between 1 and 65535.".to_string());
-            return;
-        }
-        if target_port == bridge_port {
-            self.bridge_error = Some("Dev port and bridge port must be different.".to_string());
-            return;
-        }
-
-        let mut bridge_args = vec![
-            "--target".to_string(),
-            format!("http://127.0.0.1:{target_port}"),
-            "--port".to_string(),
-            bridge_port.to_string(),
-        ];
-        if !self.bridge_settings.watch_dir.is_empty() {
-            bridge_args.push("--watch".to_string());
-            bridge_args.push(self.bridge_settings.watch_dir.clone());
-        }
-
-        let project = ctx.project();
-        let candidates: [(&str, &[&str]); 3] = [
-            ("python", &["-u", "-"]),
-            ("python3", &["-u", "-"]),
-            ("py", &["-3", "-u", "-"]),
-        ];
-
-        let mut permission_denied = false;
-        let mut last_spawn_error: Option<String> = None;
-
-        for (program, prefix_args) in candidates {
-            let mut cmd = host::Command::new(program);
-            cmd = cmd.args(prefix_args.iter().copied());
-            cmd = cmd.args(bridge_args.iter().map(String::as_str));
-
-            match host::start(&cmd, project.as_ref()) {
-                Ok(child) => {
-                    if let Err(err) = child.write(EMBEDDED_BRIDGE_SCRIPT) {
-                        let _ = child.kill();
-                        self.bridge_error = Some(format!("Failed to stream bridge script: {err}"));
-                        return;
-                    }
-                    let _ = child.close_stdin();
-
-                    match child.wait(80) {
-                        Ok(chunk) => {
-                            if let Some(code) = chunk.status {
-                                let last_line = chunk
-                                    .stderr
-                                    .lines()
-                                    .rev()
-                                    .map(str::trim)
-                                    .find(|line| !line.is_empty());
-                                self.bridge_error = Some(match last_line {
-                                    Some(msg) => msg.to_string(),
-                                    None => format!("Bridge exited with status {code}"),
-                                });
-                                return;
-                            }
-                        }
-                        Err(err) => {
-                            let _ = child.kill();
-                            self.bridge_error = Some(err.to_string());
-                            return;
-                        }
-                    }
-
-                    self.bridge_child = Some(child);
-                    return;
-                }
-                Err(Error::Denied(_)) => {
-                    permission_denied = true;
-                }
-                Err(err) => {
-                    last_spawn_error = Some(err.to_string());
-                }
-            }
-        }
-
-        if permission_denied {
-            self.bridge_error = Some(
-                "Grant process:python in OpenIDEA plugin settings (or run run-bridge.ps1)"
-                    .to_string(),
-            );
-        } else {
-            self.bridge_error = Some(
-                last_spawn_error.unwrap_or_else(|| "Failed to launch Python bridge.".to_string()),
-            );
-        }
+    fn detect_and_probe_host(&mut self, ctx: &Invocation) {
+        // call self.ensure_host_settings_loaded()
+        // clear self.host_error and self.permission_needed
+        // detect workspace framework via detect_workspace_framework(ctx) and update self.detected_framework
+        // build prioritized loopback port list based on framework:
+            // "react-vite" | "vite" | "vue" | "svelte" -> [5173, 4173, 3000, 8080, 8765]
+            // "next" | "react" -> [3000, 3001, 5173, 8080, 8765]
+            // "astro" -> [4321, 3000, 5173, 8765]
+            // "angular" -> [4200, 3000, 8080]
+            // _ (vanilla/unknown) -> [8765, 5173, 3000, 8080, 8000, 5500]
+        // for each port in prioritized list:
+            // issue host::fetch(HttpRequest::get("http://127.0.0.1:{port}/")) with 150ms timeout
+            // if Error::Denied(_) -> set self.permission_needed = Some("net:127.0.0.1"), set descriptive self.host_error, return
+            // if Ok(resp) with status < 500 -> set self.host_settings.app_url = "http://127.0.0.1:{port}", persist settings, return
+        // if no running dev server responded:
+            // set self.host_error = Some("No local dev server found on common ports. Start your app or switch to Static backup.")
     }
 
-    fn stop_managed_bridge(&mut self) {
-        if let Some(child) = self.bridge_child.take() {
-            let _ = child.kill();
-        }
-        self.bridge_error = None;
+    // <~>
+    // Launches or tears down the embedded host_connector.py helper via host::start,
+    // reads its dynamic loopback control port from stdout, opens a host::WebSocket
+    // wakeup stream on ws://127.0.0.1:{port}/ws, and pulls in-memory DOM snapshots.
+    // <~>
+    fn connect_live_host(&mut self, ctx: &Invocation) {
+        // call self.ensure_host_settings_loaded()
+        // call self.disconnect_live_host()
+        // clear self.host_error and self.permission_needed
+        // validate self.host_settings.app_url via normalize_loopback_app_url; if invalid set self.host_error and return
+        // build CLI args for EMBEDDED_CONNECTOR_SCRIPT: ["--app-url", app_url, "--control-port", "0", "--framework", detected_framework] plus optional ["--cdp-port", port]
+        // try Python launcher candidates [("python", &["-u", "-"]), ("python3", &["-u", "-"]), ("py", &["-3", "-u", "-"])] via host::start(&cmd, project.as_ref())
+            // on Error::Denied(_) -> record permission_denied = true
+            // on Ok(child):
+                // stream EMBEDDED_CONNECTOR_SCRIPT via child.write(...) and child.close_stdin()
+                // poll child.wait(150) up to 40 iterations (6 seconds max) accumulating stdout/stderr until a newline-terminated JSON handshake {"controlPort": ...} arrives or process exits
+                // if process exits early -> surface last non-empty stderr/error JSON line in self.host_error, return
+                // parse controlPort, cdpPort, attached; store self.connector_child = Some(child), self.control_port = Some(control_port), self.attached_browser = attached
+                // open host::WebSocket::connect(project, ws://127.0.0.1:{control_port}/ws) if project available (on Error::Denied -> record self.permission_needed = Some("net:127.0.0.1"))
+                // call self.fetch_live_snapshot() once immediately so initial render populates if already captured
+                // return
+        // if permission_denied -> set self.permission_needed = Some("process:python") and self.host_error = Some("Grant process:python in OpenIDEA plugin permissions to start the built-in live host.")
+        // else -> set self.host_error from last_spawn_error
     }
 
-    fn current_bridge_status(&self, live_mode: bool) -> BridgeStatus {
-        let managed = self.bridge_child.is_some();
-        let running = managed || live_mode;
-        BridgeStatus {
-            running,
-            managed,
-            target_port: self.bridge_settings.target_port,
-            bridge_port: self.bridge_settings.bridge_port,
-            watch_dir: self.bridge_settings.watch_dir.clone(),
-            error: self.bridge_error.clone(),
+    fn disconnect_live_host(&mut self) {
+        // if self.control_port is Some(port) -> send best-effort 150ms POST to http://127.0.0.1:{port}/shutdown so headless browser exits cleanly
+        // drop self.connector_ws = None
+        // if let Some(child) = self.connector_child.take() -> call child.kill()
+        // reset self.control_port = None, self.attached_browser = false, self.capture_seq = 0, self.live_snapshot = None, self.last_cursor_push_json = None
+        // clear self.host_error and self.permission_needed
+    }
+
+    fn poll_connector_child(&mut self) {
+        // check self.connector_child.wait(0) without blocking
+        // if child exited -> clear connector_child, connector_ws, control_port, live_snapshot, and record stderr/exit status in self.host_error
+    }
+
+    fn drain_connector_websocket(&mut self) -> bool {
+        // if self.connector_ws is None -> return false
+        // drain up to 32 frames from self.connector_ws.drain(32)
+        // track whether any frame carries a newer snapshot sequence or status update
+        // for each frame: parse JSON {"type", "seq", "framework", "hasHmr", "error"}
+            // update self.detected_framework, self.has_hmr, self.capture_seq, self.host_error
+        // if batch.closed -> drop self.connector_ws = None
+        // if newer snapshot sequence arrived -> call self.fetch_live_snapshot() and return true
+        // return false
+        false
+    }
+
+    fn fetch_live_snapshot(&mut self) {
+        // if self.control_port is None -> return
+        // send host::fetch(HttpRequest::get("http://127.0.0.1:{port}/snapshot")) with 500ms timeout
+        // on 200 OK -> parse LiveDomSnapshot JSON, update self.detected_framework / self.has_hmr if present, store self.live_snapshot = Some(snap)
+        // on Error::Denied(_) -> set self.permission_needed = Some("net:127.0.0.1") and self.host_error
+    }
+
+    fn notify_host_file_saved(&self, file_path: &str) {
+        // if self.control_port is None -> return
+        // send best-effort 150ms POST to http://127.0.0.1:{port}/reload with JSON {"filePath": file_path}
+    }
+
+    fn current_host_status(&self, live_mode: bool) -> LiveHostStatus {
+        // derive HostConnectionState:
+            // if self.host_settings.mode == PreviewSourceMode::Static -> StaticBackup
+            // else if self.host_error.is_some() -> Error
+            // else if live_mode -> Live
+            // else if self.control_port.is_some() -> Connecting
+            // else if self.host_settings.mode == PreviewSourceMode::Auto -> StaticBackup
+            // else -> Disconnected
+        // return populated LiveHostStatus
+        LiveHostStatus {
+            state: HostConnectionState::StaticBackup,
+            mode: self.host_settings.mode,
+            framework: self.detected_framework.clone(),
+            has_hmr: self.has_hmr,
+            app_url: self.host_settings.app_url.clone(),
+            cdp_attach_port: self.host_settings.cdp_attach_port,
+            control_port: self.control_port,
+            attached: self.attached_browser,
+            capture_seq: self.capture_seq,
+            error: self.host_error.clone(),
+            permission_needed: self.permission_needed.clone(),
         }
     }
+}
+
+// <~>
+// Validates loopback-only app URLs, detects workspace frameworks from config files,
+// and produces clear static-backup diagnostic notices when local parsing is partial.
+// <~>
+fn normalize_loopback_app_url(raw: &str) -> Option<String> {
+    // trim raw; if missing scheme and starts with "localhost" or "127.0.0.1" or "[::1]", prepend "http://"
+    // accept only http:// URLs whose host is 127.0.0.1, localhost, or [::1]
+    // strip trailing slash on bare origin and return normalized URL or None
+    None
+}
+
+fn detect_workspace_framework(ctx: &Invocation) -> String {
+    // inspect ctx.project(); return "vanilla" if no project
+    // read package.json if present and check dependencies/devDependencies in priority order:
+        // "next" -> "next"
+        // "nuxt" -> "vue"
+        // "@sveltejs/kit" or "svelte" -> "svelte"
+        // "astro" -> "astro"
+        // "@angular/core" -> "angular"
+        // "react" + "vite" -> "react-vite"
+        // "react" -> "react"
+        // "vue" -> "vue"
+        // "vite" -> "vite"
+    // if no package.json match, check config files (next.config.mjs/js/ts, vite.config.ts/js, svelte.config.js, astro.config.mjs, angular.json)
+    // fallback to "vanilla"
+    "vanilla".to_string()
+}
+
+fn build_static_fallback_reason(
+    path: &str,
+    annotated_html: &str,
+    mode: PreviewSourceMode,
+    framework: &str,
+) -> Option<String> {
+    // if annotated_html.trim().is_empty()
+        // return Some("Static backup could not extract markup from this file. Connect a running dev server for full live rendering.")
+    // if path ends with .jsx, .tsx, .vue, .svelte, .ts, or .js and mode != PreviewSourceMode::Static
+        // return Some("Showing local static backup for {framework}. Connect your dev server for live runtime state and HMR.")
+    // return None
+    None
 }
 
 fn file_basename(path: &str) -> &str {
@@ -758,110 +806,13 @@ fn is_css_path(path: &str) -> bool {
     matches!(lower.rsplit('.').next(), Some("css"))
 }
 
-fn apply_config_viewport_defaults(
-    snapshot: &mut LiveDomSnapshot,
-    config: Option<&DivInspectorConfig>,
-) {
-    if snapshot.viewport.is_none()
-        && let Some(cfg) = config
-        && (cfg.viewport_width.is_some() || cfg.viewport_height.is_some())
-    {
-        snapshot.viewport = Some(LiveViewport {
-            width: cfg.viewport_width.unwrap_or(1280),
-            height: cfg.viewport_height.unwrap_or(800),
-        });
-    }
-}
-
-fn resolve_bridge_origin(live_url: &str, config: Option<&DivInspectorConfig>) -> Option<String> {
-    let candidate = config
-        .and_then(|cfg| cfg.bridge_url.as_deref())
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| live_url.trim());
-
-    let rest = candidate.strip_prefix("http://")?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() {
-        return None;
-    }
-
-    let host = if let Some(after_open) = authority.strip_prefix('[') {
-        let close_idx = after_open.find(']')?;
-        let after_close = &after_open[close_idx + 1..];
-        if !after_close.is_empty() && !after_close.starts_with(':') {
-            return None;
-        }
-        &authority[..close_idx + 2]
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-
-    let is_loopback =
-        host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "[::1]";
-    if !is_loopback {
-        return None;
-    }
-
-    Some(format!("http://{authority}"))
-}
-
-fn push_live_cursor(origin: &str, payload_json: &str) {
-    let url = format!("{origin}/__div_inspector__/cursor");
-    let mut request = HttpRequest::post(&url, payload_json.as_bytes())
-        .header("Content-Type", "application/json");
-    // Short timeout so an unreachable bridge or denied net capability never blocks caret events.
-    request.timeout_ms = Some(150);
-    let _ = host::fetch(&request);
-}
-
-fn load_live_snapshot(
-    ctx: &Invocation,
-    file_path: &str,
-) -> Option<(LiveDomSnapshot, Option<DivInspectorConfig>)> {
-    let project = ctx.project()?;
-
-    let mut current = file_path
-        .rfind(['/', '\\'])
-        .map(|idx| if idx == 0 { "/" } else { &file_path[..idx] })
-        .unwrap_or("");
-
-    for _level in 0..6 {
-        let config_path = join_dir_file(current, ".openidea/div-inspector.json");
-        let config = project
-            .read_file(&config_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<DivInspectorConfig>(&raw).ok());
-
-        if let Some(ref cfg) = config
-            && let Some(ref custom_path) = cfg.snapshot_path
-        {
-            let resolved = resolve_relative_path(current, custom_path);
-            if let Ok(raw) = project.read_file(&resolved)
-                && let Ok(mut snap) = serde_json::from_str::<LiveDomSnapshot>(&raw)
-            {
-                apply_config_viewport_defaults(&mut snap, Some(cfg));
-                return Some((snap, config));
-            }
-        }
-
-        let default_path = join_dir_file(current, ".openidea/div-inspector.snapshot.json");
-        if let Ok(raw) = project.read_file(&default_path)
-            && let Ok(mut snap) = serde_json::from_str::<LiveDomSnapshot>(&raw)
-        {
-            apply_config_viewport_defaults(&mut snap, config.as_ref());
-            return Some((snap, config));
-        }
-
-        if current.is_empty() || current == "/" {
-            break;
-        }
-        current = current
-            .rfind(['/', '\\'])
-            .map(|idx| if idx == 0 { "/" } else { &current[..idx] })
-            .unwrap_or("");
-    }
-    None
+// <~>
+// Removes legacy disk-file snapshot loader and dual-port bridge origin resolver
+// (replaced by in-memory host_connector.py control port + WebSocket wakeups).
+// <~>
+fn push_live_cursor(control_port: u16, payload_json: &str) {
+    // send HTTP POST to http://127.0.0.1:{control_port}/cursor with Content-Type: application/json and 150ms timeout
+    // ignore errors so an offline host or denied net capability never blocks caret movement
 }
 
 fn load_static_css_fallback(

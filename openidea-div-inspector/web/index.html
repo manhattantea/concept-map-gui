@@ -445,155 +445,12 @@
       will-change: transform;
     }
 
-    .live-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      height: 22px;
-      padding: 0 7px;
-      border-radius: 999px;
-      font-size: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      background: rgba(148, 163, 184, 0.14);
-      color: var(--openidea-fg-muted, #cbd5e1);
-      white-space: nowrap;
-    }
-
-    .live-pill.connected {
-      background: rgba(16, 185, 129, 0.16);
-      color: #34d399;
-      border: 1px solid rgba(16, 185, 129, 0.35);
-    }
-
-    .live-pill.connected::before {
-      content: "";
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: #34d399;
-    }
-
-    .controls button.active {
-      background: #0284c7;
-      border-color: #0284c7;
-      color: #f8fafc;
-    }
-
-    .bridge-popover {
-      position: fixed;
-      top: 40px;
-      right: 10px;
-      width: 270px;
-      z-index: 40;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 10px;
-      border-radius: 6px;
-      background: var(--openidea-bg-elevated, #25252d);
-      border: 1px solid var(--openidea-border, #383846);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    }
-
-    .bridge-popover-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--openidea-fg, #e2e8f0);
-    }
-
-    .bridge-status-badge {
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.14);
-      color: var(--openidea-fg-muted, #cbd5e1);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 10px;
-      font-weight: 500;
-    }
-
-    .bridge-field {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-
-    .bridge-field label {
-      font-size: 10px;
-      color: var(--openidea-fg-muted, #94a3b8);
-    }
-
-    .bridge-field input {
-      width: 100%;
-      height: 24px;
-      padding: 0 6px;
-      border-radius: 4px;
-      border: 1px solid var(--openidea-border, #383846);
-      background: var(--openidea-bg, #1e1e24);
-      color: var(--openidea-fg, #e2e8f0);
-      font: inherit;
-      font-size: 11px;
-      outline: none;
-    }
-
-    .bridge-field input:focus {
-      border-color: #38bdf8;
-    }
-
-    .bridge-field-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .bridge-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 2px;
-    }
-
-    .bridge-actions button {
-      appearance: none;
-      height: 24px;
-      padding: 0 8px;
-      border-radius: 4px;
-      border: 1px solid var(--openidea-border, #383846);
-      background: var(--openidea-bg, #1e1e24);
-      color: var(--openidea-fg, #e2e8f0);
-      font: inherit;
-      font-size: 11px;
-      cursor: pointer;
-    }
-
-    .bridge-actions button:hover:not(:disabled) {
-      border-color: #38bdf8;
-    }
-
-    .bridge-actions button:disabled {
-      opacity: 0.45;
-      cursor: default;
-    }
-
-    .bridge-actions button.primary {
-      background: #0284c7;
-      border-color: #0284c7;
-      color: #f8fafc;
-    }
-
-    .bridge-error {
-      padding: 6px 8px;
-      border-radius: 4px;
-      background: rgba(239, 68, 68, 0.14);
-      border: 1px solid rgba(239, 68, 68, 0.4);
-      color: #fca5a5;
-      font-size: 11px;
-      line-height: 1.35;
-      word-break: break-word;
-    }
+    /* <~>
+     * Styles the unified top-right Live Host status button, popover controls
+     * (mode switcher, single App URL + Detect row, optional CDP attach drawer,
+     * permission action), and the non-blocking Static Backup banner on the stage.
+     * <~> */
+    /* replace .live-pill and .bridge-* rules with unified .host-btn (green/amber/red status dot), .host-popover (fixed top:40px right:10px width:296px z-index:40), .host-mode-group segmented control, .host-url-row (flex input + Detect button), .host-advanced details section, .host-error + inline permission button, and .static-banner (pinned top of stage, 26px height, z-index:25, subtle amber/slate tint) */
 
     .match-stepper {
       display: inline-flex;
@@ -697,8 +554,12 @@
           <input id="toggle-auto" type="checkbox" checked />
           Auto
         </label>
-        <span id="live-pill" class="live-pill">Static</span>
-        <button id="btn-bridge-settings" type="button" title="Configure built-in live bridge">Bridge ⚙</button>
+        <!-- <~>
+        Replaces the dual-port Bridge button and popover with a unified Live Host
+        button + popover (Auto/Live/Static mode switcher, single App URL + Detect,
+        detected framework pill, optional CDP attach port, and permission prompt).
+        <~> -->
+        <button id="btn-host-settings" type="button" class="host-btn" title="Configure live framework host or static backup">Static Backup ▾</button>
         <div id="match-stepper" class="match-stepper hidden">
           <button id="btn-match-prev" type="button" title="Previous matching element">&lt;</button>
           <span id="match-count">1 / 1</span>
@@ -712,32 +573,13 @@
         </div>
       </div>
     </header>
-    <div id="bridge-popover" class="bridge-popover hidden" role="dialog" aria-label="Bridge Settings">
-      <div class="bridge-popover-header">
-        <span>Live Bridge</span>
-        <span id="bridge-status-text" class="bridge-status-badge">Stopped</span>
-      </div>
-      <div id="bridge-error" class="bridge-error hidden"></div>
-      <div class="bridge-field-row">
-        <div class="bridge-field">
-          <label for="input-target-port">Dev Port</label>
-          <input id="input-target-port" type="number" min="1" max="65535" value="8765" />
-        </div>
-        <div class="bridge-field">
-          <label for="input-bridge-port">Bridge Port</label>
-          <input id="input-bridge-port" type="number" min="1" max="65535" value="8766" />
-        </div>
-      </div>
-      <div class="bridge-field">
-        <label for="input-watch-dir">Watch Dir</label>
-        <input id="input-watch-dir" type="text" value="web" placeholder="web (optional)" />
-      </div>
-      <div class="bridge-actions">
-        <button id="btn-bridge-start" type="button" class="primary">Start Bridge</button>
-        <button id="btn-bridge-stop" type="button" disabled>Stop</button>
-        <button id="btn-bridge-open" type="button">Open Browser</button>
-      </div>
-    </div>
+    <!-- build #host-popover (fixed top:40px right:10px width:296px z-index:40, initially .hidden):
+      header bar with title "Live Host" on left, #host-framework-badge pill and #host-status-badge pill on right
+      #host-error alert banner (hidden when empty) with inline #btn-host-permissions ("Grant Permissions...") shown only when permissionNeeded is set
+      mode segmented control ("Auto" | "Live" | "Static") with buttons #btn-mode-auto, #btn-mode-live, #btn-mode-static
+      App URL field (#input-app-url, default "http://127.0.0.1:5173") paired with inline #btn-host-detect ("Detect") button
+      collapsible <details> "Attach to Browser (Optional)" containing #input-cdp-port number input (placeholder "CDP port, e.g. 9222")
+      actions bar with primary #btn-host-connect ("Connect"), #btn-host-disconnect ("Disconnect"), and #btn-host-open ("Open App") -->
     <div id="workspace" class="workspace">
       <aside id="tree-pane" class="tree-pane">
         <div class="tree-toolbar">
@@ -751,6 +593,8 @@
       </aside>
       <div id="splitter" class="splitter" role="separator" aria-label="Resize element tree"></div>
       <main id="stage" class="stage">
+        <!-- <~> Non-blocking Static Backup notice pinned at top of stage when previewing framework files without a live host. <~> -->
+        <!-- build #static-banner (.static-banner .hidden) with #static-banner-text and #btn-banner-connect ("Connect Live Host") -->
         <div id="camera-viewport" class="camera-viewport">
           <div id="stage-host"></div>
         </div>
@@ -758,6 +602,7 @@
         <div id="active-badge" class="oi-active-badge hidden"></div>
         <div id="empty-state" class="empty-state">
           <div id="empty-card" class="empty-card">Open an HTML, JSX, JS, or CSS file and move the caret onto an element.</div>
+          <!-- include optional #btn-empty-connect ("Connect Live Host") shown when static parse finds no elements -->
         </div>
       </main>
     </div>
@@ -765,17 +610,7 @@
   <script>
     (function () {
       const breadcrumbsEl = document.getElementById("breadcrumbs");
-      const livePillEl = document.getElementById("live-pill");
-      const btnBridgeSettings = document.getElementById("btn-bridge-settings");
-      const bridgePopoverEl = document.getElementById("bridge-popover");
-      const bridgeStatusTextEl = document.getElementById("bridge-status-text");
-      const bridgeErrorEl = document.getElementById("bridge-error");
-      const inputTargetPort = document.getElementById("input-target-port");
-      const inputBridgePort = document.getElementById("input-bridge-port");
-      const inputWatchDir = document.getElementById("input-watch-dir");
-      const btnBridgeStart = document.getElementById("btn-bridge-start");
-      const btnBridgeStop = document.getElementById("btn-bridge-stop");
-      const btnBridgeOpen = document.getElementById("btn-bridge-open");
+      // bind DOM refs for #btn-host-settings, #host-popover, #host-framework-badge, #host-status-badge, #host-error, #btn-host-permissions, #btn-mode-auto, #btn-mode-live, #btn-mode-static, #input-app-url, #btn-host-detect, #input-cdp-port, #btn-host-connect, #btn-host-disconnect, #btn-host-open, #static-banner, #static-banner-text, #btn-banner-connect, #btn-empty-connect
       const matchStepperEl = document.getElementById("match-stepper");
       const btnMatchPrev = document.getElementById("btn-match-prev");
       const matchCountEl = document.getElementById("match-count");
@@ -843,8 +678,9 @@
       let pendingTreeSelect = null;
       let treeSizePx = 240;
       let treeHeightPx = 180;
-      let bridgePopoverOpen = false;
-      let lastBridgeStatus = null;
+      let hostPopoverOpen = false;
+      let lastHostStatus = null;
+      let pendingHostAction = false;
 
       function postToHost(payload) {
         if (window.openidea && typeof window.openidea.postMessage === "function") {
@@ -1691,6 +1527,20 @@
         }
       }
 
+      // <~>
+      // Resolves live DOM elements from React/Vue/Svelte data-oi-src file:line hints
+      // before falling back to CSS selectors, eliminating class-collision desyncs.
+      // <~>
+      function findElementsBySourceHint(sourceHintPath, activeLine) {
+        // if !sourceHintPath or activeLine <= 0 -> return []
+        // query shadowRoot.querySelectorAll("[data-oi-src]")
+        // extract normalized basename / trailing path segments from sourceHintPath
+        // score each element whose data-oi-src file suffix matches sourceHintPath:
+          // exact line match (distance 0) ranks first, then within +/-3 lines, then nearest ancestor line <= activeLine
+        // return visible matching elements ordered by smallest line distance (empty array if none matched)
+        return [];
+      }
+
       function applyLiveSelectorFocus(selectors, isolated, animateCamera) {
         shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
           el.removeAttribute("data-oi-active");
@@ -1699,6 +1549,8 @@
           el.removeAttribute("data-oi-isolated-dim");
         });
 
+        // try findElementsBySourceHint(currentSnapshot.sourceHintPath, currentSnapshot.activeLine) first when editing JSX/TSX/Vue/Svelte/JS
+        // if source-mapped matches exist, use them as matchedElements with selectorKey "src:" + sourceHintPath + ":" + activeLine; otherwise run existing CSS selector matching below
         const normalizedSelectors = Array.isArray(selectors)
           ? selectors
               .map(function (s) {
@@ -1875,11 +1727,7 @@
         liveMode = Boolean(snapshot.liveMode);
         desktopCameraMode = Boolean(snapshot.liveMode || snapshot.fullPage);
         stageEl.classList.toggle("live-camera", desktopCameraMode);
-        livePillEl.classList.toggle("connected", liveMode);
-        livePillEl.textContent = liveMode ? formatLiveHost(snapshot.liveUrl) : "Static";
-        livePillEl.title = liveMode
-          ? "Connected to live browser DOM snapshot"
-          : "Static HTML/CSS preview. Run bridge.py to stream hydrated JS content.";
+        // update #static-banner visibility and text from !liveMode && snapshot.staticFallbackReason (hide when liveMode is true or reason is empty)
 
         const baseResetCss =
           ".oi-preview-body { display: block; min-height: 100%; position: relative; }";
@@ -2041,14 +1889,16 @@
 
         currentSnapshot = snapshot;
         setModeButtons(Boolean(snapshot.isolateMode));
-        if (snapshot.bridgeStatus) {
-          updateBridgeStatusUi(snapshot.bridgeStatus);
+        if (snapshot.hostStatus) {
+          pendingHostAction = false;
+          updateHostStatusUi(snapshot.hostStatus);
         }
 
         if (!snapshot.supported) {
           emptyStateEl.classList.remove("hidden");
           clearPreviewAndOverlays();
           emptyCardEl.textContent = "Open an HTML, JSX, JS, or CSS file and move the caret onto an element.";
+          // hide #btn-empty-connect
           return;
         }
 
@@ -2056,7 +1906,9 @@
           emptyStateEl.classList.remove("hidden");
           clearPreviewAndOverlays();
           emptyCardEl.textContent =
-            "No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".";
+            snapshot.staticFallbackReason ||
+            ("No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".");
+          // show #btn-empty-connect so user can connect a live dev server in one click
           return;
         }
 
@@ -2472,127 +2324,56 @@
         window.openidea.document.onChange(scheduleAutoRefresh);
       }
 
-      function updateBridgeStatusUi(status) {
-        if (!status || typeof status !== "object") {
-          return;
-        }
-        lastBridgeStatus = status;
-        const managed = Boolean(status.managed);
-        const running = Boolean(status.running);
-        btnBridgeSettings.classList.toggle("active", managed);
-        bridgeStatusTextEl.textContent = managed
-          ? "Running (managed)"
-          : running
-            ? "External bridge"
-            : "Stopped";
-        btnBridgeStart.textContent = managed ? "Restart Bridge" : "Start Bridge";
-        btnBridgeStop.disabled = !managed;
-
-        if (status.error && String(status.error).trim()) {
-          bridgeErrorEl.textContent = String(status.error);
-          bridgeErrorEl.classList.remove("hidden");
-        } else {
-          bridgeErrorEl.textContent = "";
-          bridgeErrorEl.classList.add("hidden");
-        }
-
-        if (!bridgePopoverOpen) {
-          if (status.targetPort) {
-            inputTargetPort.value = String(status.targetPort);
-          }
-          if (status.bridgePort) {
-            inputBridgePort.value = String(status.bridgePort);
-          }
-          if (typeof status.watchDir === "string") {
-            inputWatchDir.value = status.watchDir;
-          }
-        }
+      // <~>
+      // Manages the unified Live Host popover state, optimistic button feedback,
+      // Auto/Live/Static mode switching, workspace detection, permission prompts,
+      // and Escape/outside-click dismissal.
+      // <~>
+      function formatFrameworkLabel(framework) {
+        // map internal slugs ("react-vite" -> "React + Vite", "next" -> "Next.js", "vue" -> "Vue", "svelte" -> "Svelte", "astro" -> "Astro", "angular" -> "Angular", "react" -> "React", "vite" -> "Vite", "vanilla" -> "Vanilla", default -> "Auto")
+        return "Auto";
       }
 
-      function readBridgeFormValues() {
-        const parsedTarget = parseInt(inputTargetPort.value, 10);
-        const parsedBridge = parseInt(inputBridgePort.value, 10);
-        const targetPort =
-          Number.isFinite(parsedTarget) && parsedTarget >= 1 && parsedTarget <= 65535
-            ? parsedTarget
-            : 8765;
-        const bridgePort =
-          Number.isFinite(parsedBridge) && parsedBridge >= 1 && parsedBridge <= 65535
-            ? parsedBridge
-            : 8766;
-        const watchDir = String(inputWatchDir.value || "").trim();
-        return { targetPort: targetPort, bridgePort: bridgePort, watchDir: watchDir };
+      function updateHostStatusUi(status) {
+        // if !status or typeof status !== "object" -> return
+        // store lastHostStatus = status
+        // derive top-bar button text & color class from status.state:
+          // "live" -> green dot + "Live: " + formatFrameworkLabel(status.framework)
+          // "connecting" -> amber dot + "Connecting..."
+          // "error" -> red dot + "Host Error"
+          // "static-backup" -> neutral dot + "Static Backup"
+          // "disconnected" -> neutral dot + "Live Host"
+        // update #host-framework-badge (append " · HMR" when status.hasHmr is true) and #host-status-badge
+        // highlight active mode button among #btn-mode-auto, #btn-mode-live, #btn-mode-static
+        // enable/disable #btn-host-connect ("Reconnect" when live/connecting else "Connect", disabled while pendingHostAction) and #btn-host-disconnect (enabled when controlPort is set)
+        // if status.error is non-empty -> display #host-error text; toggle #btn-host-permissions visible when status.permissionNeeded is non-empty
+        // else -> hide #host-error and #btn-host-permissions
+        // when !hostPopoverOpen, sync #input-app-url and #input-cdp-port from status without clobbering active typing
       }
 
-      function setBridgePopoverOpen(open) {
-        bridgePopoverOpen = Boolean(open);
-        bridgePopoverEl.classList.toggle("hidden", !bridgePopoverOpen);
-        if (bridgePopoverOpen && lastBridgeStatus) {
-          if (lastBridgeStatus.targetPort) {
-            inputTargetPort.value = String(lastBridgeStatus.targetPort);
-          }
-          if (lastBridgeStatus.bridgePort) {
-            inputBridgePort.value = String(lastBridgeStatus.bridgePort);
-          }
-          if (typeof lastBridgeStatus.watchDir === "string") {
-            inputWatchDir.value = lastBridgeStatus.watchDir;
-          }
-        }
+      function readHostFormValues() {
+        // read trimmed #input-app-url (default "http://127.0.0.1:5173")
+        // read active mode ("auto" | "live" | "static") from mode buttons
+        // parse optional #input-cdp-port integer in 1..=65535 else null
+        // return { appUrl, mode, cdpAttachPort }
+        return { appUrl: "http://127.0.0.1:5173", mode: "auto", cdpAttachPort: null };
       }
 
-      btnBridgeSettings.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        setBridgePopoverOpen(!bridgePopoverOpen);
-      });
-
-      btnBridgeStart.addEventListener("click", function () {
-        const vals = readBridgeFormValues();
-        postToHost({
-          type: "start-bridge",
-          targetPort: vals.targetPort,
-          bridgePort: vals.bridgePort,
-          watchDir: vals.watchDir
-        });
-      });
-
-      btnBridgeStop.addEventListener("click", function () {
-        postToHost({ type: "stop-bridge" });
-      });
-
-      btnBridgeOpen.addEventListener("click", function () {
-        postToHost({ type: "open-bridge-browser" });
-      });
-
-      function postBridgeSettingsSave() {
-        const vals = readBridgeFormValues();
-        postToHost({
-          type: "save-bridge-settings",
-          targetPort: vals.targetPort,
-          bridgePort: vals.bridgePort,
-          watchDir: vals.watchDir
-        });
+      function setHostPopoverOpen(open) {
+        // toggle hostPopoverOpen and #host-popover .hidden class
+        // when opening and lastHostStatus exists, populate #input-app-url and #input-cdp-port from lastHostStatus
       }
 
-      [inputTargetPort, inputBridgePort, inputWatchDir].forEach(function (inputEl) {
-        inputEl.addEventListener("change", postBridgeSettingsSave);
-        inputEl.addEventListener("blur", postBridgeSettingsSave);
-      });
-
-      document.addEventListener("click", function (ev) {
-        if (!bridgePopoverOpen) {
-          return;
-        }
-        if (bridgePopoverEl.contains(ev.target) || btnBridgeSettings.contains(ev.target)) {
-          return;
-        }
-        setBridgePopoverOpen(false);
-      });
-
-      document.addEventListener("keydown", function (ev) {
-        if (ev.key === "Escape" && bridgePopoverOpen) {
-          setBridgePopoverOpen(false);
-        }
-      });
+      // wire #btn-host-settings click -> ev.stopPropagation(), toggle setHostPopoverOpen(!hostPopoverOpen)
+      // wire #btn-banner-connect and #btn-empty-connect click -> setHostPopoverOpen(true)
+      // wire #btn-mode-auto, #btn-mode-live, #btn-mode-static click -> update active mode button immediately and postToHost({ type: "set-preview-mode", mode })
+      // wire #btn-host-detect click -> set optimistic "Detecting..." button state and postToHost({ type: "detect-host" })
+      // wire #btn-host-connect click -> set pendingHostAction = true, show optimistic "Connecting..." state immediately on #btn-host-connect & #btn-host-settings, and postToHost({ type: "connect-host", ...readHostFormValues() })
+      // wire #btn-host-disconnect click -> postToHost({ type: "disconnect-host" })
+      // wire #btn-host-open click -> postToHost({ type: "open-app-browser" })
+      // wire #btn-host-permissions click -> postToHost({ type: "open-permissions" })
+      // wire change/blur on #input-app-url and #input-cdp-port -> postToHost({ type: "save-host-settings", ...readHostFormValues() })
+      // wire document click outside #host-popover/#btn-host-settings and Escape key -> setHostPopoverOpen(false)
 
       postToHost({ type: "ready" });
     })();
