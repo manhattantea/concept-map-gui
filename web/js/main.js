@@ -1,6 +1,7 @@
 import { renderFileBrowser, toggleAllTiers } from "./browser.js";
 import {
 	applyPaneLayout,
+	closeTopBarMenus,
 	syncMobileTabs,
 	wirePaneDragAndResize,
 } from "./layout.js";
@@ -67,14 +68,16 @@ function applyBundle(bundle, preferredMapName = null) {
 			zipBtn.type = "button";
 			zipBtn.className = "chrome-btn primary-btn";
 			zipBtn.textContent = "Open .zip";
-			zipBtn.addEventListener("click", () => $("zip-file-input")?.click());
+			// route through open-zip-btn so empty-state button uses the native local picker first
+			zipBtn.addEventListener("click", () => $("open-zip-btn")?.click());
 
 			const folderBtn = document.createElement("button");
 			folderBtn.type = "button";
 			folderBtn.className = "chrome-btn";
 			folderBtn.textContent = "Open Folder";
+			// route through open-folder-btn so empty-state button uses the native local picker first
 			folderBtn.addEventListener("click", () =>
-				$("folder-file-input")?.click(),
+				$("open-folder-btn")?.click(),
 			);
 
 			actions.append(zipBtn, folderBtn);
@@ -192,6 +195,8 @@ function wireGlobalControls() {
 	fontBtn?.addEventListener("click", (ev) => {
 		ev.stopPropagation();
 		if (!fontPopover) return;
+		// <~> Dismisses sibling top-bar menus (View, Open Map) before opening Font Settings. <~>
+		// call closeTopBarMenus("font-popover")
 		const nextHidden = !fontPopover.hidden;
 		fontPopover.hidden = nextHidden;
 		fontBtn.setAttribute("aria-expanded", String(!nextHidden));

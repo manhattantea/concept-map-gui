@@ -34,6 +34,11 @@ type ServerState struct {
 	mapsDir      string
 	diskMaps     []cmap.MapBundle
 	uploadedMaps []cmap.MapBundle
+	// <~>
+	// Tracks local folder and .zip paths opened via the native picker so Reload Local
+	// Maps can re-read them directly from disk alongside auto-discovered maps.
+	// <~>
+	openedPaths []string
 }
 
 func main() {
@@ -51,6 +56,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/data", state.handleGetData)
+	mux.HandleFunc("/api/open-local", state.handleOpenLocal)
 	mux.HandleFunc("/api/upload", state.handleUpload)
 	mux.HandleFunc("/api/reload", state.handleReload)
 
@@ -183,9 +189,64 @@ func (s *ServerState) buildPayload() cmap.BundlePayload {
 
 func (s *ServerState) reloadDiskMaps() {
 	loaded := cmap.DiscoverAndLoadDir(s.mapsDir)
+
+	// <~>
+	// Re-loads any local folders or .zip files previously opened via the native picker
+	// so manual edits on disk are reflected when the user clicks Reload Local Maps.
+	// <~>
+	// snapshot s.openedPaths under read lock
+	// for each saved path in snapshot
+		// call loadLocalPath(path) to re-read from disk
+		// if load succeeds and bundle has cards
+			// replace existing bundle with matching Name in loaded, or append it
+
 	s.mu.Lock()
 	s.diskMaps = loaded
 	s.mu.Unlock()
+}
+
+// <~>
+// Loads a single concept map folder or .zip file directly from a local filesystem
+// path without HTTP upload, normalizing if the user picked the inner concepts/ folder.
+// <~>
+func loadLocalPath(targetPath string) (cmap.MapBundle, error) {
+	// stat targetPath; if error return error
+	// if targetPath is a directory
+		// if basename is "concepts" (case-insensitive) and targetPath directly contains .json files
+			// promote targetPath to its parent directory so LoadFolder finds concepts/
+		// call cmap.LoadFolder(targetPath)
+		// if resulting bundle has 0 cards, return error describing missing concept JSONs
+		// return compiled bundle and nil
+	// if targetPath ends with ".zip" (case-insensitive)
+		// read bytes from disk with os.ReadFile(targetPath)
+		// call cmap.LoadZipBytes(filepath.Base(targetPath), data) and return result
+	// otherwise return unsupported local file error
+}
+
+// <~>
+// Handles POST /api/open-local by opening the native OS folder or .zip picker,
+// loading the chosen path directly from disk, and registering it for future reloads.
+// <~>
+func (s *ServerState) handleOpenLocal(w http.ResponseWriter, r *http.Request) {
+	// reject non-POST methods with 405 Method Not Allowed
+	// decode JSON request body into struct { Kind string } ("folder" or "zip")
+	// call pickLocalPath(req.Kind)
+	// if err is ErrPickerCanceled
+		// return 200 OK with { "canceled": true }
+	// if err is ErrPickerUnavailable
+		// return 501 Not Implemented with { "error": err.Error(), "fallback": true }
+	// if any other picker error
+		// return 500 Internal Server Error with error JSON
+
+	// call loadLocalPath(selectedPath)
+	// if load fails
+		// return 400 Bad Request with error JSON
+
+	// acquire write lock on s.mu
+		// append selectedPath to s.openedPaths if not already present (case-normalized on Windows)
+		// upsert compiled bundle into s.diskMaps by matching Name
+	// release write lock
+	// return 200 OK with { "bundle": s.buildPayload(), "selectedMapName": compiled.Name }
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

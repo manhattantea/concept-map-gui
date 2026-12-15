@@ -127,6 +127,22 @@ export function renderViewMenu(onLayoutChange) {
 	menu.appendChild(resetBtn);
 }
 
+// <~>
+// Closes all top-bar dropdowns and popovers (View, Open Map, Font Settings) except
+// an optional target menu ID so opening one menu always dismisses any open sibling.
+// <~>
+export function closeTopBarMenus(exceptMenuId = null) {
+	// define top-bar menu/button pairs:
+	//   ("view-menu-dropdown", "view-menu-btn")
+	//   ("open-map-dropdown", "open-map-btn")
+	//   ("font-popover", "font-settings-btn")
+	// for each (menuId, btnId) pair
+		// if menuId equals exceptMenuId, continue
+		// look up menu and button elements via $()
+		// if menu exists, set menu.hidden = true
+		// if button exists, set aria-expanded to "false"
+}
+
 export function wirePaneDragAndResize(onTreeResize) {
 	let draggedPaneId = null;
 
@@ -247,6 +263,8 @@ export function wirePaneDragAndResize(onTreeResize) {
 	if (viewBtn && viewMenu) {
 		viewBtn.addEventListener("click", (ev) => {
 			ev.stopPropagation();
+			// <~> Dismisses sibling top-bar menus (Open Map, Font Settings) before opening View. <~>
+			// call closeTopBarMenus("view-menu-dropdown")
 			const nextHidden = !viewMenu.hidden;
 			viewMenu.hidden = nextHidden;
 			viewBtn.setAttribute("aria-expanded", String(!nextHidden));
@@ -261,6 +279,7 @@ export function wirePaneDragAndResize(onTreeResize) {
 				viewBtn.setAttribute("aria-expanded", "false");
 			}
 		});
+		// close View menu on Escape key
 	}
 
 	document.querySelectorAll(".mobile-tab-btn").forEach((btn) => {
