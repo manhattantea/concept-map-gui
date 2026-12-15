@@ -16,6 +16,7 @@ from pathlib import Path
 SNAPSHOT_ENDPOINT = "/__div_inspector__/snapshot"
 CURSOR_ENDPOINT = "/__div_inspector__/cursor"
 EVENTS_ENDPOINT = "/__div_inspector__/events"
+HEALTH_ENDPOINT = "/__div_inspector__/health"
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 MAX_CURSOR_BYTES = 1 * 1024 * 1024
 WATCH_EXTENSIONS = {
@@ -551,6 +552,9 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         if self.path == EVENTS_ENDPOINT:
             self.handle_sse_stream()
             return
+        # <~> Exposes a lightweight health endpoint so the Div Inspector plugin can probe whether a bridge is already listening. <~>
+        # if self.path equals HEALTH_ENDPOINT
+            # call self.handle_health_get and return
         self.proxy_request("GET")
 
     def do_POST(self) -> None:
@@ -623,6 +627,11 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def handle_health_get(self) -> None:
+        # build JSON payload with ok=true, target=self.state.target_url, captures=self.state.last_capture_count
+        # encode payload as UTF-8 bytes and send 200 OK with Content-Type application/json and Content-Length
+        pass
 
     def handle_sse_stream(self) -> None:
         self.send_response(200)
@@ -754,6 +763,17 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
 class ThreadingBridgeServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    # <~>
+    # Suppresses benign client-disconnect socket tracebacks (such as Windows WinError 10053
+    # when browsers or short-timeout IDE requests close idle keep-alive sockets).
+    # <~>
+    def handle_error(self, request, client_address) -> None:
+        # inspect active exception via sys.exc_info()
+        # if exception is ConnectionAbortedError, ConnectionResetError, or BrokenPipeError
+            # return silently without printing a traceback
+        # otherwise delegate to super().handle_error(request, client_address)
+        pass
 
 
 def _scan_watch_mtimes(watch_dir: Path) -> dict[str, int]:

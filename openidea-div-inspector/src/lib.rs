@@ -10,9 +10,40 @@ use serde::{Deserialize, Serialize};
 
 pub const PREVIEW_VIEW: &str = "preview";
 pub const PANEL_VIEW: &str = "div-preview";
+const BRIDGE_SETTINGS_STORAGE_KEY: &str = "div-inspector.bridge-settings";
+const EMBEDDED_BRIDGE_SCRIPT: &str = include_str!("../bridge/bridge.py");
 
 fn is_supported_view(view: &str) -> bool {
     view == PREVIEW_VIEW || view == PANEL_VIEW
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct BridgeSettings {
+    target_port: u16,
+    bridge_port: u16,
+    watch_dir: String,
+}
+
+impl Default for BridgeSettings {
+    fn default() -> Self {
+        Self {
+            target_port: 8765,
+            bridge_port: 8766,
+            watch_dir: "web".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeStatus {
+    running: bool,
+    managed: bool,
+    target_port: u16,
+    bridge_port: u16,
+    watch_dir: String,
+    error: Option<String>,
 }
 
 #[derive(Default)]
@@ -24,6 +55,10 @@ pub struct DivInspectorPlugin {
     last_active_tag: Option<String>,
     last_payload_json: Option<String>,
     last_bridge_cursor_json: Option<String>,
+    bridge_settings: BridgeSettings,
+    bridge_settings_loaded: bool,
+    bridge_child: Option<host::Child>,
+    bridge_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,6 +139,7 @@ struct PreviewSnapshot {
     full_page: bool,
     isolate_mode: bool,
     supported: bool,
+    bridge_status: BridgeStatus,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +149,24 @@ enum WebViewMessage {
     Refresh,
     SelectElement { line: u32, col: u32 },
     SetIsolate { enabled: bool },
+    SaveBridgeSettings {
+        #[serde(rename = "targetPort")]
+        target_port: u16,
+        #[serde(rename = "bridgePort")]
+        bridge_port: u16,
+        #[serde(rename = "watchDir", default)]
+        watch_dir: String,
+    },
+    StartBridge {
+        #[serde(rename = "targetPort")]
+        target_port: u16,
+        #[serde(rename = "bridgePort")]
+        bridge_port: u16,
+        #[serde(rename = "watchDir", default)]
+        watch_dir: String,
+    },
+    StopBridge,
+    OpenBridgeBrowser,
 }
 
 impl Plugin for DivInspectorPlugin {
@@ -234,6 +288,23 @@ impl Views for DivInspectorPlugin {
                         self.isolate_mode = enabled;
                         self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
                     }
+                    // <~>
+                    // Handles UI requests from the Bridge Settings popover to save ports,
+                    // start or stop the managed Python bridge, and open the proxied URL in the browser.
+                    // <~>
+                    // match SaveBridgeSettings { target_port, bridge_port, watch_dir }
+                        // call self.save_bridge_settings with validated ports and trimmed watch_dir
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                    // match StartBridge { target_port, bridge_port, watch_dir }
+                        // call self.save_bridge_settings with target_port, bridge_port, watch_dir
+                        // call self.start_managed_bridge(ctx)
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                    // match StopBridge
+                        // call self.stop_managed_bridge()
+                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                    // match OpenBridgeBrowser
+                        // ensure settings are loaded and call host::open_url("http://127.0.0.1:<bridge_port>")
+                        // if open_url fails, store error in self.bridge_error and resync views
                 }
             }
             _ => {}
@@ -250,6 +321,10 @@ impl DivInspectorPlugin {
         caret: Option<(u32, u32)>,
         target_view: Option<&str>,
     ) {
+        // <~> Ensures persisted bridge settings are hydrated and managed child health is refreshed before building a snapshot. <~>
+        // call self.ensure_bridge_settings_loaded()
+        // call self.poll_bridge_child()
+
         let Some(editor) = ctx.editor() else {
             self.last_active_tag = None;
             self.post_unsupported("", target_view);
@@ -392,6 +467,7 @@ impl DivInspectorPlugin {
             full_page,
             isolate_mode: self.isolate_mode,
             supported: true,
+            // build bridge_status via self.current_bridge_status(live_mode)
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -403,6 +479,7 @@ impl DivInspectorPlugin {
             self.post_to_views(target_view, &json);
         }
 
+        // fallback bridge origin to http://127.0.0.1:<bridge_port> when managed bridge is running and resolve_bridge_origin returns None
         if let Some(origin) = resolve_bridge_origin(&snapshot.live_url, live_config.as_ref()) {
             let cursor_payload = LiveCursorPayload {
                 file_name: snapshot.file_name,
@@ -445,6 +522,7 @@ impl DivInspectorPlugin {
             full_page: false,
             isolate_mode: self.isolate_mode,
             supported: false,
+            // build bridge_status via self.current_bridge_status(false)
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -460,6 +538,78 @@ impl DivInspectorPlugin {
             let _ = host::post_view_message(PREVIEW_VIEW, json);
             let _ = host::post_view_message(PANEL_VIEW, json);
         }
+    }
+
+    // <~>
+    // Persists and loads BridgeSettings via host::storage and manages the embedded Python
+    // bridge child process lifecycle so the IDE window owns startup, health polling, and teardown.
+    // <~>
+    fn ensure_bridge_settings_loaded(&mut self) {
+        // if self.bridge_settings_loaded is true, return early
+        // mark self.bridge_settings_loaded = true
+        // call host::storage::get(BRIDGE_SETTINGS_STORAGE_KEY)
+        // if Ok(Some(raw)) parses as valid BridgeSettings with non-zero ports
+            // store parsed settings into self.bridge_settings
+    }
+
+    fn save_bridge_settings(&mut self, target_port: u16, bridge_port: u16, watch_dir: String) {
+        // call self.ensure_bridge_settings_loaded()
+        // trim watch_dir and keep previous values if ports are 0
+        // update self.bridge_settings with target_port, bridge_port, and trimmed watch_dir
+        // serialize self.bridge_settings to JSON and persist via host::storage::set (ignore Denied error)
+    }
+
+    fn poll_bridge_child(&mut self) {
+        // if self.bridge_child is Some(child)
+            // call child.wait(0) to non-blockingly check exit status and drain stderr
+            // if chunk.status is Some(code)
+                // drop self.bridge_child (set to None)
+                // store trimmed stderr (or "Bridge exited with status <code>") in self.bridge_error
+            // else if child.wait(0) returns Err
+                // drop self.bridge_child and record error string in self.bridge_error
+    }
+
+    fn start_managed_bridge(&mut self, ctx: &Invocation) {
+        // call self.ensure_bridge_settings_loaded()
+        // call self.stop_managed_bridge() so any previous managed bridge releases its port
+        // clear self.bridge_error
+
+        // validate target_port > 0, bridge_port > 0, and target_port != bridge_port
+        // if invalid, set descriptive self.bridge_error and return early
+
+        // build common bridge CLI args: "--target", "http://127.0.0.1:<target_port>", "--port", "<bridge_port>"
+        // if self.bridge_settings.watch_dir is non-empty, append "--watch" and watch_dir
+
+        // obtain optional project handle via ctx.project() so bridge writes .openidea/div-inspector.snapshot.json in project root
+        // try candidate interpreters in order: ("python", ["-u", "-"]), ("python3", ["-u", "-"]), ("py", ["-3", "-u", "-"])
+            // construct host::Command with interpreter, prefix args, and bridge CLI args
+            // call host::start(&cmd, project.as_ref())
+            // if Ok(child)
+                // write EMBEDDED_BRIDGE_SCRIPT to child.write(...) and call child.close_stdin()
+                // poll child.wait(80) to detect immediate startup failures (e.g. port already in use)
+                // if chunk.status is Some(code)
+                    // set self.bridge_error to last non-empty stderr line (or exit status) and return
+                // store Some(child) in self.bridge_child and return
+            // if Err(Error::Denied(_))
+                // remember that permission was denied and continue to next candidate
+            // else
+                // record last spawn error and continue to next candidate
+
+        // if no interpreter started
+            // if permission was denied, set self.bridge_error to "Grant process:python in OpenIDEA plugin settings (or run run-bridge.ps1)"
+            // else set self.bridge_error to the recorded spawn error
+    }
+
+    fn stop_managed_bridge(&mut self) {
+        // if let Some(child) = self.bridge_child.take()
+            // call let _ = child.kill()
+        // clear self.bridge_error
+    }
+
+    fn current_bridge_status(&self, live_mode: bool) -> BridgeStatus {
+        // compute managed = self.bridge_child.is_some()
+        // compute running = managed || live_mode
+        // return BridgeStatus cloning target_port, bridge_port, watch_dir, and self.bridge_error
     }
 }
 

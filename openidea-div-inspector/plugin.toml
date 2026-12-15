@@ -15,7 +15,8 @@ activation = [
 
 [capabilities]
 required = ["editor.read", "events"]
-optional = ["project.read", "net:127.0.0.1", "net:localhost"]
+# <~> Adds optional storage and Python process capabilities so Div Inspector can persist bridge ports and launch the built-in bridge. <~>
+optional = ["project.read", "net:127.0.0.1", "net:localhost", "storage", "process:python", "process:python3", "process:py"]
 
 [[contributes.customEditors]]
 id = "preview"

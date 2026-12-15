@@ -468,6 +468,17 @@
       background: #34d399;
     }
 
+    /* <~>
+     * Styles the top-right Bridge Settings popover that floats above the stage
+     * so users can configure target/bridge ports and start or stop the built-in bridge.
+     * <~> */
+    /* .bridge-popover: fixed/absolute top 40px, right 10px, width 270px, z-index 40, elevated bg, border, 6px radius, shadow, 10px padding */
+    /* .bridge-popover-header: flex row space-between title + status badge */
+    /* .bridge-field: stacked label (10px muted) + full-width input (24px height, dark bg, border, focus #38bdf8) */
+    /* .bridge-field-row: 2-column grid for Dev Port and Bridge Port inputs with 8px gap */
+    /* .bridge-actions: flex row with 6px gap for Start/Restart (accent #0284c7), Stop, and Open Browser buttons */
+    /* .bridge-error: compact red-tinted inline banner shown when bridgeStatus.error is non-empty */
+
     .match-stepper {
       display: inline-flex;
       align-items: center;
@@ -571,6 +582,7 @@
           Auto
         </label>
         <span id="live-pill" class="live-pill">Static</span>
+        <button id="btn-bridge-settings" type="button" title="Configure built-in live bridge">Bridge ⚙</button>
         <div id="match-stepper" class="match-stepper hidden">
           <button id="btn-match-prev" type="button" title="Previous matching element">&lt;</button>
           <span id="match-count">1 / 1</span>
@@ -584,6 +596,13 @@
         </div>
       </div>
     </header>
+    <!-- <~> Floating Bridge Settings popover anchored below the header's right edge, hidden until toggled via Bridge ⚙. <~> -->
+    <!-- div#bridge-popover.bridge-popover.hidden with role="dialog" aria-label="Bridge Settings" -->
+      <!-- header row: title "Live Bridge" and span#bridge-status-text ("Stopped" / "Running" / "External") -->
+      <!-- div#bridge-error.bridge-error.hidden for inline startup/permission errors -->
+      <!-- 2-column port inputs: input#input-target-port (number 1..65535, default 8765, label "Dev Port") and input#input-bridge-port (number 1..65535, default 8766, label "Bridge Port") -->
+      <!-- text input#input-watch-dir (default "web", placeholder "web (optional)", label "Watch Dir") -->
+      <!-- action row: button#btn-bridge-start ("Start Bridge"), button#btn-bridge-stop ("Stop"), button#btn-bridge-open ("Open Browser") -->
     <div id="workspace" class="workspace">
       <aside id="tree-pane" class="tree-pane">
         <div class="tree-toolbar">
@@ -612,6 +631,8 @@
     (function () {
       const breadcrumbsEl = document.getElementById("breadcrumbs");
       const livePillEl = document.getElementById("live-pill");
+      // bind DOM refs for btn-bridge-settings, bridge-popover, bridge-status-text, bridge-error,
+      // input-target-port, input-bridge-port, input-watch-dir, btn-bridge-start, btn-bridge-stop, btn-bridge-open
       const matchStepperEl = document.getElementById("match-stepper");
       const btnMatchPrev = document.getElementById("btn-match-prev");
       const matchCountEl = document.getElementById("match-count");
@@ -679,6 +700,8 @@
       let pendingTreeSelect = null;
       let treeSizePx = 240;
       let treeHeightPx = 180;
+      let bridgePopoverOpen = false;
+      let lastBridgeStatus = null;
 
       function postToHost(payload) {
         if (window.openidea && typeof window.openidea.postMessage === "function") {
@@ -1872,6 +1895,7 @@
 
         currentSnapshot = snapshot;
         setModeButtons(Boolean(snapshot.isolateMode));
+        // call updateBridgeStatusUi(snapshot.bridgeStatus) when snapshot.bridgeStatus is present
 
         if (!snapshot.supported) {
           emptyStateEl.classList.remove("hidden");
@@ -2298,6 +2322,33 @@
       ) {
         window.openidea.document.onChange(scheduleAutoRefresh);
       }
+
+      function updateBridgeStatusUi(status) {
+        // <~>
+        // Syncs the Bridge Settings popover controls and header button indicator with the
+        // plugin's bridgeStatus without overwriting inputs while the user is editing them.
+        // <~>
+        // return early if status is missing
+        // store status in lastBridgeStatus
+        // toggle active class on btnBridgeSettings when status.managed is true
+        // set bridgeStatusText to "Running (managed)" if status.managed, "External bridge" if status.running, else "Stopped"
+        // set btnBridgeStart label to "Restart Bridge" when status.managed is true, else "Start Bridge"
+        // disable btnBridgeStop when status.managed is false
+        // if status.error is non-empty, show bridgeErrorEl with status.error; else hide bridgeErrorEl
+        // if bridgePopoverOpen is false, sync inputTargetPort, inputBridgePort, and inputWatchDir from status
+      }
+
+      function readBridgeFormValues() {
+        // parse targetPort and bridgePort as integers (clamping/defaulting to 8765 / 8766 if invalid)
+        // read trimmed watchDir string and return { targetPort, bridgePort, watchDir }
+      }
+
+      // wire btnBridgeSettings click to toggle bridgePopoverOpen, show/hide bridgePopoverEl, and sync form values on open
+      // wire btnBridgeStart click to post { type: "start-bridge", ...readBridgeFormValues() } to host
+      // wire btnBridgeStop click to post { type: "stop-bridge" } to host
+      // wire btnBridgeOpen click to post { type: "open-bridge-browser" } to host
+      // wire input change/blur on port and watch inputs to post { type: "save-bridge-settings", ...readBridgeFormValues() }
+      // wire document click outside bridgePopoverEl / btnBridgeSettings and Escape keydown to close the popover
 
       postToHost({ type: "ready" });
     })();
