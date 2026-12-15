@@ -445,12 +445,315 @@
       will-change: transform;
     }
 
-    /* <~>
-     * Styles the unified top-right Live Host status button, popover controls
-     * (mode switcher, single App URL + Detect row, optional CDP attach drawer,
-     * permission action), and the non-blocking Static Backup banner on the stage.
-     * <~> */
-    /* replace .live-pill and .bridge-* rules with unified .host-btn (green/amber/red status dot), .host-popover (fixed top:40px right:10px width:296px z-index:40), .host-mode-group segmented control, .host-url-row (flex input + Detect button), .host-advanced details section, .host-error + inline permission button, and .static-banner (pinned top of stage, 26px height, z-index:25, subtle amber/slate tint) */
+    .host-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .host-btn::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #94a3b8;
+      flex: 0 0 auto;
+    }
+
+    .host-btn.state-live::before {
+      background: #22c55e;
+      box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.22);
+    }
+
+    .host-btn.state-connecting::before {
+      background: #f59e0b;
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+    }
+
+    .host-btn.state-error::before {
+      background: #ef4444;
+      box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22);
+    }
+
+    .host-popover {
+      position: fixed;
+      top: 40px;
+      right: 10px;
+      width: 296px;
+      z-index: 40;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--openidea-bg-elevated, #25252d);
+      border: 1px solid var(--openidea-border, #383846);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .host-popover-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .host-title {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--openidea-fg, #e2e8f0);
+    }
+
+    .host-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .host-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--openidea-fg-muted, #cbd5e1);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .host-badge.state-live {
+      background: rgba(34, 197, 94, 0.18);
+      color: #86efac;
+    }
+
+    .host-badge.state-connecting {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fcd34d;
+    }
+
+    .host-badge.state-error {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+    }
+
+    .host-error {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 7px 8px;
+      border-radius: 4px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+
+    .host-perm-btn {
+      align-self: flex-start;
+      appearance: none;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      background: rgba(239, 68, 68, 0.22);
+      color: #fef2f2;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .host-perm-btn:hover {
+      background: rgba(239, 68, 68, 0.35);
+    }
+
+    .host-field-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--openidea-fg-muted, #94a3b8);
+    }
+
+    .host-mode-group {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--openidea-border, #383846);
+    }
+
+    .host-mode-group button {
+      appearance: none;
+      height: 24px;
+      border: 0;
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg-muted, #cbd5e1);
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .host-mode-group button + button {
+      border-left: 1px solid var(--openidea-border, #383846);
+    }
+
+    .host-mode-group button.active {
+      background: #0284c7;
+      color: #f8fafc;
+      font-weight: 600;
+    }
+
+    .host-url-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .host-url-row input,
+    .host-advanced input {
+      flex: 1;
+      min-width: 0;
+      width: 100%;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--openidea-border, #383846);
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      outline: none;
+    }
+
+    .host-url-row input:focus,
+    .host-advanced input:focus {
+      border-color: #38bdf8;
+    }
+
+    .host-popover button.host-btn-secondary,
+    .host-popover button.host-btn-primary {
+      appearance: none;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 4px;
+      border: 1px solid var(--openidea-border, #383846);
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .host-popover button.host-btn-primary {
+      background: #0284c7;
+      border-color: #0284c7;
+      color: #f8fafc;
+      font-weight: 600;
+    }
+
+    .host-popover button.host-btn-secondary:hover:not(:disabled) {
+      border-color: #38bdf8;
+    }
+
+    .host-popover button.host-btn-primary:hover:not(:disabled) {
+      background: #0369a1;
+    }
+
+    .host-popover button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+
+    .host-advanced {
+      border-top: 1px solid var(--openidea-border, #383846);
+      padding-top: 6px;
+    }
+
+    .host-advanced summary {
+      font-size: 11px;
+      color: var(--openidea-fg-muted, #94a3b8);
+      cursor: pointer;
+      user-select: none;
+      margin-bottom: 6px;
+    }
+
+    .host-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    .host-actions .host-btn-primary {
+      flex: 1;
+    }
+
+    .static-banner {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 26px;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 10px;
+      background: rgba(30, 41, 59, 0.92);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 11px;
+    }
+
+    .static-banner-text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .static-banner button {
+      appearance: none;
+      flex: 0 0 auto;
+      height: 19px;
+      padding: 0 7px;
+      border-radius: 3px;
+      border: 1px solid rgba(245, 158, 11, 0.5);
+      background: rgba(245, 158, 11, 0.16);
+      color: #fef3c7;
+      font: inherit;
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .static-banner button:hover {
+      background: rgba(245, 158, 11, 0.28);
+    }
+
+    .empty-connect-btn {
+      margin-top: 10px;
+      appearance: none;
+      height: 26px;
+      padding: 0 12px;
+      border-radius: 4px;
+      border: 1px solid #0284c7;
+      background: #0284c7;
+      color: #f8fafc;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .empty-connect-btn:hover {
+      background: #0369a1;
+    }
 
     .match-stepper {
       display: inline-flex;
@@ -554,12 +857,7 @@
           <input id="toggle-auto" type="checkbox" checked />
           Auto
         </label>
-        <!-- <~>
-        Replaces the dual-port Bridge button and popover with a unified Live Host
-        button + popover (Auto/Live/Static mode switcher, single App URL + Detect,
-        detected framework pill, optional CDP attach port, and permission prompt).
-        <~> -->
-        <button id="btn-host-settings" type="button" class="host-btn" title="Configure live framework host or static backup">Static Backup ▾</button>
+        <button id="btn-host-settings" type="button" class="host-btn state-static-backup" title="Configure live framework host or static backup">Static Backup ▾</button>
         <div id="match-stepper" class="match-stepper hidden">
           <button id="btn-match-prev" type="button" title="Previous matching element">&lt;</button>
           <span id="match-count">1 / 1</span>
@@ -573,13 +871,39 @@
         </div>
       </div>
     </header>
-    <!-- build #host-popover (fixed top:40px right:10px width:296px z-index:40, initially .hidden):
-      header bar with title "Live Host" on left, #host-framework-badge pill and #host-status-badge pill on right
-      #host-error alert banner (hidden when empty) with inline #btn-host-permissions ("Grant Permissions...") shown only when permissionNeeded is set
-      mode segmented control ("Auto" | "Live" | "Static") with buttons #btn-mode-auto, #btn-mode-live, #btn-mode-static
-      App URL field (#input-app-url, default "http://127.0.0.1:5173") paired with inline #btn-host-detect ("Detect") button
-      collapsible <details> "Attach to Browser (Optional)" containing #input-cdp-port number input (placeholder "CDP port, e.g. 9222")
-      actions bar with primary #btn-host-connect ("Connect"), #btn-host-disconnect ("Disconnect"), and #btn-host-open ("Open App") -->
+    <div id="host-popover" class="host-popover hidden" role="dialog" aria-label="Live Host Settings">
+      <div class="host-popover-header">
+        <span class="host-title">Live Host</span>
+        <div class="host-badges">
+          <span id="host-framework-badge" class="host-badge">Auto</span>
+          <span id="host-status-badge" class="host-badge">Static</span>
+        </div>
+      </div>
+      <div id="host-error" class="host-error hidden">
+        <span id="host-error-text"></span>
+        <button id="btn-host-permissions" type="button" class="host-perm-btn hidden">Grant Permissions...</button>
+      </div>
+      <div class="host-field-label">Preview Source</div>
+      <div class="host-mode-group" role="group" aria-label="Preview source mode">
+        <button id="btn-mode-auto" type="button" class="active" data-mode="auto">Auto</button>
+        <button id="btn-mode-live" type="button" data-mode="live">Live</button>
+        <button id="btn-mode-static" type="button" data-mode="static">Static</button>
+      </div>
+      <div class="host-field-label">App URL</div>
+      <div class="host-url-row">
+        <input id="input-app-url" type="url" value="http://127.0.0.1:5173" placeholder="http://127.0.0.1:5173" aria-label="Local app URL" />
+        <button id="btn-host-detect" type="button" class="host-btn-secondary">Detect</button>
+      </div>
+      <details class="host-advanced">
+        <summary>Attach to Browser (Optional)</summary>
+        <input id="input-cdp-port" type="number" min="1" max="65535" placeholder="CDP port, e.g. 9222" aria-label="Existing browser CDP port" />
+      </details>
+      <div class="host-actions">
+        <button id="btn-host-connect" type="button" class="host-btn-primary">Connect</button>
+        <button id="btn-host-disconnect" type="button" class="host-btn-secondary" disabled>Disconnect</button>
+        <button id="btn-host-open" type="button" class="host-btn-secondary">Open App</button>
+      </div>
+    </div>
     <div id="workspace" class="workspace">
       <aside id="tree-pane" class="tree-pane">
         <div class="tree-toolbar">
@@ -593,16 +917,20 @@
       </aside>
       <div id="splitter" class="splitter" role="separator" aria-label="Resize element tree"></div>
       <main id="stage" class="stage">
-        <!-- <~> Non-blocking Static Backup notice pinned at top of stage when previewing framework files without a live host. <~> -->
-        <!-- build #static-banner (.static-banner .hidden) with #static-banner-text and #btn-banner-connect ("Connect Live Host") -->
+        <div id="static-banner" class="static-banner hidden">
+          <span id="static-banner-text" class="static-banner-text"></span>
+          <button id="btn-banner-connect" type="button">Connect Live Host</button>
+        </div>
         <div id="camera-viewport" class="camera-viewport">
           <div id="stage-host"></div>
         </div>
         <div id="dim-layer" class="oi-dim-layer"></div>
         <div id="active-badge" class="oi-active-badge hidden"></div>
         <div id="empty-state" class="empty-state">
-          <div id="empty-card" class="empty-card">Open an HTML, JSX, JS, or CSS file and move the caret onto an element.</div>
-          <!-- include optional #btn-empty-connect ("Connect Live Host") shown when static parse finds no elements -->
+          <div class="empty-card">
+            <div id="empty-card">Open an HTML, JSX, JS, or CSS file and move the caret onto an element.</div>
+            <button id="btn-empty-connect" type="button" class="empty-connect-btn hidden">Connect Live Host</button>
+          </div>
         </div>
       </main>
     </div>
@@ -610,7 +938,26 @@
   <script>
     (function () {
       const breadcrumbsEl = document.getElementById("breadcrumbs");
-      // bind DOM refs for #btn-host-settings, #host-popover, #host-framework-badge, #host-status-badge, #host-error, #btn-host-permissions, #btn-mode-auto, #btn-mode-live, #btn-mode-static, #input-app-url, #btn-host-detect, #input-cdp-port, #btn-host-connect, #btn-host-disconnect, #btn-host-open, #static-banner, #static-banner-text, #btn-banner-connect, #btn-empty-connect
+      const btnHostSettings = document.getElementById("btn-host-settings");
+      const hostPopoverEl = document.getElementById("host-popover");
+      const hostFrameworkBadgeEl = document.getElementById("host-framework-badge");
+      const hostStatusBadgeEl = document.getElementById("host-status-badge");
+      const hostErrorEl = document.getElementById("host-error");
+      const hostErrorTextEl = document.getElementById("host-error-text");
+      const btnHostPermissions = document.getElementById("btn-host-permissions");
+      const btnModeAuto = document.getElementById("btn-mode-auto");
+      const btnModeLive = document.getElementById("btn-mode-live");
+      const btnModeStatic = document.getElementById("btn-mode-static");
+      const inputAppUrl = document.getElementById("input-app-url");
+      const btnHostDetect = document.getElementById("btn-host-detect");
+      const inputCdpPort = document.getElementById("input-cdp-port");
+      const btnHostConnect = document.getElementById("btn-host-connect");
+      const btnHostDisconnect = document.getElementById("btn-host-disconnect");
+      const btnHostOpen = document.getElementById("btn-host-open");
+      const staticBannerEl = document.getElementById("static-banner");
+      const staticBannerTextEl = document.getElementById("static-banner-text");
+      const btnBannerConnect = document.getElementById("btn-banner-connect");
+      const btnEmptyConnect = document.getElementById("btn-empty-connect");
       const matchStepperEl = document.getElementById("match-stepper");
       const btnMatchPrev = document.getElementById("btn-match-prev");
       const matchCountEl = document.getElementById("match-count");
@@ -1527,18 +1874,86 @@
         }
       }
 
-      // <~>
-      // Resolves live DOM elements from React/Vue/Svelte data-oi-src file:line hints
-      // before falling back to CSS selectors, eliminating class-collision desyncs.
-      // <~>
       function findElementsBySourceHint(sourceHintPath, activeLine) {
-        // if !sourceHintPath or activeLine <= 0 -> return []
-        // query shadowRoot.querySelectorAll("[data-oi-src]")
-        // extract normalized basename / trailing path segments from sourceHintPath
-        // score each element whose data-oi-src file suffix matches sourceHintPath:
-          // exact line match (distance 0) ranks first, then within +/-3 lines, then nearest ancestor line <= activeLine
-        // return visible matching elements ordered by smallest line distance (empty array if none matched)
-        return [];
+        if (!sourceHintPath || !(activeLine > 0)) {
+          return [];
+        }
+        const normalizedTarget = String(sourceHintPath).replace(/\\/g, "/").toLowerCase();
+        const targetParts = normalizedTarget.split("/").filter(Boolean);
+        const targetTail2 = targetParts.slice(-2).join("/");
+        const targetBase = targetParts[targetParts.length - 1] || normalizedTarget;
+
+        const candidates = shadowRoot.querySelectorAll("[data-oi-src]");
+        const scored = [];
+        for (let i = 0; i < candidates.length; i += 1) {
+          const el = candidates[i];
+          const rawSrc = (el.getAttribute("data-oi-src") || "").trim();
+          if (!rawSrc) {
+            continue;
+          }
+          let srcPath = rawSrc;
+          let srcLine = 0;
+          const lastColon = rawSrc.lastIndexOf(":");
+          if (lastColon > 0) {
+            const maybeLine = Number(rawSrc.slice(lastColon + 1));
+            if (Number.isFinite(maybeLine) && maybeLine > 0) {
+              srcPath = rawSrc.slice(0, lastColon);
+              srcLine = Math.floor(maybeLine);
+            }
+          }
+          const normalizedSrc = srcPath.replace(/\\/g, "/").toLowerCase();
+          const pathMatches =
+            normalizedSrc === normalizedTarget ||
+            normalizedTarget.endsWith("/" + normalizedSrc) ||
+            normalizedSrc.endsWith("/" + normalizedTarget) ||
+            (targetTail2 && normalizedSrc.endsWith("/" + targetTail2)) ||
+            (targetBase && (normalizedSrc === targetBase || normalizedSrc.endsWith("/" + targetBase)));
+
+          if (!pathMatches) {
+            continue;
+          }
+
+          let tier = 3;
+          let distance = 999999;
+          if (srcLine === activeLine) {
+            tier = 0;
+            distance = 0;
+          } else if (srcLine > 0 && Math.abs(srcLine - activeLine) <= 3) {
+            tier = 1;
+            distance = Math.abs(srcLine - activeLine);
+          } else if (srcLine > 0 && srcLine < activeLine) {
+            tier = 2;
+            distance = activeLine - srcLine;
+          }
+          scored.push({ el: el, tier: tier, distance: distance });
+        }
+
+        if (scored.length === 0) {
+          return [];
+        }
+
+        scored.sort(function (a, b) {
+          if (a.tier !== b.tier) {
+            return a.tier - b.tier;
+          }
+          return a.distance - b.distance;
+        });
+
+        const bestTier = scored[0].tier;
+        const bestDist = scored[0].distance;
+        const bestMatches = scored
+          .filter(function (entry) {
+            return entry.tier === bestTier && entry.distance === bestDist;
+          })
+          .map(function (entry) {
+            return entry.el;
+          });
+
+        const visible = bestMatches.filter(function (el) {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        return visible.length > 0 ? visible : bestMatches;
       }
 
       function applyLiveSelectorFocus(selectors, isolated, animateCamera) {
@@ -1549,38 +1964,56 @@
           el.removeAttribute("data-oi-isolated-dim");
         });
 
-        // try findElementsBySourceHint(currentSnapshot.sourceHintPath, currentSnapshot.activeLine) first when editing JSX/TSX/Vue/Svelte/JS
-        // if source-mapped matches exist, use them as matchedElements with selectorKey "src:" + sourceHintPath + ":" + activeLine; otherwise run existing CSS selector matching below
-        const normalizedSelectors = Array.isArray(selectors)
-          ? selectors
-              .map(function (s) {
-                return typeof s === "string" ? s.trim() : "";
-              })
-              .filter(Boolean)
-          : [];
-        const selectorKey = normalizedSelectors.join("||");
-        const sameSelector = selectorKey === lastFocusSelectorKey;
-        if (!sameSelector) {
-          matchedIndex = 0;
-        }
-        lastFocusSelectorKey = selectorKey;
+        let sameSelector = false;
         matchedElements = [];
 
-        for (let i = 0; i < normalizedSelectors.length; i += 1) {
-          const sel = normalizedSelectors[i];
-          let found = [];
-          try {
-            found = Array.from(shadowRoot.querySelectorAll(sel));
-          } catch (_err) {
-            found = [];
+        const hintPath = currentSnapshot && currentSnapshot.sourceHintPath ? currentSnapshot.sourceHintPath : "";
+        const hintFileName = currentSnapshot && currentSnapshot.fileName ? currentSnapshot.fileName : hintPath;
+        const isSourceMappedFile = /\.(jsx|tsx|vue|svelte|js|mjs|cjs|ts)$/i.test(hintFileName);
+        if (isSourceMappedFile && hintPath && currentSnapshot && currentSnapshot.activeLine > 0) {
+          const sourceMatches = findElementsBySourceHint(hintPath, currentSnapshot.activeLine);
+          if (sourceMatches.length > 0) {
+            const srcSelectorKey = "src:" + hintPath + ":" + currentSnapshot.activeLine;
+            sameSelector = srcSelectorKey === lastFocusSelectorKey;
+            if (!sameSelector) {
+              matchedIndex = 0;
+            }
+            lastFocusSelectorKey = srcSelectorKey;
+            matchedElements = sourceMatches;
           }
-          if (found.length > 0) {
-            const visible = found.filter(function (el) {
-              const r = el.getBoundingClientRect();
-              return r.width > 0 && r.height > 0;
-            });
-            matchedElements = visible.length > 0 ? visible : found;
-            break;
+        }
+
+        if (matchedElements.length === 0) {
+          const normalizedSelectors = Array.isArray(selectors)
+            ? selectors
+                .map(function (s) {
+                  return typeof s === "string" ? s.trim() : "";
+                })
+                .filter(Boolean)
+            : [];
+          const selectorKey = normalizedSelectors.join("||");
+          sameSelector = selectorKey === lastFocusSelectorKey;
+          if (!sameSelector) {
+            matchedIndex = 0;
+          }
+          lastFocusSelectorKey = selectorKey;
+
+          for (let i = 0; i < normalizedSelectors.length; i += 1) {
+            const sel = normalizedSelectors[i];
+            let found = [];
+            try {
+              found = Array.from(shadowRoot.querySelectorAll(sel));
+            } catch (_err) {
+              found = [];
+            }
+            if (found.length > 0) {
+              const visible = found.filter(function (el) {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              });
+              matchedElements = visible.length > 0 ? visible : found;
+              break;
+            }
           }
         }
 
@@ -1727,7 +2160,13 @@
         liveMode = Boolean(snapshot.liveMode);
         desktopCameraMode = Boolean(snapshot.liveMode || snapshot.fullPage);
         stageEl.classList.toggle("live-camera", desktopCameraMode);
-        // update #static-banner visibility and text from !liveMode && snapshot.staticFallbackReason (hide when liveMode is true or reason is empty)
+        if (!liveMode && snapshot.staticFallbackReason) {
+          staticBannerTextEl.textContent = snapshot.staticFallbackReason;
+          staticBannerEl.classList.remove("hidden");
+        } else {
+          staticBannerTextEl.textContent = "";
+          staticBannerEl.classList.add("hidden");
+        }
 
         const baseResetCss =
           ".oi-preview-body { display: block; min-height: 100%; position: relative; }";
@@ -1897,22 +2336,25 @@
         if (!snapshot.supported) {
           emptyStateEl.classList.remove("hidden");
           clearPreviewAndOverlays();
+          staticBannerEl.classList.add("hidden");
           emptyCardEl.textContent = "Open an HTML, JSX, JS, or CSS file and move the caret onto an element.";
-          // hide #btn-empty-connect
+          btnEmptyConnect.classList.add("hidden");
           return;
         }
 
         if (!snapshot.annotatedHtml || !String(snapshot.annotatedHtml).trim()) {
           emptyStateEl.classList.remove("hidden");
           clearPreviewAndOverlays();
+          staticBannerEl.classList.add("hidden");
           emptyCardEl.textContent =
             snapshot.staticFallbackReason ||
             ("No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".");
-          // show #btn-empty-connect so user can connect a live dev server in one click
+          btnEmptyConnect.classList.remove("hidden");
           return;
         }
 
         emptyStateEl.classList.add("hidden");
+        btnEmptyConnect.classList.add("hidden");
 
         indexTreeFromSnapshot(snapshot);
 
@@ -2324,56 +2766,247 @@
         window.openidea.document.onChange(scheduleAutoRefresh);
       }
 
-      // <~>
-      // Manages the unified Live Host popover state, optimistic button feedback,
-      // Auto/Live/Static mode switching, workspace detection, permission prompts,
-      // and Escape/outside-click dismissal.
-      // <~>
       function formatFrameworkLabel(framework) {
-        // map internal slugs ("react-vite" -> "React + Vite", "next" -> "Next.js", "vue" -> "Vue", "svelte" -> "Svelte", "astro" -> "Astro", "angular" -> "Angular", "react" -> "React", "vite" -> "Vite", "vanilla" -> "Vanilla", default -> "Auto")
-        return "Auto";
+        switch (String(framework || "").toLowerCase()) {
+          case "react-vite":
+            return "React + Vite";
+          case "next":
+            return "Next.js";
+          case "vue":
+            return "Vue";
+          case "svelte":
+            return "Svelte";
+          case "astro":
+            return "Astro";
+          case "angular":
+            return "Angular";
+          case "react":
+            return "React";
+          case "vite":
+            return "Vite";
+          case "vanilla":
+            return "Vanilla";
+          default:
+            return "Auto";
+        }
+      }
+
+      function setActiveModeButtons(mode) {
+        const normalized = mode === "live" || mode === "static" ? mode : "auto";
+        btnModeAuto.classList.toggle("active", normalized === "auto");
+        btnModeLive.classList.toggle("active", normalized === "live");
+        btnModeStatic.classList.toggle("active", normalized === "static");
       }
 
       function updateHostStatusUi(status) {
-        // if !status or typeof status !== "object" -> return
-        // store lastHostStatus = status
-        // derive top-bar button text & color class from status.state:
-          // "live" -> green dot + "Live: " + formatFrameworkLabel(status.framework)
-          // "connecting" -> amber dot + "Connecting..."
-          // "error" -> red dot + "Host Error"
-          // "static-backup" -> neutral dot + "Static Backup"
-          // "disconnected" -> neutral dot + "Live Host"
-        // update #host-framework-badge (append " · HMR" when status.hasHmr is true) and #host-status-badge
-        // highlight active mode button among #btn-mode-auto, #btn-mode-live, #btn-mode-static
-        // enable/disable #btn-host-connect ("Reconnect" when live/connecting else "Connect", disabled while pendingHostAction) and #btn-host-disconnect (enabled when controlPort is set)
-        // if status.error is non-empty -> display #host-error text; toggle #btn-host-permissions visible when status.permissionNeeded is non-empty
-        // else -> hide #host-error and #btn-host-permissions
-        // when !hostPopoverOpen, sync #input-app-url and #input-cdp-port from status without clobbering active typing
+        if (!status || typeof status !== "object") {
+          return;
+        }
+        lastHostStatus = status;
+        btnHostDetect.textContent = "Detect";
+        btnHostDetect.disabled = false;
+
+        const state = status.state || "static-backup";
+        const fwLabel = formatFrameworkLabel(status.framework);
+
+        btnHostSettings.classList.remove(
+          "state-live",
+          "state-connecting",
+          "state-error",
+          "state-static-backup",
+          "state-disconnected"
+        );
+        hostStatusBadgeEl.classList.remove("state-live", "state-connecting", "state-error");
+
+        if (state === "live") {
+          btnHostSettings.classList.add("state-live");
+          btnHostSettings.textContent = "Live: " + fwLabel + " ▾";
+          hostStatusBadgeEl.classList.add("state-live");
+          hostStatusBadgeEl.textContent = status.attached ? "Attached" : "Live";
+        } else if (state === "connecting") {
+          btnHostSettings.classList.add("state-connecting");
+          btnHostSettings.textContent = "Connecting... ▾";
+          hostStatusBadgeEl.classList.add("state-connecting");
+          hostStatusBadgeEl.textContent = "Connecting";
+        } else if (state === "error") {
+          btnHostSettings.classList.add("state-error");
+          btnHostSettings.textContent = "Host Error ▾";
+          hostStatusBadgeEl.classList.add("state-error");
+          hostStatusBadgeEl.textContent = "Error";
+        } else if (state === "static-backup") {
+          btnHostSettings.classList.add("state-static-backup");
+          btnHostSettings.textContent = "Static Backup ▾";
+          hostStatusBadgeEl.textContent = "Static";
+        } else {
+          btnHostSettings.classList.add("state-disconnected");
+          btnHostSettings.textContent = "Live Host ▾";
+          hostStatusBadgeEl.textContent = "Offline";
+        }
+
+        hostFrameworkBadgeEl.textContent = fwLabel + (status.hasHmr ? " · HMR" : "");
+        setActiveModeButtons(status.mode);
+
+        btnHostConnect.textContent =
+          state === "live" || state === "connecting" ? "Reconnect" : "Connect";
+        btnHostConnect.disabled = Boolean(pendingHostAction);
+        btnHostDisconnect.disabled = !status.controlPort;
+
+        if (status.error && String(status.error).trim()) {
+          hostErrorTextEl.textContent = String(status.error);
+          hostErrorEl.classList.remove("hidden");
+          if (status.permissionNeeded && String(status.permissionNeeded).trim()) {
+            btnHostPermissions.classList.remove("hidden");
+          } else {
+            btnHostPermissions.classList.add("hidden");
+          }
+        } else {
+          hostErrorTextEl.textContent = "";
+          hostErrorEl.classList.add("hidden");
+          btnHostPermissions.classList.add("hidden");
+        }
+
+        if (!hostPopoverOpen) {
+          if (status.appUrl) {
+            inputAppUrl.value = status.appUrl;
+          }
+          inputCdpPort.value =
+            status.cdpAttachPort && Number(status.cdpAttachPort) > 0
+              ? String(status.cdpAttachPort)
+              : "";
+        }
       }
 
       function readHostFormValues() {
-        // read trimmed #input-app-url (default "http://127.0.0.1:5173")
-        // read active mode ("auto" | "live" | "static") from mode buttons
-        // parse optional #input-cdp-port integer in 1..=65535 else null
-        // return { appUrl, mode, cdpAttachPort }
-        return { appUrl: "http://127.0.0.1:5173", mode: "auto", cdpAttachPort: null };
+        const rawUrl = (inputAppUrl.value || "").trim() || "http://127.0.0.1:5173";
+        let mode = "auto";
+        if (btnModeLive.classList.contains("active")) {
+          mode = "live";
+        } else if (btnModeStatic.classList.contains("active")) {
+          mode = "static";
+        }
+        const rawPort = (inputCdpPort.value || "").trim();
+        let cdpAttachPort = null;
+        if (rawPort) {
+          const parsedPort = Number.parseInt(rawPort, 10);
+          if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+            cdpAttachPort = parsedPort;
+          }
+        }
+        return {
+          appUrl: rawUrl,
+          mode: mode,
+          cdpAttachPort: cdpAttachPort
+        };
       }
 
       function setHostPopoverOpen(open) {
-        // toggle hostPopoverOpen and #host-popover .hidden class
-        // when opening and lastHostStatus exists, populate #input-app-url and #input-cdp-port from lastHostStatus
+        hostPopoverOpen = Boolean(open);
+        hostPopoverEl.classList.toggle("hidden", !hostPopoverOpen);
+        if (hostPopoverOpen && lastHostStatus) {
+          if (lastHostStatus.appUrl) {
+            inputAppUrl.value = lastHostStatus.appUrl;
+          }
+          inputCdpPort.value =
+            lastHostStatus.cdpAttachPort && Number(lastHostStatus.cdpAttachPort) > 0
+              ? String(lastHostStatus.cdpAttachPort)
+              : "";
+        }
       }
 
-      // wire #btn-host-settings click -> ev.stopPropagation(), toggle setHostPopoverOpen(!hostPopoverOpen)
-      // wire #btn-banner-connect and #btn-empty-connect click -> setHostPopoverOpen(true)
-      // wire #btn-mode-auto, #btn-mode-live, #btn-mode-static click -> update active mode button immediately and postToHost({ type: "set-preview-mode", mode })
-      // wire #btn-host-detect click -> set optimistic "Detecting..." button state and postToHost({ type: "detect-host" })
-      // wire #btn-host-connect click -> set pendingHostAction = true, show optimistic "Connecting..." state immediately on #btn-host-connect & #btn-host-settings, and postToHost({ type: "connect-host", ...readHostFormValues() })
-      // wire #btn-host-disconnect click -> postToHost({ type: "disconnect-host" })
-      // wire #btn-host-open click -> postToHost({ type: "open-app-browser" })
-      // wire #btn-host-permissions click -> postToHost({ type: "open-permissions" })
-      // wire change/blur on #input-app-url and #input-cdp-port -> postToHost({ type: "save-host-settings", ...readHostFormValues() })
-      // wire document click outside #host-popover/#btn-host-settings and Escape key -> setHostPopoverOpen(false)
+      btnHostSettings.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setHostPopoverOpen(!hostPopoverOpen);
+      });
+
+      btnBannerConnect.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setHostPopoverOpen(true);
+      });
+
+      btnEmptyConnect.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setHostPopoverOpen(true);
+      });
+
+      [btnModeAuto, btnModeLive, btnModeStatic].forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const mode = btn.getAttribute("data-mode") || "auto";
+          setActiveModeButtons(mode);
+          postToHost({ type: "set-preview-mode", mode: mode });
+        });
+      });
+
+      btnHostDetect.addEventListener("click", function () {
+        btnHostDetect.textContent = "Detecting...";
+        btnHostDetect.disabled = true;
+        postToHost({ type: "detect-host" });
+      });
+
+      btnHostConnect.addEventListener("click", function () {
+        pendingHostAction = true;
+        btnHostConnect.disabled = true;
+        btnHostConnect.textContent = "Connecting...";
+        btnHostSettings.classList.remove(
+          "state-live",
+          "state-error",
+          "state-static-backup",
+          "state-disconnected"
+        );
+        btnHostSettings.classList.add("state-connecting");
+        btnHostSettings.textContent = "Connecting... ▾";
+        const form = readHostFormValues();
+        postToHost({
+          type: "connect-host",
+          appUrl: form.appUrl,
+          mode: form.mode,
+          cdpAttachPort: form.cdpAttachPort
+        });
+      });
+
+      btnHostDisconnect.addEventListener("click", function () {
+        postToHost({ type: "disconnect-host" });
+      });
+
+      btnHostOpen.addEventListener("click", function () {
+        postToHost({ type: "open-app-browser" });
+      });
+
+      btnHostPermissions.addEventListener("click", function () {
+        postToHost({ type: "open-permissions" });
+      });
+
+      function persistHostForm() {
+        const form = readHostFormValues();
+        postToHost({
+          type: "save-host-settings",
+          appUrl: form.appUrl,
+          mode: form.mode,
+          cdpAttachPort: form.cdpAttachPort
+        });
+      }
+
+      inputAppUrl.addEventListener("change", persistHostForm);
+      inputAppUrl.addEventListener("blur", persistHostForm);
+      inputCdpPort.addEventListener("change", persistHostForm);
+      inputCdpPort.addEventListener("blur", persistHostForm);
+
+      document.addEventListener("click", function (ev) {
+        if (!hostPopoverOpen) {
+          return;
+        }
+        if (
+          !hostPopoverEl.contains(ev.target) &&
+          !btnHostSettings.contains(ev.target)
+        ) {
+          setHostPopoverOpen(false);
+        }
+      });
+
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && hostPopoverOpen) {
+          setHostPopoverOpen(false);
+        }
+      });
 
       postToHost({ type: "ready" });
     })();

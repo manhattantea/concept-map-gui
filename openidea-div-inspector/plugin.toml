@@ -5,10 +5,6 @@ description = "Highlights and isolates the HTML, JSX, or JS DOM element under th
 categories = ["tools"]
 engines.openidea = "^1.15"
 wasm = "dist/plugin.wasm"
-# <~>
-# Adds websocket-ready activation so OpenIDEA wakes the plugin immediately when
-# the managed live host connector pushes a DOM or framework HMR snapshot update.
-# <~>
 activation = [
     "on-view:preview",
     "on-view:div-preview",
