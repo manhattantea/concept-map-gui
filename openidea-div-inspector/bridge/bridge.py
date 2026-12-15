@@ -552,9 +552,9 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         if self.path == EVENTS_ENDPOINT:
             self.handle_sse_stream()
             return
-        # <~> Exposes a lightweight health endpoint so the Div Inspector plugin can probe whether a bridge is already listening. <~>
-        # if self.path equals HEALTH_ENDPOINT
-            # call self.handle_health_get and return
+        if self.path == HEALTH_ENDPOINT:
+            self.handle_health_get()
+            return
         self.proxy_request("GET")
 
     def do_POST(self) -> None:
@@ -629,9 +629,18 @@ class BridgeProxyHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def handle_health_get(self) -> None:
-        # build JSON payload with ok=true, target=self.state.target_url, captures=self.state.last_capture_count
-        # encode payload as UTF-8 bytes and send 200 OK with Content-Type application/json and Content-Length
-        pass
+        payload = json.dumps(
+            {
+                "ok": True,
+                "target": self.state.target_url,
+                "captures": self.state.last_capture_count,
+            }
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def handle_sse_stream(self) -> None:
         self.send_response(200)
@@ -764,16 +773,11 @@ class ThreadingBridgeServer(socketserver.ThreadingMixIn, http.server.HTTPServer)
     daemon_threads = True
     allow_reuse_address = True
 
-    # <~>
-    # Suppresses benign client-disconnect socket tracebacks (such as Windows WinError 10053
-    # when browsers or short-timeout IDE requests close idle keep-alive sockets).
-    # <~>
     def handle_error(self, request, client_address) -> None:
-        # inspect active exception via sys.exc_info()
-        # if exception is ConnectionAbortedError, ConnectionResetError, or BrokenPipeError
-            # return silently without printing a traceback
-        # otherwise delegate to super().handle_error(request, client_address)
-        pass
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def _scan_watch_mtimes(watch_dir: Path) -> dict[str, int]:

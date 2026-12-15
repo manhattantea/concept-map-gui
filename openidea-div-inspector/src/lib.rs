@@ -288,23 +288,35 @@ impl Views for DivInspectorPlugin {
                         self.isolate_mode = enabled;
                         self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
                     }
-                    // <~>
-                    // Handles UI requests from the Bridge Settings popover to save ports,
-                    // start or stop the managed Python bridge, and open the proxied URL in the browser.
-                    // <~>
-                    // match SaveBridgeSettings { target_port, bridge_port, watch_dir }
-                        // call self.save_bridge_settings with validated ports and trimmed watch_dir
-                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
-                    // match StartBridge { target_port, bridge_port, watch_dir }
-                        // call self.save_bridge_settings with target_port, bridge_port, watch_dir
-                        // call self.start_managed_bridge(ctx)
-                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
-                    // match StopBridge
-                        // call self.stop_managed_bridge()
-                        // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
-                    // match OpenBridgeBrowser
-                        // ensure settings are loaded and call host::open_url("http://127.0.0.1:<bridge_port>")
-                        // if open_url fails, store error in self.bridge_error and resync views
+                    WebViewMessage::SaveBridgeSettings {
+                        target_port,
+                        bridge_port,
+                        watch_dir,
+                    } => {
+                        self.save_bridge_settings(target_port, bridge_port, watch_dir);
+                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                    }
+                    WebViewMessage::StartBridge {
+                        target_port,
+                        bridge_port,
+                        watch_dir,
+                    } => {
+                        self.save_bridge_settings(target_port, bridge_port, watch_dir);
+                        self.start_managed_bridge(ctx);
+                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                    }
+                    WebViewMessage::StopBridge => {
+                        self.stop_managed_bridge();
+                        self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                    }
+                    WebViewMessage::OpenBridgeBrowser => {
+                        self.ensure_bridge_settings_loaded();
+                        let url = format!("http://127.0.0.1:{}", self.bridge_settings.bridge_port);
+                        if let Err(err) = host::open_url(&url) {
+                            self.bridge_error = Some(err.to_string());
+                            self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -321,9 +333,8 @@ impl DivInspectorPlugin {
         caret: Option<(u32, u32)>,
         target_view: Option<&str>,
     ) {
-        // <~> Ensures persisted bridge settings are hydrated and managed child health is refreshed before building a snapshot. <~>
-        // call self.ensure_bridge_settings_loaded()
-        // call self.poll_bridge_child()
+        self.ensure_bridge_settings_loaded();
+        self.poll_bridge_child();
 
         let Some(editor) = ctx.editor() else {
             self.last_active_tag = None;
@@ -467,7 +478,7 @@ impl DivInspectorPlugin {
             full_page,
             isolate_mode: self.isolate_mode,
             supported: true,
-            // build bridge_status via self.current_bridge_status(live_mode)
+            bridge_status: self.current_bridge_status(live_mode),
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -479,8 +490,13 @@ impl DivInspectorPlugin {
             self.post_to_views(target_view, &json);
         }
 
-        // fallback bridge origin to http://127.0.0.1:<bridge_port> when managed bridge is running and resolve_bridge_origin returns None
-        if let Some(origin) = resolve_bridge_origin(&snapshot.live_url, live_config.as_ref()) {
+        let bridge_origin =
+            resolve_bridge_origin(&snapshot.live_url, live_config.as_ref()).or_else(|| {
+                self.bridge_child
+                    .as_ref()
+                    .map(|_| format!("http://127.0.0.1:{}", self.bridge_settings.bridge_port))
+            });
+        if let Some(origin) = bridge_origin {
             let cursor_payload = LiveCursorPayload {
                 file_name: snapshot.file_name,
                 file_path: snapshot.file_path,
@@ -522,7 +538,7 @@ impl DivInspectorPlugin {
             full_page: false,
             isolate_mode: self.isolate_mode,
             supported: false,
-            // build bridge_status via self.current_bridge_status(false)
+            bridge_status: self.current_bridge_status(false),
         };
 
         if let Ok(json) = serde_json::to_string(&snapshot) {
@@ -540,76 +556,181 @@ impl DivInspectorPlugin {
         }
     }
 
-    // <~>
-    // Persists and loads BridgeSettings via host::storage and manages the embedded Python
-    // bridge child process lifecycle so the IDE window owns startup, health polling, and teardown.
-    // <~>
     fn ensure_bridge_settings_loaded(&mut self) {
-        // if self.bridge_settings_loaded is true, return early
-        // mark self.bridge_settings_loaded = true
-        // call host::storage::get(BRIDGE_SETTINGS_STORAGE_KEY)
-        // if Ok(Some(raw)) parses as valid BridgeSettings with non-zero ports
-            // store parsed settings into self.bridge_settings
+        if self.bridge_settings_loaded {
+            return;
+        }
+        self.bridge_settings_loaded = true;
+        if let Ok(Some(raw)) = host::storage::get(BRIDGE_SETTINGS_STORAGE_KEY)
+            && let Ok(parsed) = serde_json::from_str::<BridgeSettings>(&raw)
+            && parsed.target_port > 0
+            && parsed.bridge_port > 0
+        {
+            self.bridge_settings = parsed;
+        }
     }
 
     fn save_bridge_settings(&mut self, target_port: u16, bridge_port: u16, watch_dir: String) {
-        // call self.ensure_bridge_settings_loaded()
-        // trim watch_dir and keep previous values if ports are 0
-        // update self.bridge_settings with target_port, bridge_port, and trimmed watch_dir
-        // serialize self.bridge_settings to JSON and persist via host::storage::set (ignore Denied error)
+        self.ensure_bridge_settings_loaded();
+        let next_target = if target_port > 0 {
+            target_port
+        } else {
+            self.bridge_settings.target_port
+        };
+        let next_bridge = if bridge_port > 0 {
+            bridge_port
+        } else {
+            self.bridge_settings.bridge_port
+        };
+        self.bridge_settings = BridgeSettings {
+            target_port: next_target,
+            bridge_port: next_bridge,
+            watch_dir: watch_dir.trim().to_string(),
+        };
+        if let Ok(json) = serde_json::to_string(&self.bridge_settings) {
+            let _ = host::storage::set(BRIDGE_SETTINGS_STORAGE_KEY, &json);
+        }
     }
 
     fn poll_bridge_child(&mut self) {
-        // if self.bridge_child is Some(child)
-            // call child.wait(0) to non-blockingly check exit status and drain stderr
-            // if chunk.status is Some(code)
-                // drop self.bridge_child (set to None)
-                // store trimmed stderr (or "Bridge exited with status <code>") in self.bridge_error
-            // else if child.wait(0) returns Err
-                // drop self.bridge_child and record error string in self.bridge_error
+        let exit_error = if let Some(child) = self.bridge_child.as_ref() {
+            match child.wait(0) {
+                Ok(chunk) => chunk.status.map(|code| {
+                    let stderr = chunk.stderr.trim();
+                    if !stderr.is_empty() {
+                        stderr.to_string()
+                    } else {
+                        format!("Bridge exited with status {code}")
+                    }
+                }),
+                Err(err) => Some(err.to_string()),
+            }
+        } else {
+            None
+        };
+
+        if let Some(err_msg) = exit_error {
+            self.bridge_child = None;
+            self.bridge_error = Some(err_msg);
+        }
     }
 
     fn start_managed_bridge(&mut self, ctx: &Invocation) {
-        // call self.ensure_bridge_settings_loaded()
-        // call self.stop_managed_bridge() so any previous managed bridge releases its port
-        // clear self.bridge_error
+        self.ensure_bridge_settings_loaded();
+        self.stop_managed_bridge();
+        self.bridge_error = None;
 
-        // validate target_port > 0, bridge_port > 0, and target_port != bridge_port
-        // if invalid, set descriptive self.bridge_error and return early
+        let target_port = self.bridge_settings.target_port;
+        let bridge_port = self.bridge_settings.bridge_port;
+        if target_port == 0 || bridge_port == 0 {
+            self.bridge_error = Some("Dev port and bridge port must be between 1 and 65535.".to_string());
+            return;
+        }
+        if target_port == bridge_port {
+            self.bridge_error = Some("Dev port and bridge port must be different.".to_string());
+            return;
+        }
 
-        // build common bridge CLI args: "--target", "http://127.0.0.1:<target_port>", "--port", "<bridge_port>"
-        // if self.bridge_settings.watch_dir is non-empty, append "--watch" and watch_dir
+        let mut bridge_args = vec![
+            "--target".to_string(),
+            format!("http://127.0.0.1:{target_port}"),
+            "--port".to_string(),
+            bridge_port.to_string(),
+        ];
+        if !self.bridge_settings.watch_dir.is_empty() {
+            bridge_args.push("--watch".to_string());
+            bridge_args.push(self.bridge_settings.watch_dir.clone());
+        }
 
-        // obtain optional project handle via ctx.project() so bridge writes .openidea/div-inspector.snapshot.json in project root
-        // try candidate interpreters in order: ("python", ["-u", "-"]), ("python3", ["-u", "-"]), ("py", ["-3", "-u", "-"])
-            // construct host::Command with interpreter, prefix args, and bridge CLI args
-            // call host::start(&cmd, project.as_ref())
-            // if Ok(child)
-                // write EMBEDDED_BRIDGE_SCRIPT to child.write(...) and call child.close_stdin()
-                // poll child.wait(80) to detect immediate startup failures (e.g. port already in use)
-                // if chunk.status is Some(code)
-                    // set self.bridge_error to last non-empty stderr line (or exit status) and return
-                // store Some(child) in self.bridge_child and return
-            // if Err(Error::Denied(_))
-                // remember that permission was denied and continue to next candidate
-            // else
-                // record last spawn error and continue to next candidate
+        let project = ctx.project();
+        let candidates: [(&str, &[&str]); 3] = [
+            ("python", &["-u", "-"]),
+            ("python3", &["-u", "-"]),
+            ("py", &["-3", "-u", "-"]),
+        ];
 
-        // if no interpreter started
-            // if permission was denied, set self.bridge_error to "Grant process:python in OpenIDEA plugin settings (or run run-bridge.ps1)"
-            // else set self.bridge_error to the recorded spawn error
+        let mut permission_denied = false;
+        let mut last_spawn_error: Option<String> = None;
+
+        for (program, prefix_args) in candidates {
+            let mut cmd = host::Command::new(program);
+            cmd = cmd.args(prefix_args.iter().copied());
+            cmd = cmd.args(bridge_args.iter().map(String::as_str));
+
+            match host::start(&cmd, project.as_ref()) {
+                Ok(child) => {
+                    if let Err(err) = child.write(EMBEDDED_BRIDGE_SCRIPT) {
+                        let _ = child.kill();
+                        self.bridge_error = Some(format!("Failed to stream bridge script: {err}"));
+                        return;
+                    }
+                    let _ = child.close_stdin();
+
+                    match child.wait(80) {
+                        Ok(chunk) => {
+                            if let Some(code) = chunk.status {
+                                let last_line = chunk
+                                    .stderr
+                                    .lines()
+                                    .rev()
+                                    .map(str::trim)
+                                    .find(|line| !line.is_empty());
+                                self.bridge_error = Some(match last_line {
+                                    Some(msg) => msg.to_string(),
+                                    None => format!("Bridge exited with status {code}"),
+                                });
+                                return;
+                            }
+                        }
+                        Err(err) => {
+                            let _ = child.kill();
+                            self.bridge_error = Some(err.to_string());
+                            return;
+                        }
+                    }
+
+                    self.bridge_child = Some(child);
+                    return;
+                }
+                Err(Error::Denied(_)) => {
+                    permission_denied = true;
+                }
+                Err(err) => {
+                    last_spawn_error = Some(err.to_string());
+                }
+            }
+        }
+
+        if permission_denied {
+            self.bridge_error = Some(
+                "Grant process:python in OpenIDEA plugin settings (or run run-bridge.ps1)"
+                    .to_string(),
+            );
+        } else {
+            self.bridge_error = Some(
+                last_spawn_error.unwrap_or_else(|| "Failed to launch Python bridge.".to_string()),
+            );
+        }
     }
 
     fn stop_managed_bridge(&mut self) {
-        // if let Some(child) = self.bridge_child.take()
-            // call let _ = child.kill()
-        // clear self.bridge_error
+        if let Some(child) = self.bridge_child.take() {
+            let _ = child.kill();
+        }
+        self.bridge_error = None;
     }
 
     fn current_bridge_status(&self, live_mode: bool) -> BridgeStatus {
-        // compute managed = self.bridge_child.is_some()
-        // compute running = managed || live_mode
-        // return BridgeStatus cloning target_port, bridge_port, watch_dir, and self.bridge_error
+        let managed = self.bridge_child.is_some();
+        let running = managed || live_mode;
+        BridgeStatus {
+            running,
+            managed,
+            target_port: self.bridge_settings.target_port,
+            bridge_port: self.bridge_settings.bridge_port,
+            watch_dir: self.bridge_settings.watch_dir.clone(),
+            error: self.bridge_error.clone(),
+        }
     }
 }
 

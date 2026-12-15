@@ -426,27 +426,24 @@
       min-height: 100%;
     }
 
-    /* <~>
-     * Drops resting will-change: transform on .camera-viewport so Chromium/WebView2
-     * re-rasterizes vector text and borders crisply at the settled zoom scale instead
-     * of stretching a 1x GPU compositor bitmap.
-     * <~> */
+    /* Omit resting will-change: transform so Chromium re-rasterizes vector text crisply at settled zoom. */
     .stage.live-camera .camera-viewport {
       position: absolute;
       top: 0;
       left: 0;
       transform-origin: 0 0;
-      /* remove resting will-change: transform to prevent 1x GPU bitmap blur when zoomed */
       box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
       background: #ffffff;
     }
 
     .camera-viewport.animating {
-      /* enable will-change: transform only while actively animating or panning */
+      will-change: transform;
       transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    /* apply will-change: transform to .stage.live-camera.panning .camera-viewport while dragging */
+    .stage.live-camera.panning .camera-viewport {
+      will-change: transform;
+    }
 
     .live-pill {
       display: inline-flex;
@@ -476,16 +473,127 @@
       background: #34d399;
     }
 
-    /* <~>
-     * Styles the top-right Bridge Settings popover that floats above the stage
-     * so users can configure target/bridge ports and start or stop the built-in bridge.
-     * <~> */
-    /* .bridge-popover: fixed/absolute top 40px, right 10px, width 270px, z-index 40, elevated bg, border, 6px radius, shadow, 10px padding */
-    /* .bridge-popover-header: flex row space-between title + status badge */
-    /* .bridge-field: stacked label (10px muted) + full-width input (24px height, dark bg, border, focus #38bdf8) */
-    /* .bridge-field-row: 2-column grid for Dev Port and Bridge Port inputs with 8px gap */
-    /* .bridge-actions: flex row with 6px gap for Start/Restart (accent #0284c7), Stop, and Open Browser buttons */
-    /* .bridge-error: compact red-tinted inline banner shown when bridgeStatus.error is non-empty */
+    .controls button.active {
+      background: #0284c7;
+      border-color: #0284c7;
+      color: #f8fafc;
+    }
+
+    .bridge-popover {
+      position: fixed;
+      top: 40px;
+      right: 10px;
+      width: 270px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 6px;
+      background: var(--openidea-bg-elevated, #25252d);
+      border: 1px solid var(--openidea-border, #383846);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .bridge-popover-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--openidea-fg, #e2e8f0);
+    }
+
+    .bridge-status-badge {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--openidea-fg-muted, #cbd5e1);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    .bridge-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .bridge-field label {
+      font-size: 10px;
+      color: var(--openidea-fg-muted, #94a3b8);
+    }
+
+    .bridge-field input {
+      width: 100%;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 4px;
+      border: 1px solid var(--openidea-border, #383846);
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font: inherit;
+      font-size: 11px;
+      outline: none;
+    }
+
+    .bridge-field input:focus {
+      border-color: #38bdf8;
+    }
+
+    .bridge-field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .bridge-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .bridge-actions button {
+      appearance: none;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--openidea-border, #383846);
+      background: var(--openidea-bg, #1e1e24);
+      color: var(--openidea-fg, #e2e8f0);
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .bridge-actions button:hover:not(:disabled) {
+      border-color: #38bdf8;
+    }
+
+    .bridge-actions button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .bridge-actions button.primary {
+      background: #0284c7;
+      border-color: #0284c7;
+      color: #f8fafc;
+    }
+
+    .bridge-error {
+      padding: 6px 8px;
+      border-radius: 4px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+      font-size: 11px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
 
     .match-stepper {
       display: inline-flex;
@@ -604,13 +712,32 @@
         </div>
       </div>
     </header>
-    <!-- <~> Floating Bridge Settings popover anchored below the header's right edge, hidden until toggled via Bridge ⚙. <~> -->
-    <!-- div#bridge-popover.bridge-popover.hidden with role="dialog" aria-label="Bridge Settings" -->
-      <!-- header row: title "Live Bridge" and span#bridge-status-text ("Stopped" / "Running" / "External") -->
-      <!-- div#bridge-error.bridge-error.hidden for inline startup/permission errors -->
-      <!-- 2-column port inputs: input#input-target-port (number 1..65535, default 8765, label "Dev Port") and input#input-bridge-port (number 1..65535, default 8766, label "Bridge Port") -->
-      <!-- text input#input-watch-dir (default "web", placeholder "web (optional)", label "Watch Dir") -->
-      <!-- action row: button#btn-bridge-start ("Start Bridge"), button#btn-bridge-stop ("Stop"), button#btn-bridge-open ("Open Browser") -->
+    <div id="bridge-popover" class="bridge-popover hidden" role="dialog" aria-label="Bridge Settings">
+      <div class="bridge-popover-header">
+        <span>Live Bridge</span>
+        <span id="bridge-status-text" class="bridge-status-badge">Stopped</span>
+      </div>
+      <div id="bridge-error" class="bridge-error hidden"></div>
+      <div class="bridge-field-row">
+        <div class="bridge-field">
+          <label for="input-target-port">Dev Port</label>
+          <input id="input-target-port" type="number" min="1" max="65535" value="8765" />
+        </div>
+        <div class="bridge-field">
+          <label for="input-bridge-port">Bridge Port</label>
+          <input id="input-bridge-port" type="number" min="1" max="65535" value="8766" />
+        </div>
+      </div>
+      <div class="bridge-field">
+        <label for="input-watch-dir">Watch Dir</label>
+        <input id="input-watch-dir" type="text" value="web" placeholder="web (optional)" />
+      </div>
+      <div class="bridge-actions">
+        <button id="btn-bridge-start" type="button" class="primary">Start Bridge</button>
+        <button id="btn-bridge-stop" type="button" disabled>Stop</button>
+        <button id="btn-bridge-open" type="button">Open Browser</button>
+      </div>
+    </div>
     <div id="workspace" class="workspace">
       <aside id="tree-pane" class="tree-pane">
         <div class="tree-toolbar">
@@ -639,8 +766,16 @@
     (function () {
       const breadcrumbsEl = document.getElementById("breadcrumbs");
       const livePillEl = document.getElementById("live-pill");
-      // bind DOM refs for btn-bridge-settings, bridge-popover, bridge-status-text, bridge-error,
-      // input-target-port, input-bridge-port, input-watch-dir, btn-bridge-start, btn-bridge-stop, btn-bridge-open
+      const btnBridgeSettings = document.getElementById("btn-bridge-settings");
+      const bridgePopoverEl = document.getElementById("bridge-popover");
+      const bridgeStatusTextEl = document.getElementById("bridge-status-text");
+      const bridgeErrorEl = document.getElementById("bridge-error");
+      const inputTargetPort = document.getElementById("input-target-port");
+      const inputBridgePort = document.getElementById("input-bridge-port");
+      const inputWatchDir = document.getElementById("input-watch-dir");
+      const btnBridgeStart = document.getElementById("btn-bridge-start");
+      const btnBridgeStop = document.getElementById("btn-bridge-stop");
+      const btnBridgeOpen = document.getElementById("btn-bridge-open");
       const matchStepperEl = document.getElementById("match-stepper");
       const btnMatchPrev = document.getElementById("btn-match-prev");
       const matchCountEl = document.getElementById("match-count");
@@ -1648,9 +1783,9 @@
           stageRect.height / (elHeight + pad)
         );
         let scale = Math.max(0.35, Math.min(1.6, rawScale));
-        // <~> Prefers native 1:1 scale for elements that already fit comfortably in the stage so text stays pixel-crisp. <~>
-        // if elWidth <= stageRect.width - pad and elHeight <= stageRect.height - pad
-          // snap scale to 1.0 instead of upscaling to 1.15
+        if (elWidth <= stageRect.width - pad && elHeight <= stageRect.height - pad) {
+          scale = 1.0;
+        }
         const tx = stageRect.width / 2 - (elLeft + elWidth / 2) * scale;
         const ty = stageRect.height / 2 - (elTop + elHeight / 2) * scale;
 
@@ -1682,12 +1817,15 @@
       }
 
       function setCameraTransform(x, y, scale, animate) {
-        // <~> Snaps camera translation to integer pixels and scale to 0.01 steps to eliminate subpixel text and border blur. <~>
-        // round x and y to integer pixels (Math.round) and round scale to 2 decimal places
-        // store snapped { x, y, scale } in cameraState and set hasCameraPositioned = true
-        // toggle .animating class on cameraViewportEl based on Boolean(animate)
-        // set cameraViewportEl.style.transform to "translate(" + snappedX + "px, " + snappedY + "px) scale(" + snappedScale + ")"
-        // schedule updateOverlayGeometry on next animation frame
+        const snappedX = Math.round(x);
+        const snappedY = Math.round(y);
+        const snappedScale = Math.round(scale * 100) / 100;
+        cameraState = { x: snappedX, y: snappedY, scale: snappedScale };
+        hasCameraPositioned = true;
+        cameraViewportEl.classList.toggle("animating", Boolean(animate));
+        cameraViewportEl.style.transform =
+          "translate(" + snappedX + "px, " + snappedY + "px) scale(" + snappedScale + ")";
+        requestAnimationFrame(updateOverlayGeometry);
       }
 
       function cycleMatch(delta) {
@@ -1903,7 +2041,9 @@
 
         currentSnapshot = snapshot;
         setModeButtons(Boolean(snapshot.isolateMode));
-        // call updateBridgeStatusUi(snapshot.bridgeStatus) when snapshot.bridgeStatus is present
+        if (snapshot.bridgeStatus) {
+          updateBridgeStatusUi(snapshot.bridgeStatus);
+        }
 
         if (!snapshot.supported) {
           emptyStateEl.classList.remove("hidden");
@@ -2203,7 +2343,7 @@
 
       cameraViewportEl.addEventListener("transitionend", function (ev) {
         if (ev.propertyName === "transform") {
-          // remove .animating class from cameraViewportEl so Chromium drops the temporary compositor layer and re-rasterizes sharply at target scale
+          cameraViewportEl.classList.remove("animating");
           updateOverlayGeometry();
         }
       });
@@ -2333,31 +2473,126 @@
       }
 
       function updateBridgeStatusUi(status) {
-        // <~>
-        // Syncs the Bridge Settings popover controls and header button indicator with the
-        // plugin's bridgeStatus without overwriting inputs while the user is editing them.
-        // <~>
-        // return early if status is missing
-        // store status in lastBridgeStatus
-        // toggle active class on btnBridgeSettings when status.managed is true
-        // set bridgeStatusText to "Running (managed)" if status.managed, "External bridge" if status.running, else "Stopped"
-        // set btnBridgeStart label to "Restart Bridge" when status.managed is true, else "Start Bridge"
-        // disable btnBridgeStop when status.managed is false
-        // if status.error is non-empty, show bridgeErrorEl with status.error; else hide bridgeErrorEl
-        // if bridgePopoverOpen is false, sync inputTargetPort, inputBridgePort, and inputWatchDir from status
+        if (!status || typeof status !== "object") {
+          return;
+        }
+        lastBridgeStatus = status;
+        const managed = Boolean(status.managed);
+        const running = Boolean(status.running);
+        btnBridgeSettings.classList.toggle("active", managed);
+        bridgeStatusTextEl.textContent = managed
+          ? "Running (managed)"
+          : running
+            ? "External bridge"
+            : "Stopped";
+        btnBridgeStart.textContent = managed ? "Restart Bridge" : "Start Bridge";
+        btnBridgeStop.disabled = !managed;
+
+        if (status.error && String(status.error).trim()) {
+          bridgeErrorEl.textContent = String(status.error);
+          bridgeErrorEl.classList.remove("hidden");
+        } else {
+          bridgeErrorEl.textContent = "";
+          bridgeErrorEl.classList.add("hidden");
+        }
+
+        if (!bridgePopoverOpen) {
+          if (status.targetPort) {
+            inputTargetPort.value = String(status.targetPort);
+          }
+          if (status.bridgePort) {
+            inputBridgePort.value = String(status.bridgePort);
+          }
+          if (typeof status.watchDir === "string") {
+            inputWatchDir.value = status.watchDir;
+          }
+        }
       }
 
       function readBridgeFormValues() {
-        // parse targetPort and bridgePort as integers (clamping/defaulting to 8765 / 8766 if invalid)
-        // read trimmed watchDir string and return { targetPort, bridgePort, watchDir }
+        const parsedTarget = parseInt(inputTargetPort.value, 10);
+        const parsedBridge = parseInt(inputBridgePort.value, 10);
+        const targetPort =
+          Number.isFinite(parsedTarget) && parsedTarget >= 1 && parsedTarget <= 65535
+            ? parsedTarget
+            : 8765;
+        const bridgePort =
+          Number.isFinite(parsedBridge) && parsedBridge >= 1 && parsedBridge <= 65535
+            ? parsedBridge
+            : 8766;
+        const watchDir = String(inputWatchDir.value || "").trim();
+        return { targetPort: targetPort, bridgePort: bridgePort, watchDir: watchDir };
       }
 
-      // wire btnBridgeSettings click to toggle bridgePopoverOpen, show/hide bridgePopoverEl, and sync form values on open
-      // wire btnBridgeStart click to post { type: "start-bridge", ...readBridgeFormValues() } to host
-      // wire btnBridgeStop click to post { type: "stop-bridge" } to host
-      // wire btnBridgeOpen click to post { type: "open-bridge-browser" } to host
-      // wire input change/blur on port and watch inputs to post { type: "save-bridge-settings", ...readBridgeFormValues() }
-      // wire document click outside bridgePopoverEl / btnBridgeSettings and Escape keydown to close the popover
+      function setBridgePopoverOpen(open) {
+        bridgePopoverOpen = Boolean(open);
+        bridgePopoverEl.classList.toggle("hidden", !bridgePopoverOpen);
+        if (bridgePopoverOpen && lastBridgeStatus) {
+          if (lastBridgeStatus.targetPort) {
+            inputTargetPort.value = String(lastBridgeStatus.targetPort);
+          }
+          if (lastBridgeStatus.bridgePort) {
+            inputBridgePort.value = String(lastBridgeStatus.bridgePort);
+          }
+          if (typeof lastBridgeStatus.watchDir === "string") {
+            inputWatchDir.value = lastBridgeStatus.watchDir;
+          }
+        }
+      }
+
+      btnBridgeSettings.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setBridgePopoverOpen(!bridgePopoverOpen);
+      });
+
+      btnBridgeStart.addEventListener("click", function () {
+        const vals = readBridgeFormValues();
+        postToHost({
+          type: "start-bridge",
+          targetPort: vals.targetPort,
+          bridgePort: vals.bridgePort,
+          watchDir: vals.watchDir
+        });
+      });
+
+      btnBridgeStop.addEventListener("click", function () {
+        postToHost({ type: "stop-bridge" });
+      });
+
+      btnBridgeOpen.addEventListener("click", function () {
+        postToHost({ type: "open-bridge-browser" });
+      });
+
+      function postBridgeSettingsSave() {
+        const vals = readBridgeFormValues();
+        postToHost({
+          type: "save-bridge-settings",
+          targetPort: vals.targetPort,
+          bridgePort: vals.bridgePort,
+          watchDir: vals.watchDir
+        });
+      }
+
+      [inputTargetPort, inputBridgePort, inputWatchDir].forEach(function (inputEl) {
+        inputEl.addEventListener("change", postBridgeSettingsSave);
+        inputEl.addEventListener("blur", postBridgeSettingsSave);
+      });
+
+      document.addEventListener("click", function (ev) {
+        if (!bridgePopoverOpen) {
+          return;
+        }
+        if (bridgePopoverEl.contains(ev.target) || btnBridgeSettings.contains(ev.target)) {
+          return;
+        }
+        setBridgePopoverOpen(false);
+      });
+
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && bridgePopoverOpen) {
+          setBridgePopoverOpen(false);
+        }
+      });
 
       postToHost({ type: "ready" });
     })();
