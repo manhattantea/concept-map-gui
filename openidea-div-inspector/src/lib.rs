@@ -326,14 +326,12 @@ impl DivInspectorPlugin {
             html_attrs = live.html_attrs;
             body_class = live.body_class;
         } else if is_css
-            && let Some((fallback_html, mut fallback_css)) = load_static_css_fallback(ctx, &path)
+            && let Some((fallback_html, mut fallback_css, doc_html_attrs, doc_body_class)) =
+                load_static_css_fallback(ctx, &path)
         {
-            // <~>
-            // Preserves full-page desktop rendering and root theme attributes when editing a .css
-            // file without a live bridge snapshot, and when previewing a static full HTML document.
-            // <~>
-            // extend load_static_css_fallback to also return (doc_html_attrs, doc_body_class) from nearest index.html
-            // set html_attrs = doc_html_attrs, body_class = doc_body_class, and full_page = true
+            html_attrs = doc_html_attrs;
+            body_class = doc_body_class;
+            full_page = true;
             annotated_html = fallback_html;
             if !live_css_override.is_empty() {
                 if !fallback_css.is_empty() {
@@ -342,11 +340,15 @@ impl DivInspectorPlugin {
                 fallback_css.push_str(&live_css_override);
             }
             inline_css = fallback_css;
+        } else if !is_js_script_path(&path) && !is_css {
+            let (doc_html_attrs, doc_body_class) =
+                html_cursor::extract_document_root_meta(&doc.text);
+            html_attrs = doc_html_attrs;
+            body_class = doc_body_class;
+            let lower = doc.text.to_ascii_lowercase();
+            full_page =
+                lower.contains("<html") || lower.contains("<body") || !html_attrs.is_empty();
         }
-        // else if not is_js_script_path(&path) and not is_css (static HTML/markup file)
-        // call html_cursor::extract_document_root_meta(&doc.text) -> (doc_html_attrs, doc_body_class)
-        // set html_attrs = doc_html_attrs and body_class = doc_body_class
-        // set full_page = true if doc.text contains "<html" or "<body" (case-insensitive) or !html_attrs.is_empty()
 
         let snapshot = PreviewSnapshot {
             file_name: file_basename(&path).to_string(),
@@ -510,7 +512,10 @@ fn load_live_snapshot(ctx: &Invocation, file_path: &str) -> Option<LiveDomSnapsh
     None
 }
 
-fn load_static_css_fallback(ctx: &Invocation, css_path: &str) -> Option<(String, String)> {
+fn load_static_css_fallback(
+    ctx: &Invocation,
+    css_path: &str,
+) -> Option<(String, String, Vec<(String, String)>, String)> {
     let project = ctx.project()?;
 
     let mut current = css_path
@@ -522,6 +527,8 @@ fn load_static_css_fallback(ctx: &Invocation, css_path: &str) -> Option<(String,
         let index_path = join_dir_file(current, "index.html");
         if let Ok(index_src) = project.read_file(&index_path) {
             let parsed = html_cursor::parse_and_annotate(&index_src, 0, 0);
+            let (doc_html_attrs, doc_body_class) =
+                html_cursor::extract_document_root_meta(&index_src);
             let linked_css = collect_linked_css(ctx, &index_path, &parsed.stylesheet_hrefs);
             let mut combined_css = parsed.inline_css;
             if !linked_css.is_empty() {
@@ -530,7 +537,12 @@ fn load_static_css_fallback(ctx: &Invocation, css_path: &str) -> Option<(String,
                 }
                 combined_css.push_str(&linked_css);
             }
-            return Some((parsed.annotated_html, combined_css));
+            return Some((
+                parsed.annotated_html,
+                combined_css,
+                doc_html_attrs,
+                doc_body_class,
+            ));
         }
 
         if current.is_empty() || current == "/" {

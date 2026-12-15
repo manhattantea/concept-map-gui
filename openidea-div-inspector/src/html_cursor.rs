@@ -844,19 +844,140 @@ fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
     None
 }
 
+fn extract_all_attrs(attrs: &str) -> Vec<(String, String)> {
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        if i == name_start && bytes[i] == b'/' {
+            i += 1;
+            continue;
+        }
+        let name = &attrs[name_start..i];
+
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+
+        let mut value: Option<String> = None;
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() {
+                match bytes[i] {
+                    b'"' | b'\'' => {
+                        let q = bytes[i];
+                        i += 1;
+                        let val_start = i;
+                        while i < bytes.len() && bytes[i] != q {
+                            i += 1;
+                        }
+                        value = Some(attrs[val_start..i].to_string());
+                        if i < bytes.len() {
+                            i += 1;
+                        }
+                    }
+                    _ => {
+                        let val_start = i;
+                        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/'
+                        {
+                            i += 1;
+                        }
+                        value = Some(attrs[val_start..i].to_string());
+                    }
+                }
+            }
+        }
+
+        if !name.is_empty()
+            && !name.to_ascii_lowercase().starts_with("data-oi-")
+            && let Some(val) = value
+        {
+            out.push((name.to_string(), val));
+        }
+    }
+
+    out
+}
+
 pub(crate) fn extract_document_root_meta(source: &str) -> (Vec<(String, String)>, String) {
-    // <~>
-    // Extracts <html> attributes (such as data-theme="dark" and lang="en") and <body class="...">
-    // from raw HTML source so static full-page previews preserve theme variables and body classes.
-    // <~>
-    // scan source for the first opening "<html" tag (case-insensitive, skipping comments)
-    // extract all key="value" or key='value' attributes from the <html> start tag
-    // skip internal attributes starting with "data-oi-"
-    // collect (name, value) pairs into html_attrs
-    // scan source for the first opening "<body" tag (case-insensitive)
-    // extract "class" attribute via extract_attr(attrs, "class") into body_class (empty string if absent)
-    // return (html_attrs, body_class)
-    (Vec::new(), String::new())
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    let mut html_attrs: Option<Vec<(String, String)>> = None;
+    let mut body_class: Option<String> = None;
+
+    while index < bytes.len() && (html_attrs.is_none() || body_class.is_none()) {
+        let rest = &source[index..];
+
+        if rest.starts_with("<!--") {
+            if let Some(close_rel) = rest.find("-->") {
+                index += close_rel + 3;
+            } else {
+                break;
+            }
+            continue;
+        }
+
+        if bytes[index] == b'<'
+            && bytes
+                .get(index + 1)
+                .is_some_and(|b| b.is_ascii_alphabetic())
+        {
+            let name_start = index + 1;
+            let mut name_end = name_start;
+            while name_end < bytes.len() && is_tag_name_byte(bytes[name_end]) {
+                name_end += 1;
+            }
+            let tag = &source[name_start..name_end];
+            let gt_idx = find_tag_close(source, name_end);
+            let tag_end = if gt_idx < bytes.len() {
+                gt_idx + 1
+            } else {
+                bytes.len()
+            };
+            let raw_attrs = &source[name_end..gt_idx];
+            let trimmed_attrs = raw_attrs.trim_end();
+            let attrs_only = trimmed_attrs.strip_suffix('/').unwrap_or(raw_attrs);
+
+            if html_attrs.is_none() && tag.eq_ignore_ascii_case("html") {
+                html_attrs = Some(extract_all_attrs(attrs_only));
+            } else if body_class.is_none() && tag.eq_ignore_ascii_case("body") {
+                body_class = Some(extract_attr(attrs_only, "class").unwrap_or_default());
+            }
+
+            index = tag_end;
+            continue;
+        }
+
+        if let Some(ch) = rest.chars().next() {
+            index += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    (
+        html_attrs.unwrap_or_default(),
+        body_class.unwrap_or_default(),
+    )
 }
 
 pub(crate) fn is_void_tag(tag: &str) -> bool {
