@@ -844,6 +844,21 @@ fn extract_attr(attrs: &str, target_name: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn extract_document_root_meta(source: &str) -> (Vec<(String, String)>, String) {
+    // <~>
+    // Extracts <html> attributes (such as data-theme="dark" and lang="en") and <body class="...">
+    // from raw HTML source so static full-page previews preserve theme variables and body classes.
+    // <~>
+    // scan source for the first opening "<html" tag (case-insensitive, skipping comments)
+    // extract all key="value" or key='value' attributes from the <html> start tag
+    // skip internal attributes starting with "data-oi-"
+    // collect (name, value) pairs into html_attrs
+    // scan source for the first opening "<body" tag (case-insensitive)
+    // extract "class" attribute via extract_attr(attrs, "class") into body_class (empty string if absent)
+    // return (html_attrs, body_class)
+    (Vec::new(), String::new())
+}
+
 pub(crate) fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag.to_ascii_lowercase().as_str(),

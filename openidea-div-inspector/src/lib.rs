@@ -86,6 +86,7 @@ struct PreviewSnapshot {
     viewport_height: u32,
     html_attrs: Vec<(String, String)>,
     body_class: String,
+    full_page: bool,
     isolate_mode: bool,
     supported: bool,
 }
@@ -303,11 +304,13 @@ impl DivInspectorPlugin {
         let mut viewport_height = 800u32;
         let mut html_attrs = Vec::new();
         let mut body_class = String::new();
+        let mut full_page = false;
 
         if let Some(live) = load_live_snapshot(ctx, &path)
             && !live.body_html.trim().is_empty()
         {
             live_mode = true;
+            full_page = true;
             annotated_html = live.body_html;
             inline_css = live.css;
             live_url = live.url;
@@ -325,6 +328,12 @@ impl DivInspectorPlugin {
         } else if is_css
             && let Some((fallback_html, mut fallback_css)) = load_static_css_fallback(ctx, &path)
         {
+            // <~>
+            // Preserves full-page desktop rendering and root theme attributes when editing a .css
+            // file without a live bridge snapshot, and when previewing a static full HTML document.
+            // <~>
+            // extend load_static_css_fallback to also return (doc_html_attrs, doc_body_class) from nearest index.html
+            // set html_attrs = doc_html_attrs, body_class = doc_body_class, and full_page = true
             annotated_html = fallback_html;
             if !live_css_override.is_empty() {
                 if !fallback_css.is_empty() {
@@ -334,6 +343,10 @@ impl DivInspectorPlugin {
             }
             inline_css = fallback_css;
         }
+        // else if not is_js_script_path(&path) and not is_css (static HTML/markup file)
+        // call html_cursor::extract_document_root_meta(&doc.text) -> (doc_html_attrs, doc_body_class)
+        // set html_attrs = doc_html_attrs and body_class = doc_body_class
+        // set full_page = true if doc.text contains "<html" or "<body" (case-insensitive) or !html_attrs.is_empty()
 
         let snapshot = PreviewSnapshot {
             file_name: file_basename(&path).to_string(),
@@ -357,6 +370,7 @@ impl DivInspectorPlugin {
             viewport_height,
             html_attrs,
             body_class,
+            full_page,
             isolate_mode: self.isolate_mode,
             supported: true,
         };
@@ -390,6 +404,7 @@ impl DivInspectorPlugin {
             viewport_height: 800,
             html_attrs: Vec::new(),
             body_class: String::new(),
+            full_page: false,
             isolate_mode: self.isolate_mode,
             supported: false,
         };

@@ -666,7 +666,8 @@
       let renderedLiveModeKey = null;
       let renderedLiveCssOverride = "";
       let liveMode = false;
-      let cameraMode = "focus"; // "focus" | "fit"
+      let desktopCameraMode = false;
+      let cameraMode = "fit"; // "fit" | "focus"
       let cameraState = { x: 0, y: 0, scale: 1 };
       let matchedElements = [];
       let matchedIndex = 0;
@@ -712,16 +713,64 @@
       }
 
       function rewriteSelectorText(selector) {
+        // <~>
+        // Rewrites document-root selectors (:root, html, body) and standalone leading attribute
+        // selectors (such as [data-theme="dark"]) so host-level themes and body flex layouts
+        // match inside the preview ShadowRoot.
+        // <~>
+        // split selector on top-level commas (respecting brackets and quotes)
+        // for each comma-separated selector part
+            // rewrite :root -> :host, html -> :host, body -> .oi-preview-body
+            // if the trimmed part starts with "[" (e.g. [data-theme="dark"] or [data-theme="dark"] .card)
+                // extract the leading attribute bracket block "[...]" and the remaining tail
+                // emit ":host(" + attrBlock + ")" + tail + ", " + rewrittenPart so both <html> attributes and descendant attributes match
+            // else emit rewrittenPart
+        // rejoin parts with ", "
         return selector
           .replace(/(^|[\s,>+~({;]):root(?=$|[\s,>+~:{.[#])/gi, "$1:host")
           .replace(/(^|[\s,>+~({;])html(?=$|[\s,>+~:{.[#])/gi, "$1:host")
           .replace(/(^|[\s,>+~({;])body(?=$|[\s,>+~:{.[#])/gi, "$1.oi-preview-body");
       }
 
-      function scopeCssForShadow(rawCss) {
+      // <~>
+      // Evaluates width/height @media rules against the virtual desktop viewport (e.g. 1280x800)
+      // so mobile breakpoints like @media (max-width: 900px) do not collapse the 3-pane desktop
+      // layout when Div Inspector sits inside a narrow IDE split pane.
+      // <~>
+      function evaluateMediaQuery(prelude, viewportWidth, viewportHeight) {
+        // extract all (min-width|max-width|min-height|max-height: <num>(px|em|rem)) conditions from prelude
+        // if no width/height conditions exist (e.g. prefers-reduced-motion) -> return "keep"
+        // convert em/rem thresholds to px (value * 16)
+        // evaluate every width/height condition against viewportWidth and viewportHeight
+        // if every condition is satisfied -> return "unwrap" (emit inner rules without @media wrapper)
+        // if any condition fails -> return "drop" (skip entire @media block)
+        return "keep";
+      }
+
+      function rewriteViewportUnits(cssText, viewportWidth, viewportHeight) {
+        // if viewportWidth <= 0 or viewportHeight <= 0 -> return cssText unchanged
+        // replace numeric vh/dvh/svh/lvh units with (num * viewportHeight / 100) + "px"
+        // replace numeric vw/dvw/svw/lvw units with (num * viewportWidth / 100) + "px"
+        return cssText;
+      }
+
+      function scopeCssForShadow(rawCss, viewportWidth, viewportHeight) {
         if (!rawCss) {
           return "";
         }
+        // <~>
+        // Extends the existing CSS tokenizer to drop false responsive @media blocks, unwrap
+        // matching desktop @media blocks, and convert vh/dvh/vw units inside declaration blocks
+        // to the virtual desktop viewport dimensions when viewportWidth/viewportHeight are set.
+        // <~>
+        // track blockKinds entries as "decl", "group", "unwrap", or "drop" (nesting depth suppresses output while any ancestor is "drop")
+        // when encountering "{" for an @media prelude and viewportWidth > 0
+            // call evaluateMediaQuery(prelude, viewportWidth, viewportHeight)
+            // if "drop" -> push "drop" without emitting prelude or "{"
+            // if "unwrap" -> push "unwrap" without emitting prelude or "{" (and omit its matching "}")
+            // if "keep" -> emit prelude + "{" and push "group"
+        // when emitting declaration block text (inDeclBlock() and not inside a "drop" block)
+            // apply rewriteViewportUnits to declaration values when viewportWidth > 0 and viewportHeight > 0
         // Rewrite only selector preludes outside declaration blocks, comments, and strings.
         let out = "";
         let prelude = "";
@@ -1158,9 +1207,17 @@
           if (isolated) {
             applyIsolateDimming(shadowRoot, activeEl);
           }
+          // <~> Uses the virtual desktop camera (Fit or Focus) for full-page static HTML documents instead of native scrollIntoView. <~>
+          // if desktopCameraMode is true
+              // if cameraMode is "fit" -> call fitCameraToViewport(Boolean(scrollPreview))
+              // else -> call focusCameraOnElement(activeEl, Boolean(scrollPreview))
+          // else if scrollPreview
+              // keep existing activeEl.scrollIntoView(...)
           if (scrollPreview) {
             activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
           }
+        } else if (desktopCameraMode) {
+          fitCameraToViewport(false);
         }
 
         requestAnimationFrame(updateOverlayGeometry);
@@ -1476,6 +1533,26 @@
         const rawCss = snapshot.inlineCss || "";
         const bodyClass = snapshot.bodyClass ? String(snapshot.bodyClass).trim() : "";
         const liveCssOverride = snapshot.liveCssOverride || "";
+
+        // <~>
+        // Unifies virtual desktop viewport rendering (1280x800 + Fit/Focus/Zoom/Pan + root
+        // htmlAttrs + desktop @media/dvh scoping) across both Live snapshots and Static full HTML/CSS
+        // pages, while fixing style injection order so page body flex layouts are never clobbered.
+        // <~>
+        // compute desktopCameraMode = Boolean(snapshot.liveMode || snapshot.fullPage)
+        // toggle "live-camera" class on stageEl using desktopCameraMode (not just liveMode)
+        // update #live-pill text ("Live: <host>" with .connected when liveMode, else "Static") and set title tooltip explaining how to run bridge.py for hydrated JS content
+        // if desktopCameraMode is true
+            // size cameraViewportEl to (snapshot.viewportWidth || 1280) + "px" by (snapshot.viewportHeight || 800) + "px"
+            // call applyHtmlAttrsToHost(snapshot.htmlAttrs || [])
+            // build/reuse ShadowRoot with base reset <style>.oi-preview-body { display: block; min-height: 100%; position: relative; }</style> BEFORE scopedCss so page body { display: flex; flex-direction: column; } wins
+            // pass (vw, vh) into scopeCssForShadow(rawCss, vw, vh) and scopeCssForShadow(liveCssOverride, vw, vh)
+            // keep only active outline and isolate-dim rules in trailing inspectorCss
+            // apply bodyClass onto .oi-preview-body
+            // if liveMode -> call applyLiveSelectorFocus(snapshot.focusSelectors || [], isolated, true) and return
+            // else (static full HTML/CSS page) -> call applyActiveSelectionToShadow(targetId, isolated, targetId !== null && targetId !== undefined) and return
+        // else (isolated JS fragment preview)
+            // keep existing non-camera scrolling path with base reset before scopedCss
 
         liveMode = Boolean(snapshot.liveMode);
         stageEl.classList.toggle("live-camera", liveMode);
@@ -1896,6 +1973,8 @@
         }
       });
 
+      // <~> Enable Fit, Focus, wheel-zoom, pointer drag-to-pan, and resize refitting whenever desktopCameraMode is active (both Live and Static full-page modes). <~>
+      // replace liveMode guards in btnHighlight, btnFit, wheel, pointerdown, sizePillEl scale, and ResizeObserver handlers with desktopCameraMode
       btnHighlight.addEventListener("click", function () {
         cameraMode = "focus";
         setModeButtons(false);
