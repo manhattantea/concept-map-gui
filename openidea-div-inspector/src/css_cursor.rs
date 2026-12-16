@@ -1,8 +1,3 @@
-// <~>
-// Adds a 512 KiB WASM fuel guard, splits CSS parsing into cacheable document parsing plus
-// fast cursor resolution, and removes per-colon lowercase String allocations in
-// strip_pseudo_selectors.
-// <~>
 use std::collections::HashSet;
 
 use crate::html_cursor::{
@@ -44,30 +39,92 @@ struct OpenFrame {
     kind: OpenFrameKind,
 }
 
-// <~>
-// Parses CSS rule spans and builds the selector tree once per document revision (capped at
-// MAX_CSS_PARSE_BYTES) so caret moves resolve in O(spans) without reparsing.
-// <~>
 pub fn parse_css_document(source: &str) -> ParsedCssDoc {
-    // clamp scan slice to MAX_CSS_PARSE_BYTES on a UTF-8 char boundary; set truncated = source.len() > scan_source.len()
-    // compute line_starts = build_line_starts(scan_source) and spans = scan_css_rules(scan_source, &line_starts)
-    // build parent_ids HashSet and tree: Vec<TreeNode> (tag: "css")
-    // return ParsedCssDoc
+    let mut scan_end = source.len().min(MAX_CSS_PARSE_BYTES);
+    while scan_end > 0 && !source.is_char_boundary(scan_end) {
+        scan_end -= 1;
+    }
+    let truncated = source.len() > scan_end;
+    let scan_source = &source[..scan_end];
+
+    let line_starts = build_line_starts(scan_source);
+    let spans = scan_css_rules(scan_source, &line_starts);
+
+    let mut parent_ids: HashSet<usize> = HashSet::new();
+    for span in &spans {
+        if let Some(pid) = span.parent_id {
+            parent_ids.insert(pid);
+        }
+    }
+
+    let mut tree = Vec::with_capacity(spans.len());
+    for span in &spans {
+        tree.push(TreeNode {
+            id: span.id,
+            parent_id: span.parent_id,
+            label: span.raw_selector.clone(),
+            tag: "css".to_string(),
+            selector: span.query_selectors.first().cloned(),
+            line: span.open_line,
+            col: span.open_col,
+            has_children: parent_ids.contains(&span.id),
+        });
+    }
+
+    ParsedCssDoc {
+        line_starts,
+        spans,
+        tree,
+        truncated,
+    }
 }
 
-// <~>
-// Resolves active CSS rule, breadcrumb, summary, and focus selectors from a cached ParsedCssDoc.
-// <~>
 pub fn resolve_css_cursor(
     doc: &ParsedCssDoc,
     source: &str,
     cursor_line: u32,
     cursor_col: u32,
 ) -> (Option<usize>, Vec<String>, String, Vec<String>) {
-    // compute cursor_byte via line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col)
-    // pick smallest CssRuleSpan enclosing cursor_byte (tie-break by highest id)
-    // build breadcrumb along parent_id chain, active_tag_summary ("<selector> (L<line+1>)" or "No CSS rule under caret"), and focus_selectors
-    // return (active_id, breadcrumb, active_tag_summary, focus_selectors)
+    let cursor_byte =
+        line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col);
+
+    let active = doc
+        .spans
+        .iter()
+        .filter(|span| span.start_byte <= cursor_byte && cursor_byte <= span.end_byte)
+        .min_by_key(|span| {
+            (
+                span.end_byte.saturating_sub(span.start_byte),
+                std::cmp::Reverse(span.id),
+            )
+        });
+
+    let active_id = active.map(|span| span.id);
+    let mut breadcrumb = Vec::new();
+    let mut cur = active_id;
+    let mut guard = doc.spans.len();
+    while let Some(id) = cur {
+        if guard == 0 {
+            break;
+        }
+        guard -= 1;
+        let Some(span) = doc.spans.get(id) else {
+            break;
+        };
+        breadcrumb.push(span.raw_selector.clone());
+        cur = span.parent_id;
+    }
+    breadcrumb.reverse();
+
+    let active_tag_summary = match active {
+        Some(span) => format!("{} (L{})", span.raw_selector, span.open_line + 1),
+        None => "No CSS rule under caret".to_string(),
+    };
+    let focus_selectors = active
+        .map(|span| span.query_selectors.clone())
+        .unwrap_or_default();
+
+    (active_id, breadcrumb, active_tag_summary, focus_selectors)
 }
 
 pub fn parse_and_annotate_css(
@@ -75,8 +132,19 @@ pub fn parse_and_annotate_css(
     cursor_line: u32,
     cursor_col: u32,
 ) -> (ParsedPreview, Vec<String>) {
-    // call parse_css_document(source) and resolve_css_cursor(&doc, source, cursor_line, cursor_col)
-    // build and return (ParsedPreview, focus_selectors) matching existing API
+    let doc = parse_css_document(source);
+    let (active_id, breadcrumb, active_tag_summary, focus_selectors) =
+        resolve_css_cursor(&doc, source, cursor_line, cursor_col);
+    let preview = ParsedPreview {
+        annotated_html: String::new(),
+        inline_css: source.to_string(),
+        stylesheet_hrefs: Vec::new(),
+        active_id,
+        breadcrumb,
+        active_tag_summary,
+        tree: doc.tree,
+    };
+    (preview, focus_selectors)
 }
 
 fn scan_css_rules(source: &str, line_starts: &[usize]) -> Vec<CssRuleSpan> {
@@ -367,11 +435,25 @@ fn strip_pseudo_selectors(selector: &str) -> String {
         }
 
         if bytes[i] == b':' {
-            // <~> Matches dynamic pseudo-classes in place with ASCII case-insensitive byte slicing instead of allocating rest.to_ascii_lowercase() on every colon. <~>
-            // check each pseudo in DYNAMIC_PSEUDOS:
-                // verify bytes.get(i..i + pseudo.len()) matches pseudo.as_bytes() via eq_ignore_ascii_case
-                // verify following byte is not ASCII alphanumeric, '-', or '_'
-                // if matched -> advance i by pseudo.len() and continue
+            let mut matched_len = None;
+            for pseudo in DYNAMIC_PSEUDOS {
+                let pbytes = pseudo.as_bytes();
+                if let Some(slice) = bytes.get(i..i + pbytes.len())
+                    && slice.eq_ignore_ascii_case(pbytes)
+                {
+                    let next_is_ident = bytes.get(i + pbytes.len()).is_some_and(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')
+                    });
+                    if !next_is_ident {
+                        matched_len = Some(pbytes.len());
+                        break;
+                    }
+                }
+            }
+            if let Some(len) = matched_len {
+                i += len;
+                continue;
+            }
         }
 
         if let Some(ch) = selector[i..].chars().next() {

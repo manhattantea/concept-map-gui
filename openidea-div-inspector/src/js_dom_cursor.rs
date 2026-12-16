@@ -1,8 +1,3 @@
-// <~>
-// Splits JS DOM extraction into a cacheable ParsedJsDoc (whole-file up to 128 KiB or
-// cursor-windowed above 128 KiB, with cached ref_bytes and spans) plus a fast cursor
-// resolver using cached line_starts so caret moves inside the same file/window skip reparsing.
-// <~>
 use std::collections::HashMap;
 
 use crate::html_cursor::{
@@ -68,56 +63,183 @@ struct JsParseState {
     standalone_fragments: Vec<StandaloneFragment>,
 }
 
-// <~>
-// Extracts JS DOM nodes, fragments, serialized static preview HTML, and element tree once
-// per document revision (or window when >128 KiB) so caret moves reuse cached spans.
-// <~>
 pub fn parse_js_document(source: &str, cursor_line: u32, cursor_col: u32) -> ParsedJsDoc {
-    // compute line_starts = build_line_starts(source)
-    // compute cursor_byte = line_col_to_byte_with_starts(source, &line_starts, cursor_line, cursor_col)
-    // if source.len() <= MAX_JS_WHOLE_FILE_BYTES
-        // run extract_from_all_scopes(source, &line_starts); window = (0, source.len()), is_whole_file = true
-    // else
-        // compute enclosing scope clamped to [cursor_byte - MAX_JS_WINDOW_HALF_BYTES, cursor_byte + MAX_JS_WINDOW_HALF_BYTES] on UTF-8 boundaries
-        // run extract_from_scope(source, &line_starts, scope_start, scope_end); is_whole_file = false
-    // if state.nodes and state.standalone_fragments are both empty -> return empty ParsedJsDoc
-    // call serialize_js_preview(source, &line_starts, &state) to get (annotated_html, spans)
-    // preserve node_count = state.nodes.len() and node_ref_bytes = [(node.id, node.ref_bytes)]
-    // compute tree = build_tree_nodes(&spans) and return ParsedJsDoc
+    let line_starts = build_line_starts(source);
+    let cursor_byte = line_col_to_byte_with_starts(source, &line_starts, cursor_line, cursor_col);
+
+    let (state, window_start, window_end, is_whole_file) = if source.len() <= MAX_JS_WHOLE_FILE_BYTES
+    {
+        (
+            extract_from_all_scopes(source, &line_starts),
+            0,
+            source.len(),
+            true,
+        )
+    } else {
+        let (raw_start, raw_end) = find_enclosing_scope(source, cursor_byte);
+        let win_start = clamp_char_boundary(
+            source,
+            raw_start.max(cursor_byte.saturating_sub(MAX_JS_WINDOW_HALF_BYTES)),
+        );
+        let win_end = clamp_char_boundary(
+            source,
+            raw_end.min(cursor_byte.saturating_add(MAX_JS_WINDOW_HALF_BYTES)),
+        );
+        let state = if win_start < win_end {
+            extract_from_scope(source, &line_starts, win_start, win_end)
+        } else {
+            JsParseState::default()
+        };
+        (state, win_start, win_end, false)
+    };
+
+    if state.nodes.is_empty() && state.standalone_fragments.is_empty() {
+        return ParsedJsDoc {
+            line_starts,
+            spans: Vec::new(),
+            tree: Vec::new(),
+            annotated_html: String::new(),
+            node_count: 0,
+            node_ref_bytes: Vec::new(),
+            window_start,
+            window_end,
+            is_whole_file,
+        };
+    }
+
+    let (annotated_html, spans) = serialize_js_preview(source, &line_starts, &state);
+    let node_count = state.nodes.len();
+    let node_ref_bytes = state
+        .nodes
+        .into_iter()
+        .map(|node| (node.id, node.ref_bytes))
+        .collect();
+    let tree = build_tree_nodes(&spans);
+
+    ParsedJsDoc {
+        line_starts,
+        spans,
+        tree,
+        annotated_html,
+        node_count,
+        node_ref_bytes,
+        window_start,
+        window_end,
+        is_whole_file,
+    }
 }
 
-// <~>
-// Checks whether a cached ParsedJsDoc covers the current caret position (always true for
-// whole-file parses, or when cursor_byte stays inside [window_start, window_end]).
-// <~>
-pub fn js_doc_covers_cursor(doc: &ParsedJsDoc, source: &str, cursor_line: u32, cursor_col: u32) -> bool {
-    // if doc.is_whole_file -> return true
-    // compute cursor_byte via line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col)
-    // return cursor_byte >= doc.window_start && cursor_byte <= doc.window_end
+pub fn js_doc_covers_cursor(
+    doc: &ParsedJsDoc,
+    source: &str,
+    cursor_line: u32,
+    cursor_col: u32,
+) -> bool {
+    if doc.is_whole_file {
+        return true;
+    }
+    let cursor_byte =
+        line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col);
+    cursor_byte >= doc.window_start && cursor_byte <= doc.window_end
 }
 
-// <~>
-// Resolves the active element, breadcrumb, and summary for a caret position against a
-// cached ParsedJsDoc without re-running JS statement scanning.
-// <~>
 pub fn resolve_js_cursor(
     doc: &ParsedJsDoc,
     source: &str,
     cursor_line: u32,
     cursor_col: u32,
 ) -> (Option<usize>, Vec<String>, String) {
-    // if doc.spans is empty -> return (None, Vec::new(), "No DOM elements found in this JS file")
-    // compute cursor_byte via line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col)
-    // prefer innermost fragment span (spans.iter().skip(doc.node_count)) enclosing cursor_byte
-    // else match smallest ref_bytes range in doc.node_ref_bytes enclosing cursor_byte -> doc.spans.get(node_id)
-    // else match first span on cursor_line -> first root span (parent_id.is_none()) -> spans.first()
-    // walk parent_id chain (bounded by doc.spans.len()) to build breadcrumb and active_tag_summary
-    // return (active_id, breadcrumb, active_tag_summary)
+    if doc.spans.is_empty() {
+        return (
+            None,
+            Vec::new(),
+            "No DOM elements found in this JS file".to_string(),
+        );
+    }
+
+    let cursor_byte =
+        line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col);
+
+    let find_span = |id: usize| -> Option<&ElementSpan> {
+        doc.spans
+            .get(id)
+            .filter(|span| span.id == id)
+            .or_else(|| doc.spans.iter().find(|span| span.id == id))
+    };
+
+    let active = doc
+        .spans
+        .iter()
+        .skip(doc.node_count)
+        .filter(|span| span.start_byte <= cursor_byte && cursor_byte <= span.end_byte)
+        .min_by_key(|span| {
+            (
+                span.end_byte.saturating_sub(span.start_byte),
+                std::cmp::Reverse(span.id),
+            )
+        })
+        .or_else(|| {
+            let mut best: Option<(usize, usize)> = None;
+            for (node_id, ranges) in &doc.node_ref_bytes {
+                for &(start, end) in ranges {
+                    if start <= cursor_byte && cursor_byte <= end {
+                        let len = end.saturating_sub(start);
+                        let is_better = match best {
+                            None => true,
+                            Some((best_len, best_id)) => {
+                                len < best_len || (len == best_len && *node_id > best_id)
+                            }
+                        };
+                        if is_better {
+                            best = Some((len, *node_id));
+                        }
+                    }
+                }
+            }
+            best.and_then(|(_, node_id)| find_span(node_id))
+        })
+        .or_else(|| doc.spans.iter().find(|span| span.open_line == cursor_line))
+        .or_else(|| doc.spans.iter().find(|span| span.parent_id.is_none()))
+        .or_else(|| doc.spans.first());
+
+    let active_id = active.map(|span| span.id);
+    let mut breadcrumb = Vec::new();
+    let mut cur = active_id;
+    let mut guard = doc.spans.len();
+    while let Some(id) = cur {
+        if guard == 0 {
+            break;
+        }
+        guard -= 1;
+        let Some(span) = find_span(id) else {
+            break;
+        };
+        breadcrumb.push(format_tag_label(span));
+        cur = span.parent_id;
+    }
+    breadcrumb.reverse();
+
+    let active_tag_summary = match active {
+        Some(span) => format!("{} (L{})", format_tag_label(span), span.open_line + 1),
+        None => "No DOM elements found in this JS file".to_string(),
+    };
+
+    (active_id, breadcrumb, active_tag_summary)
 }
 
 pub fn parse_and_annotate_js(source: &str, cursor_line: u32, cursor_col: u32) -> ParsedPreview {
-    // call parse_js_document(source, cursor_line, cursor_col) and resolve_js_cursor(&doc, source, cursor_line, cursor_col)
-    // build and return ParsedPreview matching existing test contract
+    let doc = parse_js_document(source, cursor_line, cursor_col);
+    let (active_id, breadcrumb, active_tag_summary) =
+        resolve_js_cursor(&doc, source, cursor_line, cursor_col);
+    ParsedPreview {
+        annotated_html: doc.annotated_html,
+        inline_css: String::new(),
+        stylesheet_hrefs: Vec::new(),
+        active_id,
+        breadcrumb,
+        active_tag_summary,
+        tree: doc.tree,
+    }
 }
 
 fn clamp_char_boundary(source: &str, byte_idx: usize) -> usize {
