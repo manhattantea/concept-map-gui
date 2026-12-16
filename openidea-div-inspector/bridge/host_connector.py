@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import collections
 import ctypes
 import hashlib
 import http.client
@@ -30,6 +31,15 @@ DEFAULT_VIEWPORT_HEIGHT = 800
 IDLE_SHUTDOWN_SECONDS = 90.0
 WS_SEND_TIMEOUT_SECONDS = 2.0
 PERSISTENT_PROFILE_DIR_NAME = "oi-div-inspector-profile"
+SESSION_DISCOVERY_FILENAME = "oi-div-inspector-session.json"
+DEBUG_CONSOLE_MAX = 200
+DEBUG_EXCEPTIONS_MAX = 100
+DEBUG_NETWORK_MAX = 150
+DEBUG_BRIDGE_EVENTS_MAX = 200
+DEBUG_CDP_RPC_TIMEOUT_SECONDS = 3.0
+DEBUG_EVAL_MAX_BYTES = 256 * 1024
+DEBUG_NODES_DEFAULT_LIMIT = 40
+DEBUG_NODES_MAX_LIMIT = 150
 
 UNIVERSAL_OBSERVER_JS = r"""
 (function () {
@@ -938,6 +948,89 @@ class ConnectorState:
         self.last_activity = time.monotonic()
         self.lock = threading.Lock()
         self.ws_clients: list[tuple[socket.socket, threading.Lock]] = []
+        # <~>
+        # In-memory telemetry ring buffers and monotonic event counter for AI debug queries.
+        # Populated by CdpClient events and ConnectorState lifecycle methods, then read by
+        # ControlHandler GET /debug without growing unbounded in memory.
+        # <~>
+        # store server start monotonic timestamp and wall-clock ISO start time for uptime reporting
+        # initialize monotonic telemetry event counter starting at 0
+        # allocate bounded deque console_logs with maxlen DEBUG_CONSOLE_MAX
+        # allocate bounded deque exceptions with maxlen DEBUG_EXCEPTIONS_MAX
+        # allocate bounded deque network_issues with maxlen DEBUG_NETWORK_MAX
+        # allocate bounded deque bridge_events with maxlen DEBUG_BRIDGE_EVENTS_MAX
+        # allocate dict network_requests_by_id (bounded to 500 entries) to correlate request URL/method with loadingFailed or 4xx/5xx responses
+
+    def record_bridge_event(self, kind: str, detail: dict | None = None) -> None:
+        # <~>
+        # Appends a timestamped internal connector event (snapshot, WS, CDP, navigation)
+        # into bridge_events under state.lock so GET /debug can trace pipeline failures.
+        # <~>
+        # acquire state.lock
+        # increment telemetry event counter and capture current wall-clock timestamp
+        # append dict with id, ts, kind, and detail (default empty dict) to bridge_events
+        pass
+
+    def record_console_event(self, params: dict) -> None:
+        # <~>
+        # Normalizes a CDP Runtime.consoleAPICalled event into console_logs with
+        # readable argument previews and source file:line:col stack frames.
+        # <~>
+        # extract level from params.type (default "log") and args list from params.args
+        # format each arg using value, unserializableValue, or description (truncate combined text at 1000 chars)
+        # extract up to 5 top callFrames from params.stackTrace.callFrames as list of {url, line, col, fn}
+        # acquire state.lock, increment telemetry event counter, and append entry to console_logs
+        pass
+
+    def record_exception_event(self, params: dict) -> None:
+        # <~>
+        # Normalizes a CDP Runtime.exceptionThrown event into exceptions with message,
+        # source location, and stack frames for source-code cross-referencing.
+        # <~>
+        # read exceptionDetails dict from params
+        # extract text message from exceptionDetails.exception.description or exceptionDetails.text
+        # extract url, lineNumber, columnNumber, and up to 8 callFrames from exceptionDetails.stackTrace
+        # acquire state.lock, increment telemetry event counter, and append entry to exceptions
+        pass
+
+    def record_network_request(self, params: dict) -> None:
+        # <~>
+        # Caches outgoing request metadata by requestId so later loadingFailed or
+        # 4xx/5xx responseReceived events include the URL, HTTP method, and initiator stack.
+        # <~>
+        # extract requestId, request.url, request.method, and initiator top frame (url, line)
+        # if requestId is empty -> return early
+        # acquire state.lock
+        # if network_requests_by_id holds 500 or more entries, evict oldest key
+        # store {url, method, initiator} under requestId
+        pass
+
+    def record_network_issue(self, kind: str, params: dict) -> None:
+        # <~>
+        # Records failed network loads and HTTP 4xx/5xx responses into network_issues
+        # so AI tooling can spot broken assets, API errors, or CORS failures agnostically.
+        # <~>
+        # extract requestId from params and look up cached request metadata under state.lock
+        # if kind is "response"
+            # extract response.status, response.statusText, and response.url
+            # if status is less than 400 -> return early without recording
+        # else (kind is "failed")
+            # extract errorText, canceled flag, and blockedReason from params
+        # acquire state.lock, increment telemetry event counter, and append normalized issue dict to network_issues
+        pass
+
+    def get_debug_payload(self, since_id: int = 0, limit: int = 100) -> dict:
+        # <~>
+        # Builds a compact, website-agnostic JSON telemetry snapshot for GET /debug,
+        # filtering ring buffers by since_id and summarizing source-mapped files in the DOM.
+        # <~>
+        # clamp limit to 1..=200
+        # acquire state.lock and copy health fields (appUrl, framework, hasHmr, connected, seq, domSeq, cssSeq, cdpPort, attached, wsClientCount, uptimeSeconds, lastError)
+        # filter console_logs, exceptions, network_issues, and bridge_events to entries with id > since_id, taking the most recent limit items of each
+        # extract latest_dom_bytes size and latest_css_bytes size for payload telemetry
+        # collect distinct data-oi-src file paths from latest_snapshot_dict.bodyHtml (if present) using a regex scan capped at 200 unique paths
+        # return dict containing health, latestEventId, payloadBytes, console, exceptions, networkIssues, bridgeEvents, and sourceFiles
+        return {}
 
     def touch_activity(self) -> None:
         with self.lock:
@@ -1110,6 +1203,8 @@ class CdpClient:
         self.send_lock = threading.Lock()
         self.next_id = 1
         self._init_check_ids: set[int] = set()
+        self._pending_rpc_lock = threading.Lock()
+        self._pending_rpc: dict[int, tuple[threading.Event, dict]] = {}
         self.stop_event = threading.Event()
         self.reader_thread: threading.Thread | None = None
 
@@ -1167,6 +1262,7 @@ class CdpClient:
 
         self.send_command("Page.enable")
         self.send_command("Runtime.enable")
+        self.send_command("Network.enable")
         self.send_command("Runtime.addBinding", {"name": "__oiPushSnapshot"})
         self.send_command(
             "Page.addScriptToEvaluateOnNewDocument",
@@ -1187,6 +1283,25 @@ class CdpClient:
             frame = Rfc6455Frame.encode_frame(body, opcode=0x1, mask=True)
             self.sock.sendall(frame)
             return cmd_id
+
+    def call_command(
+        self,
+        method: str,
+        params: dict | None = None,
+        timeout_s: float = DEBUG_CDP_RPC_TIMEOUT_SECONDS,
+    ) -> dict | None:
+        # <~>
+        # Sends a CDP command and blocks until _read_loop delivers its matching response id
+        # or timeout_s expires. Used by /debug/nodes and /debug/eval for on-demand live inspection.
+        # <~>
+        # create a threading.Event and empty response container dict
+        # acquire _pending_rpc_lock and allocate/send command via send_command (registering pending entry before socket send or under lock so fast replies are never missed)
+        # if command id is 0 (socket closed) -> return None
+        # wait on the event for timeout_s seconds
+        # remove cmd_id from _pending_rpc under _pending_rpc_lock
+        # if event was not set before timeout -> return {"error": {"message": "CDP command timed out"}}
+        # return the populated response dict (contains "result" or "error")
+        return None
 
     def evaluate_js(self, expression: str) -> None:
         self.send_command(
@@ -1231,6 +1346,16 @@ class CdpClient:
                 continue
 
             msg_id = msg.get("id")
+            # <~>
+            # Resolves any synchronous call_command waiter matching msg_id before falling
+            # through to the existing _init_check_ids and CDP event handlers.
+            # <~>
+            # if msg_id is an int
+                # look up and pop msg_id from _pending_rpc under _pending_rpc_lock
+                # if a waiter entry was found
+                    # copy msg into waiter's response container and set its threading.Event
+                    # continue read loop
+
             if isinstance(msg_id, int) and msg_id in self._init_check_ids:
                 self._init_check_ids.discard(msg_id)
                 result = msg.get("result")
@@ -1263,6 +1388,15 @@ class CdpClient:
                 )
                 if cmd_id > 0:
                     self._init_check_ids.add(cmd_id)
+            # <~>
+            # Routes CDP console, exception, and network events into ConnectorState ring buffers
+            # so GET /debug captures runtime failures while the target app runs.
+            # <~>
+            # if method is "Runtime.consoleAPICalled" -> call self.state.record_console_event(params)
+            # if method is "Runtime.exceptionThrown" -> call self.state.record_exception_event(params)
+            # if method is "Network.requestWillBeSent" -> call self.state.record_network_request(params)
+            # if method is "Network.responseReceived" -> call self.state.record_network_issue("response", params)
+            # if method is "Network.loadingFailed" -> call self.state.record_network_issue("failed", params)
 
         with self.state.lock:
             self.state.connected = False
@@ -1759,6 +1893,19 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
             self._handle_ws_upgrade()
             return
 
+        # <~>
+        # Exposes website-agnostic AI debug endpoints on the authenticated loopback control server:
+        # GET /debug returns in-memory telemetry ring buffers and source-file index;
+        # GET /debug/nodes queries live DOM nodes with layout rects, computed styles, and source hints.
+        # <~>
+        # if path is "/debug"
+            # parse optional integer query params since (default 0) and limit (default 100)
+            # call self.state.get_debug_payload(since_id, limit) and send 200 JSON response
+            # return
+
+        # if path is "/debug/nodes"
+            # call self._handle_debug_nodes(query) and return
+
         self._send_text(404, "Not found")
 
     def do_POST(self) -> None:
@@ -1849,7 +1996,54 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
 
+        # <~>
+        # Exposes POST /debug/eval so an AI agent can run ad-hoc diagnostic JS expressions
+        # against the live page and receive JSON-serialized values or exception details.
+        # <~>
+        # if path is "/debug/eval"
+            # call self._handle_debug_eval(body_data) and return
+
         self._send_text(404, "Not found")
+
+    def _handle_debug_nodes(self, query: dict[str, list[str]]) -> None:
+        # <~>
+        # Queries the live Chromium DOM via CdpClient.call_command("Runtime.evaluate") using
+        # website-agnostic filters (CSS selector, source-file substring, or text substring)
+        # and returns node geometry, computed styles, attributes, and source-code cross-references.
+        # <~>
+        # check self.session.cdp is active; if not -> send 503 JSON error "Browser CDP session not connected"
+        # parse query params: selector (default ""), src (default ""), text (default ""), limit (clamped 1..=DEBUG_NODES_MAX_LIMIT, default DEBUG_NODES_DEFAULT_LIMIT)
+        # build an IIFE JS expression that accepts {selector, src, text, limit} as JSON literals:
+            # if selector is non-empty -> query document.querySelectorAll(selector) inside try/catch (return syntax error on invalid selector)
+            # else -> query document.querySelectorAll("[data-oi-src], body *")
+            # iterate candidates until matched count reaches limit:
+                # resolve sourceHint from element.getAttribute("data-oi-src") or fallback to React fiber _debugSource/_debugStack if present
+                # if src filter is set and sourceHint does not contain src (case-insensitive) -> skip
+                # if text filter is set and element innerText/textContent does not contain text (case-insensitive) -> skip
+                # compute bounding rect (x, y, width, height) and visible flag (width > 0 && height > 0 && visibility !== "hidden" && display !== "none")
+                # read compact computedStyles subset (display, position, opacity, visibility, zIndex, overflow, pointerEvents, color, backgroundColor, fontSize)
+                # collect up to 12 non-empty attributes (truncating each value to 160 chars) and build a concise unique CSS selector path
+                # append node object {tag, id, classes, selector, textPreview, rect, visible, computedStyles, attributes, sourceHint, childCount}
+            # return {totalMatched, truncated, url, title, viewport, nodes}
+        # invoke cdp.call_command("Runtime.evaluate", {expression, returnByValue: True, awaitPromise: False, silent: True})
+        # if CDP call timed out or returned exceptionDetails -> send 502 JSON error with details
+        # serialize result value to UTF-8 JSON and send 200 response
+        pass
+
+    def _handle_debug_eval(self, body_data: dict) -> None:
+        # <~>
+        # Evaluates an arbitrary diagnostic JS expression in the live page via CDP
+        # with returnByValue and a 256 KiB response cap so AI agents can inspect runtime state.
+        # <~>
+        # check self.session.cdp is active; if not -> send 503 JSON error "Browser CDP session not connected"
+        # extract expression string from body_data.get("expression"); if empty -> send 400 JSON error
+        # extract optional awaitPromise bool (default False)
+        # invoke cdp.call_command("Runtime.evaluate", {expression, returnByValue: True, awaitPromise, silent: False})
+        # if CDP call timed out or returned error -> send 502 JSON error
+        # extract result.exceptionDetails (if any) and result.result.value or description
+        # encode JSON response {ok, value, exception}; if byte length exceeds DEBUG_EVAL_MAX_BYTES -> return truncated error JSON with byte count
+        # send 200 JSON response
+        pass
 
     def _handle_ws_upgrade(self) -> None:
         ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
@@ -1990,6 +2184,29 @@ def start_lifecycle_watchdog(
     threading.Thread(target=_watch, daemon=True).start()
 
 
+def write_session_discovery_file(handshake: dict, app_url: str, framework: str) -> Path:
+    # <~>
+    # Writes the live bridge's ephemeral controlPort and X-OI-Token to a known temp file
+    # so bridge/debug_cli.py and external AI agents can discover and query the active session.
+    # <~>
+    # build target path under tempfile.gettempdir() / SESSION_DISCOVERY_FILENAME
+    # assemble JSON payload with pid, controlPort, cdpPort, token, appUrl, framework, startedAt
+    # write payload to a sibling temp file in the same directory then atomically replace target path (os.replace)
+    # return target path
+    return Path(tempfile.gettempdir()) / SESSION_DISCOVERY_FILENAME
+
+
+def cleanup_session_discovery_file(discovery_path: Path) -> None:
+    # <~>
+    # Removes the discovery file on shutdown only if it still belongs to this process PID,
+    # avoiding races when a newer connector instance has already replaced it.
+    # <~>
+    # if discovery_path exists
+        # read JSON and verify stored pid equals os.getpid()
+        # if pid matches -> unlink discovery_path (ignoring OSError)
+    pass
+
+
 def main() -> int:
     args = parse_args()
     token = secrets.token_urlsafe(24)
@@ -2019,12 +2236,19 @@ def main() -> int:
     sys.stdout.write(json.dumps(handshake, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
+    # <~>
+    # Publishes session discovery metadata so AI tooling (debug_cli.py) can attach without
+    # scraping stdout, and cleans it up in finally on connector exit.
+    # <~>
+    # call write_session_discovery_file(handshake, args.app_url, args.framework) and store discovery_path
+
     install_shutdown_signals(server)
     watchdog_stop = threading.Event()
     start_lifecycle_watchdog(server, state, os.getppid(), watchdog_stop)
     try:
         server.serve_forever()
     finally:
+        # call cleanup_session_discovery_file(discovery_path)
         watchdog_stop.set()
         session.stop()
         server.server_close()
