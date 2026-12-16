@@ -1,31 +1,25 @@
-Aliases: OpenIDEA plugin, div inspector, split preview, sidepanel preview, shadow dom, caret highlight, element isolation, folder tree, element explorer, openidea-plugin, live snapshot bridge, camera focus
+Aliases: OpenIDEA plugin, div inspector, split preview, sidepanel preview, shadow dom, caret highlight, element isolation, folder tree, element explorer, openidea-plugin, live host, cdp, framework detection, static backup, camera focus
 
 Map:
 - openidea-div-inspector/
-  - Manifest & right tool window -> plugin.toml :: div-preview, preview, open-preview, toggle-isolate
-  - Shared Shadow DOM web view, camera & folder tree -> web/index.html :: shadowRoot, scopeCssForShadow, sanitizePreviewHtml, indexTreeFromSnapshot, renderTree, selectNodeById, applyLiveSelectorFocus, focusCameraOnElement
-  - Plugin lifecycle, snapshot loader & caret sync -> src/lib.rs :: DivInspectorPlugin, PANEL_VIEW, PREVIEW_VIEW, PreviewSnapshot, LiveDomSnapshot, load_live_snapshot
-  - HTML/JSX cursor parser, tree builder & selectors -> src/html_cursor.rs :: parse_and_annotate, parse_html_fragment_at_offset, build_tree_nodes, build_selector_candidates, ElementSpan, TreeNode
-  - JS DOM cursor parser -> src/js_dom_cursor.rs :: parse_and_annotate_js, extract_from_all_scopes
-  - CSS rule cursor parser -> src/css_cursor.rs :: parse_and_annotate_css, extract_query_selectors
-  - Zero-dep live DOM snapshot proxy -> bridge/bridge.py :: BridgeState, BridgeProxyHandler, run_file_watcher
+  - Manifest & right tool window -> plugin.toml :: div-preview, preview, open-preview, toggle-isolate, on-event:websocket-ready
+  - Persistent Shadow DOM web view, camera, Host UI & O(1) tree -> web/index.html :: shadowRoot, ensureShadowScaffold, scopeCssForShadow, buildSanitizedPreviewFragment, rebuildSourceHintIndex, applyLiveSelectorFocus, scheduleOverlayGeometry, updateHostStatusUi
+  - Plugin lifecycle, caches, delta sync & Live Host controller -> src/lib.rs :: DivInspectorPlugin, CachedSourceDoc, CachedDiskCss, ViewSyncState, PreviewSnapshot, connect_live_host, detect_and_probe_host, drain_connector_websocket
+  - Universal zero-dep CDP & framework observer -> bridge/host_connector.py :: ConnectorState, CdpClient, BrowserSession, ControlHandler, Rfc6455Frame, UNIVERSAL_OBSERVER_JS, start_lifecycle_watchdog
+  - Cacheable static backup parsers (HTML/JSX, JS DOM, CSS) -> src/html_cursor.rs :: parse_html_document, resolve_html_cursor; src/js_dom_cursor.rs :: parse_js_document, resolve_js_cursor; src/css_cursor.rs :: parse_css_document, resolve_css_cursor
 
 Active:
-- Uses OpenIDEA's native WASM plugin model (`openidea:plugin@1.23.0` pinned via `tag = "v0.1.60"`, `wasm32-wasip2`, `openidea-plugin`) with right tool window `div-preview` as the primary UI (`customEditors` `preview` kept at `priority = "option"` for Open With).
-- Live full-page mode (Option 2): a companion zero-dep reverse-proxy (`bridge/bridge.py`) proxies any local dev server (`http://127.0.0.1:<port>`), injects a DOM/CSS observer + SSE file-watcher reload script, and atomically writes `.openidea/div-inspector.snapshot.json` (gitignored in `.openidea/.gitignore`).
-- When a live snapshot exists, Div Inspector renders the full hydrated page inside `ShadowRoot` at the captured viewport size inside a pannable/zoomable camera (`Focus` | `Fit` | `Isolate`), moving the focal point and spotlight onto elements matching the caret's extracted CSS selector (HTML, JS/JSX, or CSS) with a `1 / N` multi-match stepper; falls back to per-file static preview when no snapshot exists.
-- Live CSS editing: editing `.css` files overlays the unsaved CSS buffer into a dedicated `<style data-oi-live-css>` tag inside `ShadowRoot` in place without rebuilding the DOM.
-- Displays a collapsible folder-style element tree mimicking the opened file's hierarchy (with filter, expand/collapse, keyboard nav, responsive split/stack at 560px); clicking any tree node focuses the matching live element and jumps the editor caret.
-- Renders sanitized DOM inside an open `ShadowRoot` (`DOMParser` stripping scripts, iframes, `on*` attrs, `javascript:` URLs) with selector-scoped CSS (`:root`/`html` -> `:host`, `body` -> `.oi-preview-body`), syncing `htmlAttrs` (e.g. `data-theme`) onto `#stage-host`.
-- Tracks caret via coalesced `CaretMoved` (`settled == true`), `EditorFocused`, `FileSaved`, and debounced `window.openidea.document.onChange` (180ms), pushing JSON snapshots via `host::post_view_message`.
-- Requires `editor.read` and `events`; keeps `project.read` optional for reading `.openidea/div-inspector.snapshot.json`, `.openidea/div-inspector.json`, and local stylesheets.
-- Bounds JS extraction (128 KiB whole-file multi-scope scan with per-scope `var_to_node` reset, 64 KiB cursor window above 128 KiB, 256 nodes, 64 fragments) and redirects Cargo `target-dir` via `.cargo/config.toml` to `/tmp/openidea-div-inspector-target`.
-
-Tentative:
-- Isolate mode dims non-ancestor elements while keeping ancestor CSS intact; may add a cloned-subtree box-model view if needed.
-- JSX/TSX support uses lightweight tag scanning rather than a full JS evaluator, so dynamic `{expr}` children render literally in static fallback mode.
+- Uses OpenIDEA's native WASM plugin model (`openidea:plugin@1.23.0` pinned via `tag = "v0.1.60"`, `wasm32-wasip2`); every Rust/embedded-script edit MUST rebuild `dist/plugin.wasm` via `cargo build --release --target wasm32-wasip2` and copy it into `dist/plugin.wasm`.
+- Universal Live Host (CDP): `bridge/host_connector.py` connects a headless Edge/Chrome session (reusable persistent profile, fast-start flags, Win32 Job Object + parent/idle watchdog, warm `POST /navigate` reuse) or attaches to `--cdp-port` directly to any local dev server (`React/Vite`, `Next.js`, `Vue`, `Svelte`, `Astro`, `Angular`, or vanilla HTTP) without a second proxy port.
+- Split delta sync & caching: `UNIVERSAL_OBSERVER_JS` caches framework + React fiber key (`_debugSource` + React 19 `_debugStack`), collects `document.styleSheets` + `adoptedStyleSheets` with relative URL rewriting only when dirty, deduplicates via FNV-1a hashes, and pushes `<256B` WS wakeups (`domSeq`, `cssSeq`). `src/lib.rs` caches parsed docs `(path, fnv1a_64)` and disk CSS, skips static work in Live mode, fetches `/snapshot?excludeCss=1` + `/snapshot/css` separately, sends per-view delta payloads only to active views, and skips headless `POST /cursor` when CSS override is unchanged.
+- Transport & hardening: `host_connector.py` uses HTTP/1.1 keep-alive + `TCP_NODELAY`, RFC 6455 fragmented-frame reassembly + vectorized XOR, per-client WS write locks, per-session `X-OI-Token` auth (no `--remote-allow-origins=*`), and `Plugin::deactivate` teardown.
+- Framework-aware edits: skips forced reloads and CSS cache-busting when Vite/Next/Webpack HMR is active; hot-reloads only the saved `<link rel="stylesheet">` on non-HMR `.css` saves, reloads vanilla pages on `FileSaved`, and ignores unrelated non-markup background saves.
+- Static Backup Mode (`Auto` | `Live` | `Static`): caps static parsing at 512 KiB (HTML/CSS) and 128 KiB / 64 KiB window (JS) for WASM fuel safety; surfaces a non-blocking banner if parsing is partial.
+- Persistent Shadow DOM UI: keeps persistent `<style>` + `.oi-preview-body` nodes in `web/index.html`, memoizes `scopeCssForShadow`, mounts sanitized `DocumentFragment` directly (rewriting relative live media URLs), updates tree selection in O(1), dims Isolate mode in O(depth) via `data-oi-keep`, indexes `[data-oi-src]` by basename, coalesces 4 persistent dim rects in `rAF`, and guards `inFlight` with a 2.5s watchdog.
 
 Ruled Out:
-- Nested `srcdoc` iframe (`src/preview_html.rs :: build_shell_html`) — blocked by OpenIDEA plugin web CSP (`default-src 'none'`, `frame-src 'none'`, opaque origin) [OBSERVED]; re-open only if OpenIDEA relaxes `frame-src` for plugin webviews.
-- Default-priority `layout = "split"` custom editor for `*.html`/`*.htm` — shadowed by OpenIDEA's built-in `web.html` text-editor wrapper (`src/features/web/index.ts:94` wins first-match in `textEditorWrapperFor`) [OBSERVED]; re-open only if OpenIDEA lets plugin wrappers take precedence over built-in `web.html`.
-- Pure per-file static fragment preview as the only mode — lacks full page layout and runtime data (e.g. `data-indexing-concept-map` and SVG graph view) [USER]; kept only as automatic fallback when no live snapshot is present.
+- CMD-style bridge scripts (`run-bridge.ps1`) and HTTP-only reverse proxy (`bridge/bridge.py`) — breaks Vite/React/Next WebSocket HMR, requires manual terminal/proxy-port workflow, and causes 1-edit-behind `.openidea/div-inspector.snapshot.json` disk desyncs [USER][OBSERVED]; re-open only if a non-Chromium host without CDP is strictly required.
+- OpenIDEA webview `frames = [...]` iframe embedding for live apps — inherits `sandbox="allow-scripts"` with opaque `null` origin (breaks cookies, storage, same-origin API fetches, and dynamic ports) [OBSERVED]; re-open only if OpenIDEA supports `allow-same-origin` for loopback frames.
+- Direct Rust `host::WebSocket` to Chrome CDP — OpenIDEA's `host::WebSocket::send` emits `Message::Binary` (`crates/ide-host/src/plugins/websocket.rs:339`), whereas CDP requires `Message::Text` [OBSERVED]; keep `host_connector.py` as the Text-frame CDP bridge and use `host::WebSocket` for inbound wakeups.
+- Default-priority `layout = "split"` custom editor for `*.html` — shadowed by OpenIDEA's built-in `web.html` wrapper [OBSERVED]; re-open only if plugin wrappers gain precedence.
+- Pure per-file static preview as the only mode — lacks hydrated runtime DOM and framework state [USER]; kept as explicit/automatic Static Backup Mode.

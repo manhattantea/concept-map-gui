@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
+# <~>
+# Manages the headless or attached Chromium CDP session, injects the DOM/CSS observer,
+# caches split DOM and CSS snapshots in memory, and serves authenticated HTTP/1.1 and
+# WebSocket wakeups to OpenIDEA's Rust WASM plugin. Reuses a persistent browser profile,
+# reassembles fragmented CDP WebSocket frames, and binds browser lifetime to a Win32 Job
+# Object plus an idle/parent watchdog so no orphaned Chromium processes leak.
+# <~>
 
 import argparse
 import base64
+import ctypes
 import hashlib
+import http.client
 import http.server
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -16,9 +26,7 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -26,6 +34,9 @@ MAX_BODY_BYTES = 1 * 1024 * 1024
 MAX_WS_FRAME_BYTES = 16 * 1024 * 1024
 DEFAULT_VIEWPORT_WIDTH = 1280
 DEFAULT_VIEWPORT_HEIGHT = 800
+IDLE_SHUTDOWN_SECONDS = 90.0
+WS_SEND_TIMEOUT_SECONDS = 2.0
+PERSISTENT_PROFILE_DIR_NAME = "oi-div-inspector-profile"
 
 UNIVERSAL_OBSERVER_JS = r"""
 (function () {
@@ -35,7 +46,17 @@ UNIVERSAL_OBSERVER_JS = r"""
   window.__oiDivInspectorObserverInit = true;
 
   var captureTimer = null;
+  var maxWaitTimer = null;
   var reactHookWrapped = false;
+  var cachedFramework = null;
+  var cachedReactFiberKey = null;
+  var cssDirty = true;
+  var cachedCssText = "";
+  var cachedCssHash = "";
+  var lastPushedHtmlHash = "";
+  var lastPushedCssHash = "";
+  var lastPushedMetaKey = "";
+  var lastLiveCssOverride = "";
 
   function hasViteClient() {
     return Boolean(
@@ -105,38 +126,16 @@ UNIVERSAL_OBSERVER_JS = r"""
     return false;
   }
 
-  function detectFramework() {
-    var viteHmr = hasViteClient();
-    var webpackHmr = hasWebpackHmr();
+  // <~>
+  // Detects framework and HMR capability once per document load and caches the result so
+  // subsequent snapshots skip window key enumeration and repeated DOM scans.
+  // <~>
+  function detectFramework(forceRefresh) {
+    // if not forceRefresh and cachedFramework is set
+      // return cachedFramework
 
-    if (window.__NEXT_DATA__) {
-      return { framework: "next", hasHmr: true };
-    }
-    if (viteHmr) {
-      var reactPresent = Boolean(
-        window.__vite_plugin_react_preamble_installed__ ||
-        window.__REACT_DEVTOOLS_GLOBAL_HOOK__ ||
-        hasAnyReactFiber()
-      );
-      return { framework: reactPresent ? "react-vite" : "vite", hasHmr: true };
-    }
-    if (window.__NUXT__ || window.__VUE__ || document.querySelector("[data-v-app]")) {
-      return { framework: "vue", hasHmr: Boolean(viteHmr || webpackHmr || window.__NUXT__) };
-    }
-    if (hasAnySvelteMeta()) {
-      return { framework: "svelte", hasHmr: Boolean(viteHmr) };
-    }
-    if (window.ng || document.querySelector("[ng-version]")) {
-      var ngDev = Boolean(window.ng && typeof window.ng.getComponent === "function");
-      return { framework: "angular", hasHmr: ngDev };
-    }
-    if (document.querySelector("astro-island")) {
-      return { framework: "astro", hasHmr: Boolean(viteHmr) };
-    }
-    if (window.__REACT_DEVTOOLS_GLOBAL_HOOK__ || hasAnyReactFiber()) {
-      return { framework: "react", hasHmr: Boolean(webpackHmr || viteHmr) };
-    }
-    return { framework: "vanilla", hasHmr: false };
+    // evaluate window.__NEXT_DATA__, hasViteClient, hasWebpackHmr, Vue/Nuxt, Svelte, Angular, Astro, React, or vanilla fallback
+    // store result in cachedFramework and return it
   }
 
   function normalizeSourceHint(file, line) {
@@ -150,50 +149,31 @@ UNIVERSAL_OBSERVER_JS = r"""
     return normalized;
   }
 
+  // <~>
+  // Extracts a normalized file:line source hint from React, Svelte, or Vue element metadata.
+  // Caches the React fiber property suffix on first discovery for O(1) lookups across 4000 nodes
+  // and falls back to React 19 _debugStack frames when _debugSource is absent.
+  // <~>
   function extractSourceHint(el) {
-    if (!el || el.nodeType !== 1) {
-      return null;
-    }
-    try {
-      var keys = Object.keys(el);
-      for (var i = 0; i < keys.length; i += 1) {
-        var key = keys[i];
-        if (key.indexOf("__reactFiber$") === 0 || key.indexOf("__reactInternalInstance$") === 0) {
-          var fiber = el[key];
-          var hops = 0;
-          while (fiber && hops < 8) {
-            if (fiber._debugSource && fiber._debugSource.fileName) {
-              return normalizeSourceHint(fiber._debugSource.fileName, fiber._debugSource.lineNumber);
-            }
-            fiber = fiber.return;
-            hops += 1;
-          }
-          break;
-        }
-      }
-    } catch (_err) {}
+    // if el is missing or nodeType is not 1
+      // return null
 
-    try {
-      if (el.__svelte_meta && el.__svelte_meta.loc && el.__svelte_meta.loc.file) {
-        var svelteLine = el.__svelte_meta.loc.line;
-        return normalizeSourceHint(
-          el.__svelte_meta.loc.file,
-          typeof svelteLine === "number" ? svelteLine + 1 : null
-        );
-      }
-    } catch (_err) {}
+    // React lookup
+    // if cachedReactFiberKey is set
+      // read fiber from el[cachedReactFiberKey]
+    // else if framework is React-based or unknown
+      // scan Object.keys(el) once for "__reactFiber$" or "__reactInternalInstance$" prefix
+      // if found, cache key in cachedReactFiberKey and read fiber
+    // walk up fiber.return at most 8 hops
+      // if fiber._debugSource and fiber._debugSource.fileName exist
+        // return normalizeSourceHint(fileName, lineNumber)
+      // if fiber._debugStack and fiber._debugStack.stack is a string (React 19 owner stack)
+        // parse first non-node_modules frame URL/path and 1-based line number via regex
+        // strip origin/query params and return normalizeSourceHint(path, line)
 
-    try {
-      if (
-        el.__vueParentComponent &&
-        el.__vueParentComponent.type &&
-        el.__vueParentComponent.type.__file
-      ) {
-        return normalizeSourceHint(el.__vueParentComponent.type.__file, null);
-      }
-    } catch (_err) {}
-
-    return null;
+    // Svelte lookup: check el.__svelte_meta.loc.file and loc.line + 1
+    // Vue lookup: check el.__vueParentComponent.type.__file
+    // return null when no framework metadata matches
   }
 
   function cloneAndAnnotateBody() {
@@ -266,31 +246,40 @@ UNIVERSAL_OBSERVER_JS = r"""
     return clone.innerHTML;
   }
 
-  function collectCss() {
-    var chunks = [];
-    var sheets = document.styleSheets || [];
-    for (var i = 0; i < sheets.length; i += 1) {
-      var sheet = sheets[i];
-      try {
-        if (sheet.ownerNode && sheet.ownerNode.hasAttribute && sheet.ownerNode.hasAttribute("data-oi-bridge")) {
-          continue;
-        }
-        var rules = sheet.cssRules;
-        if (!rules) {
-          continue;
-        }
-        var sheetLines = [];
-        for (var j = 0; j < rules.length; j += 1) {
-          sheetLines.push(rules[j].cssText);
-        }
-        if (sheetLines.length > 0) {
-          chunks.push(sheetLines.join("\n"));
-        }
-      } catch (_err) {
-        // Skip cross-origin SecurityError stylesheets.
-      }
-    }
-    return chunks.join("\n");
+  // <~>
+  // Computes a fast 32-bit FNV-1a hex digest for DOM and CSS deduplication so unchanged
+  // payloads never cross CDP or trigger downstream WASM and WebView re-renders.
+  // <~>
+  function hashFnv1a(text) {
+    // compute 32-bit FNV-1a hash over UTF-16 code units of text and return length + ":" + unsigned hex
+  }
+
+  // <~>
+  // Rewrites relative url(...) asset references inside a CSS sheet against its base URL
+  // so fonts and background images load inside OpenIDEA's isolated Shadow DOM webview.
+  // <~>
+  function rewriteCssUrls(cssText, baseUrl) {
+    // if cssText does not contain "url(" (case-insensitive)
+      // return cssText
+    // replace url(...) tokens whose target is not data:, blob:, http:, https:, //, or #
+      // resolve relative path against baseUrl via new URL(raw, baseUrl).href
+      // leave malformed URLs untouched
+  }
+
+  // <~>
+  // Collects CSS rules from document.styleSheets and document.adoptedStyleSheets only when
+  // stylesheets changed (cssDirty or sheet count changed), caching the combined text and hash.
+  // <~>
+  function collectCssIfNeeded() {
+    // count current document.styleSheets and document.adoptedStyleSheets lengths
+    // if not cssDirty and counts match last captured counts and cachedCssText is populated
+      // return { css: cachedCssText, hash: cachedCssHash }
+
+    // iterate document.styleSheets (skipping ownerNode with data-oi-bridge) and document.adoptedStyleSheets
+      // read sheet.cssRules safely (catch cross-origin SecurityError)
+      // join rules[j].cssText and pass through rewriteCssUrls using sheet.href || window.location.href
+    // join chunks into cachedCssText, compute cachedCssHash via hashFnv1a, clear cssDirty
+    // return { css: cachedCssText, hash: cachedCssHash }
   }
 
   function collectHtmlAttrs() {
@@ -306,40 +295,44 @@ UNIVERSAL_OBSERVER_JS = r"""
     return out;
   }
 
-  function pushSnapshot() {
-    if (typeof window.__oiPushSnapshot !== "function") {
-      return;
-    }
-    var detected = detectFramework();
-    var payload = {
-      version: 2,
-      url: String(window.location.href || ""),
-      capturedAt: Date.now(),
-      framework: detected.framework,
-      hasHmr: detected.hasHmr,
-      viewport: {
-        width: window.innerWidth || 1280,
-        height: window.innerHeight || 800
-      },
-      htmlAttrs: collectHtmlAttrs(),
-      bodyClass: document.body ? String(document.body.className || "") : "",
-      bodyHtml: cloneAndAnnotateBody(),
-      css: collectCss()
-    };
-    try {
-      window.__oiPushSnapshot(JSON.stringify(payload));
-    } catch (_err) {}
+  // <~>
+  // Captures body HTML and (only when changed) CSS, hashes both with FNV-1a to drop
+  // duplicate pushes, and omits unchanged CSS from the CDP binding payload.
+  // <~>
+  function pushSnapshot(forceFull) {
+    // if typeof window.__oiPushSnapshot !== "function"
+      // return
+
+    // call detectFramework(Boolean(forceFull))
+    // capture htmlAttrs, bodyClass, url, viewport, bodyHtml via cloneAndAnnotateBody()
+    // compute htmlHash via hashFnv1a(bodyHtml) and metaKey from url + bodyClass + viewport + htmlAttrs
+    // call collectCssIfNeeded() to obtain cssResult.css and cssResult.hash
+
+    // skip CDP push when nothing changed
+    // if not forceFull and htmlHash === lastPushedHtmlHash and cssResult.hash === lastPushedCssHash and metaKey === lastPushedMetaKey
+      // return
+
+    // determine whether cssChanged (forceFull or cssResult.hash !== lastPushedCssHash)
+    // build payload object with version: 2, url, capturedAt, framework, hasHmr, viewport, htmlAttrs, bodyClass, bodyHtml, htmlHash, cssHash
+    // if cssChanged
+      // include payload.css = cssResult.css and payload.cssUnchanged = false
+    // else
+      // omit payload.css and set payload.cssUnchanged = true
+
+    // update lastPushedHtmlHash, lastPushedCssHash, lastPushedMetaKey
+    // call window.__oiPushSnapshot(JSON.stringify(payload)) inside try/catch
   }
 
+  // <~>
+  // Schedules snapshot capture with a short trailing debounce (default 50ms) bounded by
+  // a 180ms max-wait throttle cap so rapid animations or streaming updates cannot starve capture.
+  // <~>
   function scheduleCapture(delayMs) {
-    var wait = typeof delayMs === "number" ? delayMs : 180;
-    if (captureTimer !== null) {
-      clearTimeout(captureTimer);
-    }
-    captureTimer = setTimeout(function () {
-      captureTimer = null;
-      pushSnapshot();
-    }, wait);
+    // normalize wait = typeof delayMs === "number" ? delayMs : 50
+    // clear existing captureTimer and arm a new timeout of wait ms calling flushCapture
+    // if maxWaitTimer is null
+      // arm maxWaitTimer for 180ms calling flushCapture so continuous mutations still emit
+    // flushCapture clears both captureTimer and maxWaitTimer, then calls pushSnapshot(false)
   }
 
   function isBridgeNode(node) {
@@ -372,13 +365,30 @@ UNIVERSAL_OBSERVER_JS = r"""
     } catch (_err) {}
   }
 
+  // <~>
+  // Checks whether a DOM mutation touched stylesheet nodes (<head>, <style>, or <link>)
+  // so collectCssIfNeeded only re-serializes CSSOM rules when styles actually changed.
+  // <~>
+  function isStyleMutationTarget(node) {
+    // walk up from node to document; return true if tagName is STYLE, LINK, or HEAD
+    // return false otherwise
+  }
+
   if (typeof MutationObserver === "function" && document.documentElement) {
     var observer = new MutationObserver(function (mutations) {
+      var sawAppMutation = false;
       for (var i = 0; i < mutations.length; i += 1) {
-        if (!isBridgeNode(mutations[i].target)) {
-          scheduleCapture(180);
-          return;
+        var mut = mutations[i];
+        if (isBridgeNode(mut.target)) {
+          continue;
         }
+        sawAppMutation = true;
+        // mark cssDirty when target is head/style/link or added/removed nodes contain style/link
+        // if isStyleMutationTarget(mut.target) or addedNodes/removedNodes include STYLE or LINK
+          // set cssDirty = true
+      }
+      if (sawAppMutation) {
+        scheduleCapture(50);
       }
     });
     observer.observe(document.documentElement, {
@@ -391,22 +401,26 @@ UNIVERSAL_OBSERVER_JS = r"""
 
   hookReactDevtools();
   window.addEventListener("load", function () {
+    cachedFramework = null;
+    cssDirty = true;
     hookReactDevtools();
-    scheduleCapture(50);
+    scheduleCapture(30);
   });
   window.addEventListener("resize", function () {
-    scheduleCapture(200);
+    scheduleCapture(120);
   });
   window.addEventListener("vite:afterUpdate", function () {
-    scheduleCapture(100);
+    cssDirty = true;
+    scheduleCapture(40);
   });
 
   if (document.readyState === "complete") {
     scheduleCapture(10);
   } else {
     document.addEventListener("DOMContentLoaded", function () {
+      cssDirty = true;
       hookReactDevtools();
-      scheduleCapture(80);
+      scheduleCapture(40);
     });
   }
 
@@ -445,147 +459,95 @@ UNIVERSAL_OBSERVER_JS = r"""
     overlay.title = label || "";
   }
 
+  // <~>
+  // Applies attached-browser highlight overlay and live CSS buffer without triggering
+  // a snapshot re-capture loop (the webview already renders liveCssOverride directly).
+  // <~>
   window.__oiApplyCursor = function (payload) {
-    if (!payload || typeof payload !== "object") {
-      return;
-    }
-    var fileName = String(payload.fileName || "").toLowerCase();
-    if (fileName.endsWith(".css")) {
-      var styleEl = document.querySelector('style[data-oi-bridge="live-css"]');
-      if (!styleEl) {
-        styleEl = document.createElement("style");
-        styleEl.setAttribute("data-oi-bridge", "live-css");
-        (document.head || document.documentElement).appendChild(styleEl);
-      }
-      styleEl.textContent = String(payload.liveCssOverride || "");
-      scheduleCapture(80);
-    }
+    // if payload is not an object -> return
+    // if fileName ends with ".css" and payload.liveCssOverride differs from lastLiveCssOverride
+      // update or create style[data-oi-bridge="live-css"] textContent and save lastLiveCssOverride
+      // do NOT call scheduleCapture here to prevent CSS caret feedback loops
 
-    var matched = null;
-    var selectors = Array.isArray(payload.focusSelectors) ? payload.focusSelectors : [];
-    for (var i = 0; i < selectors.length; i += 1) {
-      try {
-        var candidate = document.querySelector(selectors[i]);
-        if (candidate && !isBridgeNode(candidate)) {
-          matched = candidate;
-          break;
-        }
-      } catch (_err) {}
-    }
-    updateBrowserOverlay(matched, payload.activeTagSummary || "");
+    // if payload.focusSelectors is empty
+      // clear overlay via updateBrowserOverlay(null, "") and return
+    // find first non-bridge element matching payload.focusSelectors and call updateBrowserOverlay
   };
 
-  window.__oiHotReloadCss = function () {
-    var liveStyle = document.querySelector('style[data-oi-bridge="live-css"]');
-    if (liveStyle) {
-      liveStyle.textContent = "";
-    }
-    var links = document.querySelectorAll('link[rel="stylesheet"]');
-    var pending = 0;
-    var ts = Date.now();
-    for (var i = 0; i < links.length; i += 1) {
-      var link = links[i];
-      var href = link.getAttribute("href");
-      if (!href) {
-        continue;
-      }
-      try {
-        var parsed = new URL(href, window.location.href);
-        parsed.searchParams.set("_oi_ts", String(ts));
-        pending += 1;
-        var done = function () {
-          pending -= 1;
-          if (pending <= 0) {
-            scheduleCapture(180);
-          }
-        };
-        link.addEventListener("load", done, { once: true });
-        link.addEventListener("error", done, { once: true });
-        link.setAttribute("href", parsed.toString());
-      } catch (_err) {}
-    }
-    scheduleCapture(180);
+  // <~>
+  // Hot-reloads only the saved <link rel="stylesheet"> (falling back to all links if none
+  // match savedFileName) and captures once after stylesheet load settles instead of twice.
+  // <~>
+  window.__oiHotReloadCss = function (savedFileName) {
+    // clear style[data-oi-bridge="live-css"] and reset lastLiveCssOverride = ""
+    // set cssDirty = true
+    // collect matching link[rel="stylesheet"] elements whose href path ends with savedFileName (case-insensitive)
+    // if no link matches savedFileName, fall back to all link[rel="stylesheet"] elements
+    // if target links list is empty
+      // call scheduleCapture(40) and return
+    // bust cache with _oi_ts=Date.now() on each target link, wait for all load/error events (with 800ms safety timeout)
+      // when pending reaches 0, set cssDirty = true and call scheduleCapture(30) once
   };
 })();
 """
 
 
-def _recv_exact(sock: socket.socket, count: int) -> bytes | None:
-    chunks: list[bytes] = []
-    remaining = count
-    while remaining > 0:
-        try:
-            data = sock.recv(remaining)
-        except OSError:
-            return None
-        if not data:
-            return None
-        chunks.append(data)
-        remaining -= len(data)
-    return b"".join(chunks)
+# <~>
+# Fast RFC 6455 framing with prefill buffer support (so buffered HTTP handshakes never
+# drop trailing WebSocket bytes), vectorized XOR masking, and full fragmented-frame
+# reassembly so large Chromium CDP snapshots never silently break.
+# <~>
+def _xor_mask(payload: bytes, mask_key: bytes) -> bytes:
+    # if payload is empty -> return b""
+    # repeat 4-byte mask_key to len(payload) and XOR in C via int.from_bytes(..., "big") ^ repeated mask int, then .to_bytes(len(payload), "big")
+
+
+def _recv_exact(
+    sock: socket.socket, count: int, prefill: bytearray | None = None
+) -> bytes | None:
+    # if count <= 0 -> return b""
+    # consume up to count bytes from prefill first (deleting consumed prefix from prefill)
+    # loop sock.recv(remaining) until remaining == 0; return None on OSError or EOF
 
 
 class Rfc6455Frame:
     @staticmethod
     def encode_frame(payload: bytes, opcode: int = 0x1, mask: bool = False) -> bytes:
-        header = bytearray()
-        header.append(0x80 | (opcode & 0x0F))
-        length = len(payload)
-        mask_bit = 0x80 if mask else 0x00
-        if length < 126:
-            header.append(mask_bit | length)
-        elif length < 65536:
-            header.append(mask_bit | 126)
-            header.extend(struct.pack("!H", length))
-        else:
-            header.append(mask_bit | 127)
-            header.extend(struct.pack("!Q", length))
-        if mask:
-            mask_key = os.urandom(4)
-            header.extend(mask_key)
-            masked = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
-            return bytes(header) + masked
-        return bytes(header) + payload
+        # build RFC 6455 header with FIN=1, opcode, 7-bit/16-bit/64-bit length, and mask bit
+        # if mask is True -> generate 4-byte os.urandom(4) key and apply _xor_mask(payload, mask_key)
+        # return header + payload
 
     @staticmethod
-    def read_frame(sock: socket.socket) -> tuple[int, bytes] | None:
-        hdr = _recv_exact(sock, 2)
-        if hdr is None:
-            return None
-        b0, b1 = hdr[0], hdr[1]
-        opcode = b0 & 0x0F
-        masked = bool(b1 & 0x80)
-        length = b1 & 0x7F
-        if length == 126:
-            ext = _recv_exact(sock, 2)
-            if ext is None:
-                return None
-            length = struct.unpack("!H", ext)[0]
-        elif length == 127:
-            ext = _recv_exact(sock, 8)
-            if ext is None:
-                return None
-            length = struct.unpack("!Q", ext)[0]
-        if length > MAX_WS_FRAME_BYTES:
-            return None
-        mask_key = b""
-        if masked:
-            key = _recv_exact(sock, 4)
-            if key is None:
-                return None
-            mask_key = key
-        payload = _recv_exact(sock, length) if length > 0 else b""
-        if payload is None:
-            return None
-        if masked and payload:
-            payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
-        return opcode, payload
+    def read_frame(
+        sock: socket.socket, prefill: bytearray | None = None
+    ) -> tuple[bool, int, bytes] | None:
+        # read 2-byte header via _recv_exact(sock, 2, prefill)
+        # extract fin = bool(b0 & 0x80), opcode = b0 & 0x0F, masked = bool(b1 & 0x80), length = b1 & 0x7F
+        # read 2-byte or 8-byte extended length if length is 126 or 127; reject if length > MAX_WS_FRAME_BYTES
+        # read 4-byte mask_key if masked, then payload via _recv_exact(sock, length, prefill)
+        # unmask with _xor_mask if masked and return (fin, opcode, payload)
+
+    @staticmethod
+    def read_message(
+        sock: socket.socket, prefill: bytearray | None = None
+    ) -> tuple[int, bytes] | None:
+        # loop reading frames via read_frame(sock, prefill)
+        # if control frame (opcode >= 0x8: close 0x8, ping 0x9, pong 0xA) -> return (opcode, payload) immediately
+        # if first data frame (opcode in (0x1, 0x2)) and fin is True -> return (opcode, payload)
+        # otherwise accumulate fragments across continuation frames (opcode == 0x0) enforcing MAX_WS_FRAME_BYTES total
+        # when fin is True -> join fragments and return (initial_opcode, joined_bytes)
 
 
+# <~>
+# Holds split DOM and CSS snapshot caches, per-session auth token, activity timestamp,
+# and per-client WebSocket write locks so concurrent broadcasts and pongs never interleave
+# bytes or stall the CDP reader thread.
+# <~>
 class ConnectorState:
-    def __init__(self, app_url: str, requested_framework: str):
+    def __init__(self, app_url: str, requested_framework: str, token: str):
         self.app_url = app_url
         self.framework = requested_framework or "unknown"
+        self.token = token
         self.has_hmr = False
         self.connected = False
         self.browser_name = ""
@@ -593,78 +555,67 @@ class ConnectorState:
         self.attached = False
         self.last_error: str | None = None
         self.seq = 0
+        self.dom_seq = 0
+        self.css_seq = 0
+        self.latest_html_hash = ""
+        self.latest_css_hash = ""
+        self.latest_meta_key = ""
+        self.latest_dom_bytes: bytes | None = None
+        self.latest_css_bytes: bytes = b""
+        self.latest_snapshot_dict: dict | None = None
         self.latest_snapshot_bytes: bytes | None = None
+        self.last_activity = time.monotonic()
         self.lock = threading.Lock()
-        self.ws_clients: list[socket.socket] = []
+        self.ws_clients: list[tuple[socket.socket, threading.Lock]] = []
+
+    def touch_activity(self) -> None:
+        # record time.monotonic() into self.last_activity under self.lock
+
+    def register_ws_client(self, sock: socket.socket) -> threading.Lock:
+        # create per-client threading.Lock, append (sock, client_lock) to self.ws_clients under self.lock, return client_lock
+
+    def unregister_ws_client(self, sock: socket.socket) -> None:
+        # remove matching (sock, _) entry from self.ws_clients under self.lock
+
+    def send_ws_frame(
+        self, sock: socket.socket, client_lock: threading.Lock, frame: bytes
+    ) -> bool:
+        # acquire client_lock, temporarily set WS_SEND_TIMEOUT_SECONDS timeout, sendall(frame), restore blocking mode
+        # return True on success or False on OSError
 
     def _broadcast_text(self, text: str) -> None:
-        frame = Rfc6455Frame.encode_frame(text.encode("utf-8"), opcode=0x1, mask=False)
-        with self.lock:
-            clients = list(self.ws_clients)
-        broken: list[socket.socket] = []
-        for client in clients:
-            try:
-                client.sendall(frame)
-            except OSError:
-                broken.append(client)
-        if broken:
-            with self.lock:
-                for client in broken:
-                    if client in self.ws_clients:
-                        self.ws_clients.remove(client)
-                    try:
-                        client.close()
-                    except OSError:
-                        pass
+        # encode text frame once via Rfc6455Frame.encode_frame(..., opcode=0x1, mask=False)
+        # snapshot list(self.ws_clients) under self.lock
+        for client, client_lock in list(self.ws_clients):
+            # call self.send_ws_frame(client, client_lock, frame)
+            # collect failed sockets in broken list
+        # remove and close any broken sockets under self.lock
 
     def update_snapshot(self, raw_json: str) -> None:
-        try:
-            parsed = json.loads(raw_json)
-        except (ValueError, TypeError):
-            return
-        if not isinstance(parsed, dict) or "bodyHtml" not in parsed:
-            return
+        # parse raw_json; ignore non-dict or payloads missing "bodyHtml"
+        # extract htmlHash, cssHash, cssUnchanged, framework, hasHmr, url, bodyClass, htmlAttrs, viewport
+        # under self.lock:
+            # compute meta_key from (url, bodyClass, viewport, htmlAttrs)
+            # check dom_changed (htmlHash != latest_html_hash or meta_key != latest_meta_key or latest_dom_bytes is None)
+            # check css_changed (not cssUnchanged and cssHash != latest_css_hash, or latest_css_bytes is empty when "css" provided)
+            # if neither dom_changed nor css_changed -> return early without bumping seq or waking OpenIDEA
+            # if css_changed: update latest_css_bytes (UTF-8), latest_css_hash, increment css_seq
+            # if dom_changed: update latest_html_hash, latest_meta_key, increment dom_seq
+            # store latest_dom_bytes (JSON without "css", carrying domSeq/cssSeq) and clear cached latest_snapshot_bytes for lazy full assembly
+            # store latest_snapshot_dict (without copying css string unnecessarily)
+            # increment seq, update framework/has_hmr/app_url/connected/last_error/last_activity
+            # build <256B wakeup JSON with type:"snapshot", seq, domSeq, cssSeq, framework, hasHmr, url
+        # broadcast wakeup outside self.lock
 
-        encoded = raw_json.encode("utf-8")
-        with self.lock:
-            self.latest_snapshot_bytes = encoded
-            self.seq += 1
-            seq = self.seq
-            fw = parsed.get("framework")
-            if isinstance(fw, str) and fw.strip():
-                self.framework = fw.strip()
-            self.has_hmr = bool(parsed.get("hasHmr", self.has_hmr))
-            url = parsed.get("url")
-            if isinstance(url, str) and url.strip():
-                self.app_url = url.strip()
-            self.connected = True
-            self.last_error = None
-            wakeup = json.dumps(
-                {
-                    "type": "snapshot",
-                    "seq": seq,
-                    "framework": self.framework,
-                    "hasHmr": self.has_hmr,
-                    "url": self.app_url,
-                },
-                separators=(",", ":"),
-            )
-        self._broadcast_text(wakeup)
+    def get_full_snapshot_bytes(self) -> bytes | None:
+        # under self.lock:
+            # if latest_snapshot_dict is None -> return None
+            # if latest_snapshot_bytes is None -> assemble full JSON combining latest_snapshot_dict + latest_css_bytes decoded and cache it
+            # return latest_snapshot_bytes
 
     def broadcast_status(self, event_type: str, message: str = "") -> None:
-        with self.lock:
-            payload = json.dumps(
-                {
-                    "type": event_type,
-                    "seq": self.seq,
-                    "framework": self.framework,
-                    "hasHmr": self.has_hmr,
-                    "connected": self.connected,
-                    "error": message,
-                },
-                separators=(",", ":"),
-            )
-        self._broadcast_text(payload)
+        # build status JSON with type, seq, domSeq, cssSeq, framework, hasHmr, connected, error under self.lock
+        # call self._broadcast_text(payload)
 
 
 class CdpClient:
@@ -672,59 +623,25 @@ class CdpClient:
         self.ws_url = ws_url
         self.state = state
         self.sock: socket.socket | None = None
+        self._prefill = bytearray()
         self.send_lock = threading.Lock()
         self.next_id = 1
         self.stop_event = threading.Event()
         self.reader_thread: threading.Thread | None = None
 
+    # <~>
+    # Connects to Chromium CDP with TCP_NODELAY and buffered 4 KiB handshake reads,
+    # preserving any trailing WebSocket frame bytes in self._prefill.
+    # <~>
     def connect(self) -> None:
-        parsed = urllib.parse.urlsplit(self.ws_url)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 80
-        path = parsed.path or "/"
-        if parsed.query:
-            path = f"{path}?{parsed.query}"
-
-        sock = socket.create_connection((host, port), timeout=5.0)
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n"
-            "\r\n"
-        )
-        sock.sendall(req.encode("ascii"))
-
-        # Read headers byte-by-byte so the handshake never consumes initial WebSocket frames.
-        response_buf = bytearray()
-        while b"\r\n\r\n" not in response_buf:
-            chunk = sock.recv(1)
-            if not chunk:
-                sock.close()
-                raise RuntimeError("CDP WebSocket handshake closed unexpectedly")
-            response_buf.extend(chunk)
-            if len(response_buf) > 16384:
-                sock.close()
-                raise RuntimeError("CDP WebSocket handshake headers exceeded limit")
-
-        status_line = response_buf.split(b"\r\n", 1)[0].decode("latin1", errors="replace")
-        if " 101 " not in status_line:
-            sock.close()
-            raise RuntimeError(f"CDP WebSocket upgrade failed: {status_line}")
-
-        sock.settimeout(None)
-        self.sock = sock
-        self.reader_thread = threading.Thread(target=self._read_loop, daemon=True)
-        self.reader_thread.start()
-
-        self.send_command("Page.enable")
-        self.send_command("Runtime.enable")
-        self.send_command("Runtime.addBinding", {"name": "__oiPushSnapshot"})
-        self.send_command("Page.addScriptToEvaluateOnNewDocument", {"source": UNIVERSAL_OBSERVER_JS})
-        self.evaluate_js(UNIVERSAL_OBSERVER_JS)
+        # parse self.ws_url into host, port, path (with query)
+        # connect TCP socket with 5.0s timeout and enable TCP_NODELAY
+        # send RFC 6455 HTTP/1.1 Upgrade request without an Origin header
+        # read 4096-byte chunks until b"\r\n\r\n" appears (cap headers at 16384 bytes)
+        # verify " 101 " status line; store any bytes after b"\r\n\r\n" into self._prefill
+        # set socket timeout to None, save self.sock, start daemon _read_loop thread
+        # send Page.enable, Runtime.enable, Runtime.addBinding("__oiPushSnapshot"),
+        # Page.addScriptToEvaluateOnNewDocument(UNIVERSAL_OBSERVER_JS), and initial evaluate_js(UNIVERSAL_OBSERVER_JS)
 
     def send_command(self, method: str, params: dict | None = None) -> int:
         with self.send_lock:
@@ -752,43 +669,23 @@ class CdpClient:
     def reload_page(self) -> None:
         self.send_command("Page.reload", {"ignoreCache": False})
 
+    # <~>
+    # Reads complete reassembled CDP WebSocket messages and avoids re-sending the entire
+    # 14 KiB observer script on Page.loadEventFired unless the document missed new-doc init.
+    # <~>
     def _read_loop(self) -> None:
         while not self.stop_event.is_set():
             sock = self.sock
             if sock is None:
                 break
-            frame = Rfc6455Frame.read_frame(sock)
-            if frame is None:
-                break
-            opcode, payload = frame
-            if opcode == 0x8:
-                break
-            if opcode == 0x9:
-                pong = Rfc6455Frame.encode_frame(payload, opcode=0xA, mask=True)
-                try:
-                    with self.send_lock:
-                        if self.sock is not None:
-                            self.sock.sendall(pong)
-                except OSError:
-                    break
-                continue
-            if opcode == 0x1:
-                try:
-                    message = json.loads(payload.decode("utf-8", errors="replace"))
-                except ValueError:
-                    continue
-                if not isinstance(message, dict):
-                    continue
-                method = message.get("method")
-                if method == "Runtime.bindingCalled":
-                    params = message.get("params") or {}
-                    if params.get("name") == "__oiPushSnapshot":
-                        self.state.update_snapshot(params.get("payload", ""))
-                elif method == "Page.loadEventFired":
-                    try:
-                        self.evaluate_js(UNIVERSAL_OBSERVER_JS)
-                    except OSError:
-                        break
+            # read complete message via Rfc6455Frame.read_message(sock, self._prefill)
+            # break on None or close opcode 0x8; answer ping opcode 0x9 with masked pong 0xA under self.send_lock
+            # on text opcode 0x1: decode UTF-8 and json.loads
+                # if method == "Runtime.bindingCalled" and params.name == "__oiPushSnapshot"
+                    # call self.state.update_snapshot(params.payload)
+                # elif method == "Page.loadEventFired"
+                    # only inject UNIVERSAL_OBSERVER_JS if window.__oiDivInspectorObserverInit is falsy (tiny check avoids resending 14 KiB when addScriptToEvaluateOnNewDocument already ran)
+                    # otherwise trigger a lightweight capture if none has arrived yet
 
         with self.state.lock:
             self.state.connected = False
@@ -852,31 +749,36 @@ def find_browser_binary() -> str | None:
     return None
 
 
+# <~>
+# Queries Chromium's /json/list directly over http.client.HTTPConnection so Windows
+# startup never pays urllib.request's per-call registry proxy lookup overhead.
+# <~>
 def _query_cdp_page_ws_url(port: int, app_url: str, timeout_s: float) -> str | None:
-    url = f"http://127.0.0.1:{port}/json/list"
-    try:
-        with urllib.request.urlopen(url, timeout=timeout_s) as resp:
-            targets = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
-    if not isinstance(targets, list):
-        return None
+    # open http.client.HTTPConnection("127.0.0.1", port, timeout=timeout_s)
+    # GET /json/list, read body, close connection in finally, parse JSON targets list
+    # return webSocketDebuggerUrl of page matching app_url prefix, falling back to first page target or None
 
-    fallback_ws: str | None = None
-    for target in targets:
-        if not isinstance(target, dict):
-            continue
-        if target.get("type") != "page":
-            continue
-        ws_url = target.get("webSocketDebuggerUrl")
-        if not isinstance(ws_url, str) or not ws_url:
-            continue
-        target_url = str(target.get("url") or "")
-        if app_url and target_url.startswith(app_url):
-            return ws_url
-        if fallback_ws is None:
-            fallback_ws = ws_url
-    return fallback_ws
+
+# <~>
+# Assigns the spawned headless browser on Windows to a Win32 Job Object configured with
+# JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so abrupt termination of Python kills the entire
+# Edge/Chrome process tree automatically.
+# <~>
+def _attach_win32_kill_job(proc: subprocess.Popen) -> int | None:
+    # if os.name != "nt" -> return None
+    # call kernel32.CreateJobObjectW, configure JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000)
+    # call kernel32.SetInformationJobObject (JobObjectExtendedLimitInformation = 9) and AssignProcessToJobObject(job, proc._handle)
+    # return job handle (or close and return None on failure so launch still succeeds)
+
+
+def _close_win32_job(job_handle: int | None) -> None:
+    # if os.name == "nt" and job_handle -> call kernel32.CloseHandle(job_handle) safely
+
+
+def _is_pid_alive(pid: int) -> bool:
+    # if pid <= 0 -> return True
+    # on Windows: OpenProcess(SYNCHRONIZE=0x00100000, False, pid) + WaitForSingleObject(h, 0) == WAIT_TIMEOUT (0x102), closing handle
+    # on POSIX: os.kill(pid, 0) returning False on ProcessLookupError
 
 
 def _is_loopback_http_url(raw_url: str) -> bool:
@@ -890,298 +792,121 @@ def _is_loopback_http_url(raw_url: str) -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+# <~>
+# Launches or attaches to Chromium/Edge using a persistent reusable profile directory,
+# fast-start headless flags (without --remote-allow-origins=*), fast backoff polling,
+# and Win32 Job Object teardown protection.
+# <~>
 class BrowserSession:
     def __init__(self, app_url: str, cdp_attach_port: int, state: ConnectorState):
         self.app_url = app_url
         self.cdp_attach_port = cdp_attach_port
         self.state = state
         self.proc: subprocess.Popen | None = None
-        self.temp_dir: Path | None = None
+        self.profile_dir: Path | None = None
+        self.ephemeral_profile = False
+        self.win32_job: int | None = None
         self.cdp: CdpClient | None = None
 
     def start(self) -> None:
-        ws_url: str | None = None
-        if self.cdp_attach_port > 0:
-            ws_url = _query_cdp_page_ws_url(self.cdp_attach_port, self.app_url, timeout_s=2.0)
-            if not ws_url:
-                raise RuntimeError(
-                    f"No attachable browser page target found on CDP port {self.cdp_attach_port}"
-                )
-            self.state.attached = True
-            self.state.cdp_port = self.cdp_attach_port
-            self.state.browser_name = "attached"
-        else:
-            binary = find_browser_binary()
-            if not binary:
-                raise RuntimeError("No Chromium/Edge/Chrome browser found for live preview")
-            port = pick_free_port()
-            self.temp_dir = Path(tempfile.mkdtemp(prefix="oi-div-inspector-"))
-            cmd = [
-                binary,
-                "--headless=new",
-                f"--remote-debugging-port={port}",
-                "--remote-allow-origins=*",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-gpu",
-                f"--window-size={DEFAULT_VIEWPORT_WIDTH},{DEFAULT_VIEWPORT_HEIGHT}",
-                f"--user-data-dir={self.temp_dir}",
-                self.app_url,
-            ]
-            # Suppress browser stdout/stderr so they never corrupt our stdout JSON handshake.
-            self.proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-
-            deadline = time.monotonic() + 6.0
-            while time.monotonic() < deadline:
-                if self.proc.poll() is not None:
-                    raise RuntimeError(
-                        f"Headless browser exited immediately with code {self.proc.returncode}"
-                    )
-                ws_url = _query_cdp_page_ws_url(port, self.app_url, timeout_s=0.5)
-                if ws_url:
-                    break
-                time.sleep(0.1)
-
-            if not ws_url:
-                self.stop()
-                raise RuntimeError("Timed out waiting for headless browser DevTools endpoint")
-
-            self.state.attached = False
-            self.state.cdp_port = port
-            self.state.browser_name = os.path.basename(binary)
+        # if self.cdp_attach_port > 0
+            # query _query_cdp_page_ws_url with timeout_s=2.0; raise RuntimeError if absent
+            # mark state.attached = True, state.cdp_port, state.browser_name = "attached"
+        # else
+            # find browser binary via find_browser_binary(); raise RuntimeError if missing
+            # pick free port via pick_free_port()
+            # use persistent profile Path(tempfile.gettempdir()) / PERSISTENT_PROFILE_DIR_NAME (create if missing)
+            # build headless cmd with --headless=new, --remote-debugging-port={port}, --no-first-run,
+            # --no-default-browser-check, --disable-gpu, --disable-extensions, --disable-background-networking,
+            # --disable-sync, --disable-component-update, --disable-default-apps,
+            # --disable-features=Translate,BackForwardCache,OptimizationHints,
+            # --metrics-recording-only, --no-pings, --window-size=1280,800, --user-data-dir={profile_dir}, self.app_url
+            # omit --remote-allow-origins=* so external browser tabs cannot attach to headless CDP
+            # spawn subprocess.Popen with stdin/stdout/stderr=DEVNULL and attach _attach_win32_kill_job(self.proc)
+            # poll _query_cdp_page_ws_url up to 6.0s starting at 25ms sleep and stepping up to 75ms
+            # if browser exits immediately on persistent profile lock, retry once with a fresh mkdtemp profile (ephemeral_profile = True)
+            # on timeout call self.stop() and raise RuntimeError
+            # record state.attached = False, state.cdp_port, state.browser_name
 
         self.cdp = CdpClient(ws_url, self.state)
         self.cdp.connect()
 
     def stop(self) -> None:
-        if self.cdp is not None:
-            self.cdp.close()
-            self.cdp = None
-        if self.proc is not None:
-            try:
-                if self.proc.poll() is None:
-                    self.proc.terminate()
-                    try:
-                        self.proc.wait(timeout=2.0)
-                    except subprocess.TimeoutExpired:
-                        self.proc.kill()
-                        self.proc.wait(timeout=1.0)
-            except OSError:
-                pass
-            self.proc = None
-        if self.temp_dir is not None:
-            shutil.rmtree(self.temp_dir, ignore_errors=True)
-            self.temp_dir = None
+        # close self.cdp if active
+        # terminate/wait/kill self.proc if running
+        # close self.win32_job via _close_win32_job
+        # only rmtree self.profile_dir when self.ephemeral_profile is True (keep persistent profile warm)
 
 
+# <~>
+# Serves authenticated HTTP/1.1 (keep-alive + TCP_NODELAY + buffered rfile) control
+# endpoints including split DOM/CSS snapshot routes and authenticated WebSocket wakeups.
+# <~>
 class ControlHandler(http.server.BaseHTTPRequestHandler):
-    rbufsize = 0
+    protocol_version = "HTTP/1.1"
     state: ConnectorState
     session: BrowserSession
 
-    def _send_json(self, status: int, body: bytes) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+    def setup(self) -> None:
+        super().setup()
+        # enable TCP_NODELAY on self.connection so headers + body flush without Nagle/Delayed-ACK stalls
 
-    def _send_text(self, status: int, text: str) -> None:
-        body = text.encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+    def _is_authorized(self) -> bool:
+        # compare self.headers.get("X-OI-Token", "") against self.state.token via secrets.compare_digest
 
-    def _send_empty(self, status: int) -> None:
-        self.send_response(status)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+    def _send_json(self, status: int, body: bytes, extra_headers: list[tuple[str, str]] | None = None) -> None:
+        # send HTTP/1.1 response with Content-Type application/json, Content-Length, Cache-Control: no-store, Connection: keep-alive, and extra_headers
+        # write body in a single wfile.write(body) call
+
+    def _send_text(self, status: int, text: str, extra_headers: list[tuple[str, str]] | None = None) -> None:
+        # encode UTF-8 and send HTTP/1.1 text/plain response with Content-Length and Connection: keep-alive
+
+    def _send_empty(self, status: int, close: bool = False) -> None:
+        # send HTTP/1.1 response with Content-Length: 0 and Connection: close if close else keep-alive
 
     def do_GET(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
-        if path == "/health":
-            with self.state.lock:
-                payload = json.dumps(
-                    {
-                        "ok": True,
-                        "appUrl": self.state.app_url,
-                        "framework": self.state.framework,
-                        "hasHmr": self.state.has_hmr,
-                        "connected": self.state.connected,
-                        "seq": self.state.seq,
-                        "cdpPort": self.state.cdp_port,
-                        "attached": self.state.attached,
-                        "error": self.state.last_error,
-                    },
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            self._send_json(200, payload)
-            return
-
-        if path == "/snapshot":
-            with self.state.lock:
-                snap = self.state.latest_snapshot_bytes
-            if snap is None:
-                self._send_empty(204)
-            else:
-                self._send_json(200, snap)
-            return
-
-        if path == "/ws":
-            self._handle_ws_upgrade()
-            return
-
-        self._send_text(404, "not found")
+        # verify _is_authorized(); on failure send 403 and return
+        # call self.state.touch_activity()
+        # parse path and query params via urllib.parse.urlsplit + parse_qs
+        # if path == "/health": return JSON status with ok, appUrl, framework, hasHmr, connected, seq, domSeq, cssSeq, cdpPort, attached, error
+        # if path == "/snapshot":
+            # if excludeCss=1 in query -> serve latest_dom_bytes (or 204 if None)
+            # else -> serve state.get_full_snapshot_bytes() (or 204 if None)
+        # if path == "/snapshot/css":
+            # serve latest_css_bytes as text/css with X-OI-Css-Seq and X-OI-Css-Hash headers (or 204 if css_seq == 0)
+        # if path == "/ws": call self._handle_ws_upgrade()
+        # otherwise send 404
 
     def do_POST(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
-        try:
-            length = int(self.headers.get("Content-Length", "0") or "0")
-        except ValueError:
-            self._send_text(400, "invalid content-length")
-            return
-        if length < 0 or length > MAX_BODY_BYTES:
-            self._send_text(413, "payload too large")
-            return
-
-        raw_body = self.rfile.read(length) if length > 0 else b""
-        body_text = raw_body.decode("utf-8", errors="replace").strip()
-        parsed_body: dict = {}
-        if body_text:
-            try:
-                loaded = json.loads(body_text)
-                if isinstance(loaded, dict):
-                    parsed_body = loaded
-            except ValueError:
-                self._send_text(400, "invalid json")
-                return
-
-        if path == "/cursor":
-            cdp = self.session.cdp
-            if cdp is not None:
-                json_str = json.dumps(parsed_body, separators=(",", ":"))
-                try:
-                    cdp.evaluate_js(
-                        "window.__oiApplyCursor && window.__oiApplyCursor(" + json_str + ")"
-                    )
-                except OSError:
-                    pass
-            self._send_empty(204)
-            return
-
-        if path == "/reload":
-            file_path = str(parsed_body.get("filePath") or "")
-            cdp = self.session.cdp
-            if cdp is not None:
-                try:
-                    if file_path.lower().endswith(".css"):
-                        cdp.evaluate_js("window.__oiHotReloadCss && window.__oiHotReloadCss()")
-                    else:
-                        with self.state.lock:
-                            has_hmr = self.state.has_hmr
-                        # Skip forced reload when React/Vite/Next HMR handles edits natively.
-                        if not has_hmr:
-                            cdp.reload_page()
-                except OSError:
-                    pass
-            self._send_empty(204)
-            return
-
-        if path == "/navigate":
-            target_url = str(parsed_body.get("url") or "").strip()
-            if not _is_loopback_http_url(target_url):
-                self._send_text(400, "loopback http url required")
-                return
-            with self.state.lock:
-                self.state.app_url = target_url
-            cdp = self.session.cdp
-            if cdp is not None:
-                try:
-                    cdp.navigate(target_url)
-                except OSError:
-                    pass
-            self._send_empty(204)
-            return
-
-        if path == "/shutdown":
-            self._send_empty(204)
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
-            return
-
-        self._send_text(404, "not found")
+        # verify _is_authorized(); on failure send 403 and return
+        # call self.state.touch_activity()
+        # parse Content-Length (0..MAX_BODY_BYTES); if length > 0 require Content-Type starting with "application/json" (415 otherwise)
+        # read and parse JSON dict body when length > 0
+        # if path == "/cursor":
+            # evaluate window.__oiApplyCursor(json) on session.cdp; send 204
+        # if path == "/reload":
+            # extract filePath and basename; read has_hmr under state.lock
+            # if has_hmr is True -> skip forced reload and skip __oiHotReloadCss so native Vite/Next/Webpack HMR handles edits cleanly
+            # elif filePath ends with ".css" -> evaluate window.__oiHotReloadCss(basename_json)
+            # else -> call cdp.reload_page()
+            # send 204
+        # if path == "/navigate":
+            # validate loopback HTTP url; update state.app_url and reset cached hashes/seq state so next page pushes cleanly
+            # call cdp.navigate(target_url); send 204
+        # if path == "/shutdown":
+            # send 204 with close=True and start daemon server.shutdown thread
+        # otherwise send 404
 
     def _handle_ws_upgrade(self) -> None:
-        ws_key = self.headers.get("Sec-WebSocket-Key")
-        if not ws_key:
-            self._send_text(400, "missing Sec-WebSocket-Key")
-            return
-
-        accept = base64.b64encode(
-            hashlib.sha1((ws_key.strip() + WS_GUID).encode("ascii")).digest()
-        ).decode("ascii")
-        handshake = (
-            "HTTP/1.1 101 Switching Protocols\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Accept: {accept}\r\n"
-            "\r\n"
-        )
-        self.connection.sendall(handshake.encode("ascii"))
-        self.close_connection = True
-
-        initial_wakeup: str | None = None
-        with self.state.lock:
-            self.state.ws_clients.append(self.connection)
-            if self.state.latest_snapshot_bytes is not None:
-                initial_wakeup = json.dumps(
-                    {
-                        "type": "snapshot",
-                        "seq": self.state.seq,
-                        "framework": self.state.framework,
-                        "hasHmr": self.state.has_hmr,
-                        "url": self.state.app_url,
-                    },
-                    separators=(",", ":"),
-                )
-
-        try:
-            if initial_wakeup is not None:
-                self.connection.sendall(
-                    Rfc6455Frame.encode_frame(
-                        initial_wakeup.encode("utf-8"), opcode=0x1, mask=False
-                    )
-                )
-            while True:
-                frame = Rfc6455Frame.read_frame(self.connection)
-                if frame is None:
-                    break
-                opcode, payload = frame
-                if opcode == 0x8:
-                    try:
-                        self.connection.sendall(
-                            Rfc6455Frame.encode_frame(b"", opcode=0x8, mask=False)
-                        )
-                    except OSError:
-                        pass
-                    break
-                if opcode == 0x9:
-                    self.connection.sendall(
-                        Rfc6455Frame.encode_frame(payload, opcode=0xA, mask=False)
-                    )
-        except OSError:
-            pass
-        finally:
-            with self.state.lock:
-                if self.connection in self.state.ws_clients:
-                    self.state.ws_clients.remove(self.connection)
+        # validate Sec-WebSocket-Key header; send 101 Switching Protocols response and set self.close_connection = True
+        # drain any already-buffered bytes from self.rfile.peek() (if available) into prefill bytearray so buffered HTTP reads never lose initial WS frames
+        # register (self.connection, client_lock) via self.state.register_ws_client(self.connection)
+        # if latest_dom_bytes is already present, send initial snapshot wakeup (with seq, domSeq, cssSeq) via state.send_ws_frame
+        # loop Rfc6455Frame.read_message(self.connection, prefill)
+            # on None or close 0x8 -> send close frame via state.send_ws_frame and break
+            # on ping 0x9 -> send pong 0xA via state.send_ws_frame
+            # touch state activity on incoming frames
+        # in finally: call self.state.unregister_ws_client(self.connection)
 
     def log_message(self, format: str, *args) -> None:
         return
@@ -1228,9 +953,23 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# <~>
+# Monitors parent process liveness and idle client inactivity so orphaned connector
+# instances shut down automatically even if OpenIDEA exits without calling /shutdown.
+# <~>
+def start_lifecycle_watchdog(
+    server: http.server.HTTPServer, state: ConnectorState, parent_pid: int, stop_event: threading.Event
+) -> None:
+    # start daemon thread polling every 5.0s until stop_event is set
+        # if parent_pid > 0 and not _is_pid_alive(parent_pid) -> call server.shutdown() and return
+        # under state.lock check len(state.ws_clients) == 0 and (time.monotonic() - state.last_activity) >= IDLE_SHUTDOWN_SECONDS
+            # if idle past threshold -> call server.shutdown() and return
+
+
 def main() -> int:
     args = parse_args()
-    state = ConnectorState(args.app_url, args.framework)
+    token = secrets.token_urlsafe(24)
+    state = ConnectorState(args.app_url, args.framework, token)
     session = BrowserSession(args.app_url, args.cdp_port, state)
 
     ControlHandler.state = state
@@ -1251,14 +990,18 @@ def main() -> int:
         "cdpPort": state.cdp_port,
         "attached": state.attached,
         "browser": state.browser_name,
+        "token": token,
     }
     sys.stdout.write(json.dumps(handshake, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
     install_shutdown_signals(server)
+    watchdog_stop = threading.Event()
+    start_lifecycle_watchdog(server, state, os.getppid(), watchdog_stop)
     try:
         server.serve_forever()
     finally:
+        watchdog_stop.set()
         session.stop()
         server.server_close()
     return 0

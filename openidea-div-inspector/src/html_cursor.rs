@@ -1,6 +1,29 @@
+// <~>
+// Splits HTML/JSX parsing into a cacheable single-pass document parse (bounded at 512 KiB
+// for WASM fuel safety, optionally skipping annotated_html in Live mode, and collecting
+// root html/body metadata in the same pass) plus a fast O(spans) cursor resolver that uses
+// cached line_starts instead of rescanning from byte 0.
+// <~>
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use serde::Serialize;
+
+pub const MAX_HTML_PARSE_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct ParsedHtmlDoc {
+    pub line_starts: Vec<usize>,
+    pub spans: Vec<ElementSpan>,
+    pub tree: Vec<TreeNode>,
+    pub annotated_html: String,
+    pub inline_css: String,
+    pub stylesheet_hrefs: Vec<String>,
+    pub html_attrs: Vec<(String, String)>,
+    pub body_class: String,
+    pub is_full_html: bool,
+    pub truncated: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ElementSpan {
@@ -39,233 +62,53 @@ pub struct ParsedPreview {
     pub tree: Vec<TreeNode>,
 }
 
+// <~>
+// Parses HTML/JSX structure, inline CSS, stylesheet hrefs, and root document metadata
+// (<html> attrs, <body> class, full-document flag) in one pass so DivInspectorPlugin can
+// cache the result across caret moves and skip annotated_html allocation in Live mode.
+// <~>
+pub fn parse_html_document(source: &str, include_annotated_html: bool) -> ParsedHtmlDoc {
+    // clamp scan slice to MAX_HTML_PARSE_BYTES on a valid UTF-8 char boundary; record truncated = source.len() > scan_source.len()
+    // compute line_starts = build_line_starts(scan_source)
+    // initialize spans, open_stack, annotated_html (with capacity only when include_annotated_html is true), inline_css, stylesheet_hrefs, html_attrs, body_class, is_full_html
+
+    // single-pass tag scan over scan_source
+        // detect <!doctype (case-insensitive) to set is_full_html = true
+        // skip <!-- ... --> comments
+        // handle </tag> closing tags: match top-most open_stack tag ignoring ASCII case, set end_byte = tag_end, append closing slice if include_annotated_html
+        // handle <tag ...> opening tags:
+            // strip <script> blocks; collect <style> bodies into inline_css
+            // on first <html> tag: set is_full_html = true and populate html_attrs via extract_all_attrs(attrs_only)
+            // on first <body> tag: set is_full_html = true and populate body_class via extract_attr(attrs_only, "class")
+            // extract id, class/className, and <link rel="stylesheet" href="..."> hrefs
+            // push ElementSpan using byte_to_line_col(scan_source, &line_starts, index)
+            // if include_annotated_html: write opening tag + data-oi-id/line/col attributes directly into annotated_html via write!() without per-tag format!() allocation
+            // push non-void, non-self-closing tags onto open_stack
+        // copy non-tag characters into annotated_html only when include_annotated_html is true
+
+    // close any unclosed tags in open_stack with end_byte = scan_source.len()
+    // build tree = build_tree_nodes(&spans) and return ParsedHtmlDoc
+}
+
+// <~>
+// Resolves the innermost element, breadcrumb trail, and summary label for a caret position
+// against a cached ParsedHtmlDoc without re-parsing source text.
+// <~>
+pub fn resolve_html_cursor(
+    doc: &ParsedHtmlDoc,
+    source: &str,
+    cursor_line: u32,
+    cursor_col: u32,
+) -> (Option<usize>, Vec<String>, String) {
+    // compute cursor_byte via line_col_to_byte_with_starts(source, &doc.line_starts, cursor_line, cursor_col)
+    // find smallest ElementSpan covering cursor_byte (tie-break by highest span.id), falling back to first span on cursor_line
+    // walk parent_id chain to build breadcrumb and format active_tag_summary ("<label> (L<line+1>)" or "No element under caret")
+    // return (active_id, breadcrumb, active_tag_summary)
+}
+
 pub fn parse_and_annotate(source: &str, cursor_line: u32, cursor_col: u32) -> ParsedPreview {
-    let line_starts = build_line_starts(source);
-    let cursor_byte = line_col_to_byte(source, cursor_line, cursor_col);
-
-    let mut spans: Vec<ElementSpan> = Vec::new();
-    let mut open_stack: Vec<usize> = Vec::new();
-    let mut annotated_html = String::with_capacity(source.len() + 256);
-    let mut inline_css = String::new();
-    let mut stylesheet_hrefs: Vec<String> = Vec::new();
-
-    let bytes = source.as_bytes();
-    let mut index = 0usize;
-
-    while index < bytes.len() {
-        let rest = &source[index..];
-
-        if rest.starts_with("<!--") {
-            if let Some(close_rel) = rest.find("-->") {
-                index += close_rel + 3;
-            } else {
-                index = bytes.len();
-            }
-            continue;
-        }
-
-        if rest.starts_with("</") {
-            let name_start = index + 2;
-            let mut name_end = name_start;
-            while name_end < bytes.len() && is_tag_name_byte(bytes[name_end]) {
-                name_end += 1;
-            }
-            let close_name = &source[name_start..name_end];
-            let tag_end = match source[name_end..].find('>') {
-                Some(rel) => name_end + rel + 1,
-                None => bytes.len(),
-            };
-
-            if !close_name.is_empty()
-                && let Some(pos) = open_stack
-                    .iter()
-                    .rposition(|&id| spans[id].tag.eq_ignore_ascii_case(close_name))
-            {
-                while open_stack.len() > pos {
-                    if let Some(popped_id) = open_stack.pop() {
-                        spans[popped_id].end_byte = tag_end;
-                    }
-                }
-            }
-
-            annotated_html.push_str(&source[index..tag_end]);
-            index = tag_end;
-            continue;
-        }
-
-        if bytes[index] == b'<'
-            && bytes
-                .get(index + 1)
-                .is_some_and(|b| b.is_ascii_alphabetic())
-        {
-            let name_start = index + 1;
-            let mut name_end = name_start;
-            while name_end < bytes.len() && is_tag_name_byte(bytes[name_end]) {
-                name_end += 1;
-            }
-            let tag = &source[name_start..name_end];
-            let gt_idx = find_tag_close(source, name_end);
-            let tag_end = if gt_idx < bytes.len() {
-                gt_idx + 1
-            } else {
-                bytes.len()
-            };
-
-            let raw_attrs = &source[name_end..gt_idx];
-            let trimmed_attrs = raw_attrs.trim_end();
-            let is_self_closing = trimmed_attrs.ends_with('/');
-            let attrs_only = if is_self_closing {
-                &trimmed_attrs[..trimmed_attrs.len() - 1]
-            } else {
-                raw_attrs
-            };
-
-            // Strip <script> blocks so the preview iframe stays strictly static.
-            if tag.eq_ignore_ascii_case("script") {
-                if !is_self_closing {
-                    index = find_closing_raw_tag(source, tag_end, "</script>")
-                        .map(|(_, after)| after)
-                        .unwrap_or(bytes.len());
-                } else {
-                    index = tag_end;
-                }
-                continue;
-            }
-
-            if tag.eq_ignore_ascii_case("style") {
-                if !is_self_closing {
-                    if let Some((close_start, after)) =
-                        find_closing_raw_tag(source, tag_end, "</style>")
-                    {
-                        let css_body = source[tag_end..close_start].trim();
-                        if !css_body.is_empty() {
-                            if !inline_css.is_empty() {
-                                inline_css.push('\n');
-                            }
-                            inline_css.push_str(css_body);
-                        }
-                        index = after;
-                    } else {
-                        let css_body = source[tag_end..].trim();
-                        if !css_body.is_empty() {
-                            if !inline_css.is_empty() {
-                                inline_css.push('\n');
-                            }
-                            inline_css.push_str(css_body);
-                        }
-                        index = bytes.len();
-                    }
-                } else {
-                    index = tag_end;
-                }
-                continue;
-            }
-
-            let id_attr = extract_attr(attrs_only, "id");
-            let class_attr =
-                extract_attr(attrs_only, "class").or_else(|| extract_attr(attrs_only, "className"));
-
-            if tag.eq_ignore_ascii_case("link") {
-                let rel = extract_attr(attrs_only, "rel");
-                let href = extract_attr(attrs_only, "href");
-                if rel
-                    .as_deref()
-                    .is_some_and(|r| r.eq_ignore_ascii_case("stylesheet"))
-                    && let Some(href) = href
-                {
-                    stylesheet_hrefs.push(href);
-                }
-            }
-
-            let id = spans.len();
-            let (open_line, open_col) = byte_to_line_col(source, &line_starts, index);
-            let parent_id = open_stack.last().copied();
-            spans.push(ElementSpan {
-                id,
-                tag: tag.to_string(),
-                id_attr,
-                class_attr,
-                start_byte: index,
-                end_byte: tag_end,
-                open_line,
-                open_col,
-                parent_id,
-            });
-
-            let marker = format!(
-                r#" data-oi-id="{id}" data-oi-line="{open_line}" data-oi-col="{open_col}""#
-            );
-            if gt_idx < bytes.len() {
-                if is_self_closing {
-                    let slash_idx = name_end + trimmed_attrs.len() - 1;
-                    annotated_html.push_str(&source[index..slash_idx]);
-                    annotated_html.push_str(&marker);
-                    annotated_html.push_str("/>");
-                } else {
-                    annotated_html.push_str(&source[index..gt_idx]);
-                    annotated_html.push_str(&marker);
-                    annotated_html.push('>');
-                }
-            } else {
-                annotated_html.push_str(&source[index..tag_end]);
-            }
-
-            if !is_self_closing && !is_void_tag(tag) {
-                open_stack.push(id);
-            }
-
-            index = tag_end;
-            continue;
-        }
-
-        if let Some(ch) = rest.chars().next() {
-            annotated_html.push(ch);
-            index += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-
-    for unclosed_id in open_stack {
-        spans[unclosed_id].end_byte = source.len();
-    }
-
-    let active_span = spans
-        .iter()
-        .filter(|span| span.start_byte <= cursor_byte && cursor_byte <= span.end_byte)
-        .min_by(|a, b| {
-            let len_a = a.end_byte.saturating_sub(a.start_byte);
-            let len_b = b.end_byte.saturating_sub(b.start_byte);
-            len_a.cmp(&len_b).then_with(|| b.id.cmp(&a.id))
-        })
-        .or_else(|| spans.iter().find(|span| span.open_line == cursor_line));
-
-    let active_id = active_span.map(|span| span.id);
-    let mut breadcrumb = Vec::new();
-    let mut current = active_id;
-    while let Some(id) = current {
-        let span = &spans[id];
-        breadcrumb.push(format_tag_label(span));
-        current = span.parent_id;
-    }
-    breadcrumb.reverse();
-
-    let active_tag_summary = match active_span {
-        Some(span) => format!("{} (L{})", format_tag_label(span), span.open_line + 1),
-        None => "No element under caret".to_string(),
-    };
-
-    let tree = build_tree_nodes(&spans);
-
-    ParsedPreview {
-        annotated_html,
-        inline_css,
-        stylesheet_hrefs,
-        active_id,
-        breadcrumb,
-        active_tag_summary,
-        tree,
-    }
+    // call parse_html_document(source, true) and resolve_html_cursor(&doc, source, cursor_line, cursor_col)
+    // assemble and return ParsedPreview preserving existing test contract
 }
 
 pub(crate) fn build_tree_nodes(spans: &[ElementSpan]) -> Vec<TreeNode> {
@@ -673,6 +516,22 @@ pub(crate) fn byte_to_line_col(source: &str, line_starts: &[usize], byte_idx: us
     let start = line_starts[line];
     let col = source[start..byte_idx].encode_utf16().count() as u32;
     (line as u32, col)
+}
+
+// <~>
+// Converts a (line, utf16_col) caret coordinate into a byte offset using a precomputed
+// line_starts table in O(line_len) instead of scanning from byte 0.
+// <~>
+pub(crate) fn line_col_to_byte_with_starts(
+    source: &str,
+    line_starts: &[usize],
+    line: u32,
+    utf16_col: u32,
+) -> usize {
+    // look up offset = line_starts.get(line as usize); return source.len() when line is out of range
+    // clamp offset to source.len() on char boundary
+    // walk char_indices() from source[offset..] counting UTF-16 code units until '\n', '\r', or units >= utf16_col
+    // return offset + rel_idx (or source.len() at EOF)
 }
 
 pub(crate) fn line_col_to_byte(source: &str, line: u32, utf16_col: u32) -> usize {

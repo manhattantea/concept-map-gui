@@ -986,19 +986,43 @@
       const treeFileRowEl = document.getElementById("tree-file-row");
       const treeListEl = document.getElementById("tree-list");
 
+      // <~>
+      // Manages persistent Shadow DOM style/body nodes, delta-merged snapshot caches,
+      // memoized CSS scoping, O(1) tree selection, O(depth) isolate dimming, coalesced
+      // rAF overlay updates, and cached data-oi-src indexing to keep UI interaction smooth.
+      // <~>
       // Isolate preview styles inside a ShadowRoot without violating OpenIDEA's frame-src 'none' CSP.
       const shadowRoot = stageHostEl.attachShadow({ mode: "open" });
+
+      let shadowInitialized = false;
+      let shadowBaseStyleEl = null;
+      let shadowPageStyleEl = null;
+      let shadowLiveStyleEl = null;
+      let shadowInspectorStyleEl = null;
+      let previewBodyEl = null;
 
       let currentSnapshot = null;
       let activeEl = null;
       let autoEnabled = true;
       let debounceTimer = null;
       let inFlight = false;
+      let inFlightWatchdog = null;
       let pendingRefresh = false;
+      let pendingRefreshForce = false;
+
+      let cachedAnnotatedHtml = "";
+      let cachedInlineCss = "";
+      let cachedLiveCssOverride = "";
+      let cachedScopedCssKey = "";
+      let cachedScopedCssValue = "";
+      let cachedLiveScopedKey = "";
+      let cachedLiveScopedValue = "";
 
       let treeVisible = true;
+      let treeNeedsRender = false;
       let treeNodes = [];
       let treeById = new Map();
+      let treeRowById = new Map();
       let childrenByParent = new Map();
       let expandedIds = new Set();
       let lastFilePath = "";
@@ -1007,7 +1031,7 @@
       let visibleOrder = [];
       let renderedHtmlKey = null;
       let renderedCssKey = null;
-      let renderedIsolateKey = null;
+      let renderedCssViewportKey = "";
       let renderedBodyClassKey = null;
       let renderedLiveModeKey = null;
       let renderedLiveCssOverride = "";
@@ -1028,6 +1052,12 @@
       let hostPopoverOpen = false;
       let lastHostStatus = null;
       let pendingHostAction = false;
+      let lastPersistedFormKey = "";
+
+      let dimRects = [];
+      let overlayRafId = null;
+      let keptIsolateEls = [];
+      let sourceHintIndex = new Map();
 
       function postToHost(payload) {
         if (window.openidea && typeof window.openidea.postMessage === "function") {
@@ -1035,19 +1065,17 @@
         }
       }
 
-      function requestRefreshNow() {
-        if (debounceTimer !== null) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
-        // Coalesce overlapping refreshes so WASM calls never pile up.
-        if (inFlight) {
-          pendingRefresh = true;
-          return;
-        }
-        inFlight = true;
-        pendingRefresh = false;
-        postToHost({ type: "refresh" });
+      // <~>
+      // Sends refresh requests with a 2.5s inFlight watchdog timer so a dropped message or
+      // WASM error can never permanently stall auto-refresh, and distinguishes forced user
+      // refresh from debounced auto-typing refresh.
+      // <~>
+      function requestRefreshNow(force) {
+        // clear pending debounceTimer
+        // if inFlight is true -> set pendingRefresh = true, pendingRefreshForce = pendingRefreshForce || Boolean(force), and return
+        // set inFlight = true, pendingRefresh = false, pendingRefreshForce = false
+        // arm 2500ms inFlightWatchdog that resets inFlight = false (and drains pendingRefresh if set)
+        // post { type: "refresh", force: Boolean(force) } to host
       }
 
       function scheduleAutoRefresh() {
@@ -1059,7 +1087,7 @@
         }
         debounceTimer = setTimeout(function () {
           debounceTimer = null;
-          requestRefreshNow();
+          requestRefreshNow(false);
         }, 180);
       }
 
@@ -1191,6 +1219,10 @@
         if (!(viewportWidth > 0 && viewportHeight > 0)) {
           return cssText;
         }
+        // fast-path skip regexes when declaration block contains no vh/vw tokens
+        if (!/v[wh]/i.test(cssText)) {
+          return cssText;
+        }
         return cssText
           .replace(
             /(^|[\s:,(+\-/*])(-?(?:\d+\.?\d*|\.\d+))(?:d|s|l)?vh(?![a-z0-9_-])/gi,
@@ -1208,198 +1240,39 @@
           );
       }
 
+      // <~>
+      // Rewrites CSS selectors and viewport units using array-chunk buffering (avoiding
+      // O(N) per-character string concatenation) and memoizes results by (rawCss, vw, vh).
+      // <~>
       function scopeCssForShadow(rawCss, viewportWidth, viewportHeight) {
-        if (!rawCss) {
-          return "";
-        }
-        // Rewrite only selector preludes outside declaration blocks, comments, and strings.
-        const hasViewport = viewportWidth > 0 && viewportHeight > 0;
-        let out = "";
-        let prelude = "";
-        let declBuf = "";
-        let i = 0;
-        const len = rawCss.length;
-        const blockKinds = [];
-
-        function inDeclBlock() {
-          return blockKinds.length > 0 && blockKinds[blockKinds.length - 1] === "decl";
-        }
-
-        function isDropped() {
-          return blockKinds.indexOf("drop") !== -1;
-        }
-
-        function flushDeclBuf() {
-          if (!declBuf) {
-            return;
-          }
-          if (!isDropped()) {
-            out += hasViewport ? rewriteViewportUnits(declBuf, viewportWidth, viewportHeight) : declBuf;
-          }
-          declBuf = "";
-        }
-
-        while (i < len) {
-          const ch = rawCss[i];
-          const next = rawCss[i + 1];
-
-          if (ch === "/" && next === "*") {
-            const end = rawCss.indexOf("*/", i + 2);
-            const slice = end === -1 ? rawCss.slice(i) : rawCss.slice(i, end + 2);
-            if (inDeclBlock()) {
-              flushDeclBuf();
-              if (!isDropped()) {
-                out += slice;
-              }
-            } else {
-              prelude += slice;
-            }
-            i = end === -1 ? len : end + 2;
-            continue;
-          }
-
-          if (ch === '"' || ch === "'") {
-            let j = i + 1;
-            while (j < len) {
-              if (rawCss[j] === "\\") {
-                j += 2;
-                continue;
-              }
-              if (rawCss[j] === ch) {
-                j += 1;
-                break;
-              }
-              j += 1;
-            }
-            const str = rawCss.slice(i, j);
-            if (inDeclBlock()) {
-              flushDeclBuf();
-              if (!isDropped()) {
-                out += str;
-              }
-            } else {
-              prelude += str;
-            }
-            i = j;
-            continue;
-          }
-
-          if (ch === "{") {
-            if (inDeclBlock()) {
-              flushDeclBuf();
-              if (!isDropped()) {
-                out += ch;
-              }
-              blockKinds.push("decl");
-            } else {
-              const trimmed = prelude.trimStart();
-              const isMediaRule = /^@media\b/i.test(trimmed);
-              const isGroupAtRule = /^@(media|supports|layer|container|document|scope)\b/i.test(trimmed);
-              if (isDropped()) {
-                blockKinds.push(isGroupAtRule ? "group" : "decl");
-              } else if (isMediaRule && viewportWidth > 0) {
-                const action = evaluateMediaQuery(trimmed, viewportWidth, viewportHeight || 0);
-                if (action === "drop") {
-                  blockKinds.push("drop");
-                } else if (action === "unwrap") {
-                  blockKinds.push("unwrap");
-                } else {
-                  out += prelude + "{";
-                  blockKinds.push("group");
-                }
-              } else if (isGroupAtRule) {
-                out += prelude + "{";
-                blockKinds.push("group");
-              } else if (trimmed.startsWith("@")) {
-                out += prelude + "{";
-                blockKinds.push("decl");
-              } else {
-                out += rewriteSelectorText(prelude) + "{";
-                blockKinds.push("decl");
-              }
-              prelude = "";
-            }
-            i += 1;
-            continue;
-          }
-
-          if (ch === "}") {
-            flushDeclBuf();
-            const closedKind = blockKinds.pop();
-            if (prelude) {
-              if (!isDropped() && closedKind !== "drop") {
-                out += prelude;
-              }
-              prelude = "";
-            }
-            if (closedKind !== "drop" && closedKind !== "unwrap" && !isDropped()) {
-              out += "}";
-            }
-            i += 1;
-            continue;
-          }
-
-          if (ch === ";" && !inDeclBlock()) {
-            if (!isDropped()) {
-              out += prelude + ";";
-            }
-            prelude = "";
-            i += 1;
-            continue;
-          }
-
-          if (inDeclBlock()) {
-            declBuf += ch;
-          } else {
-            prelude += ch;
-          }
-          i += 1;
-        }
-
-        flushDeclBuf();
-        if (prelude && !isDropped()) {
-          out += prelude;
-        }
-        return out;
+        // if !rawCss -> return ""
+        // track chunks = [], preludeChunks = [], declChunks = [], blockKinds = []
+        // scan rawCss in slices (comments, strings, '{', '}', ';', and contiguous plain runs via slice(runStart, i))
+        // apply existing @media evaluateMediaQuery (drop/unwrap/keep), group @-rule handling, rewriteSelectorText on selector preludes, and rewriteViewportUnits on declaration runs
+        // return chunks.join("")
       }
 
-      function sanitizePreviewHtml(rawHtml) {
-        const doc = new DOMParser().parseFromString(rawHtml || "", "text/html");
-        const blocked = doc.querySelectorAll("script, iframe, object, embed, base, meta");
-        blocked.forEach(function (node) {
-          if (node.tagName === "META") {
-            const equiv = node.getAttribute("http-equiv");
-            if (!equiv || equiv.trim().toLowerCase() !== "refresh") {
-              return;
-            }
-          }
-          node.remove();
-        });
+      function getScopedPageCss(rawCss, vw, vh) {
+        // build cache key from vw + "x" + vh + ":" + rawCss.length; if rawCss === renderedCssKey and key === cachedScopedCssKey -> return cachedScopedCssValue
+        // otherwise compute scopeCssForShadow(rawCss, vw, vh), cache it, and return it
+      }
 
-        if (!doc.body) {
-          return "";
-        }
+      function getScopedLiveCss(rawCss, vw, vh) {
+        // memoize liveCssOverride scoping keyed by (rawCss, vw, vh) and return scoped CSS
+      }
 
-        const elements = doc.body.querySelectorAll("*");
-        elements.forEach(function (el) {
-          const attrs = Array.from(el.attributes);
-          for (let i = 0; i < attrs.length; i += 1) {
-            const attr = attrs[i];
-            const nameLower = attr.name.toLowerCase();
-            if (nameLower.startsWith("on")) {
-              el.removeAttribute(attr.name);
-              continue;
-            }
-            if (
-              (nameLower === "href" || nameLower === "src" || nameLower === "xlink:href") &&
-              /^\s*javascript:/i.test(attr.value)
-            ) {
-              el.removeAttribute(attr.name);
-            }
-          }
-        });
-
-        return doc.body.innerHTML;
+      // <~>
+      // Parses and sanitizes preview HTML into a DocumentFragment in a single parse pass
+      // (no innerHTML re-serialization + second parse) and resolves relative media URLs
+      // against liveUrl so local dev-server images and SVGs load inside the ShadowRoot.
+      // <~>
+      function buildSanitizedPreviewFragment(rawHtml, liveUrl) {
+        // parse rawHtml with DOMParser().parseFromString(..., "text/html")
+        // remove blocked tags: script, iframe, object, embed, base, and <meta http-equiv="refresh">
+        // walk doc.body elements: strip on* event attributes and javascript: href/src/xlink:href
+        // if liveUrl is non-empty:
+            // resolve relative src on IMG/SOURCE/VIDEO/AUDIO and href/xlink:href on IMAGE/USE (and srcset entries) via new URL(raw, liveUrl).href
+        // move doc.body.childNodes directly into a DocumentFragment and return it
       }
 
       function getAncestorChain(nodeId) {
@@ -1523,106 +1396,34 @@
         return changed;
       }
 
+      // <~>
+      // Renders the folder-style element tree lazily (skipping DOM builds while collapsed)
+      // and populates treeRowById so caret selection updates toggle .active in O(1).
+      // <~>
       function renderTree() {
-        visibleOrder = [];
-        treeListEl.textContent = "";
+        // if !treeVisible -> set treeNeedsRender = true and return early
+        // set treeNeedsRender = false, visibleOrder = [], treeRowById.clear(), treeListEl.textContent = ""
+        // compute includedIds Set when filterQuery is non-empty (including matching nodes and their ancestors)
+        // walk childrenByParent recursively building .tree-row elements into a DocumentFragment
+            // store treeRowById.set(node.id, row) for O(1) active row toggling
+            // track activeRowEl when selectedId === node.id
+        // append fragment (or .tree-empty notice when filter yields 0 visible rows)
+        // if activeRowEl -> activeRowEl.scrollIntoView({ block: "nearest" })
+      }
 
-        let includedIds = null;
-        if (filterQuery) {
-          includedIds = new Set();
-          for (let i = 0; i < treeNodes.length; i += 1) {
-            const node = treeNodes[i];
-            const labelLower = String(node.label || "").toLowerCase();
-            const lineTag = "l" + (node.line + 1);
-            if (labelLower.indexOf(filterQuery) !== -1 || lineTag.indexOf(filterQuery) !== -1) {
-              includedIds.add(node.id);
-              const visited = new Set();
-              let anc = node.parentId;
-              while (anc !== null && anc !== undefined && !visited.has(anc) && treeById.has(anc)) {
-                visited.add(anc);
-                includedIds.add(anc);
-                anc = treeById.get(anc).parentId;
-              }
-            }
-          }
-        }
-
-        const frag = document.createDocumentFragment();
-        let activeRowEl = null;
-
-        function walk(parentKey, depth) {
-          const children = childrenByParent.get(parentKey);
-          if (!children) {
-            return;
-          }
-          for (let i = 0; i < children.length; i += 1) {
-            const node = children[i];
-            if (includedIds !== null && !includedIds.has(node.id)) {
-              continue;
-            }
-            visibleOrder.push(node.id);
-
-            const isExpanded = Boolean(node.hasChildren && (filterQuery || expandedIds.has(node.id)));
-            const isActive = selectedId === node.id;
-
-            const row = document.createElement("div");
-            row.className = isActive ? "tree-row active" : "tree-row";
-            row.setAttribute("role", "treeitem");
-            row.setAttribute("data-tree-id", String(node.id));
-            row.setAttribute("aria-selected", isActive ? "true" : "false");
-            if (node.hasChildren) {
-              row.setAttribute("aria-expanded", isExpanded ? "true" : "false");
-            }
-            row.style.paddingLeft = (depth * 14 + 6) + "px";
-
-            const chevron = document.createElement("span");
-            chevron.className = node.hasChildren ? "tree-chevron" : "tree-chevron spacer";
-            chevron.textContent = node.hasChildren ? (isExpanded ? "▾" : "▸") : "▸";
-            row.appendChild(chevron);
-
-            const icon = document.createElement("span");
-            icon.className = node.hasChildren ? "tree-icon" : "tree-icon leaf";
-            icon.textContent = node.hasChildren ? (isExpanded ? "📂" : "📁") : "◇";
-            row.appendChild(icon);
-
-            const label = document.createElement("span");
-            label.className = "tree-label";
-            label.textContent = node.label;
-            label.title = node.label + " (L" + (node.line + 1) + ")";
-            row.appendChild(label);
-
-            const lineBadge = document.createElement("span");
-            lineBadge.className = "tree-line";
-            lineBadge.textContent = "L" + (node.line + 1);
-            row.appendChild(lineBadge);
-
-            frag.appendChild(row);
-            if (isActive) {
-              activeRowEl = row;
-            }
-
-            if (isExpanded) {
-              walk(node.id, depth + 1);
-            }
-          }
-        }
-
-        walk(null, 0);
-        treeListEl.appendChild(frag);
-
-        if (visibleOrder.length === 0 && treeNodes.length > 0) {
-          const empty = document.createElement("div");
-          empty.className = "tree-empty";
-          empty.textContent = 'No elements match "' + filterQuery + '"';
-          treeListEl.appendChild(empty);
-        }
-
-        if (activeRowEl) {
-          activeRowEl.scrollIntoView({ block: "nearest" });
-        }
+      // <~>
+      // Updates active tree row styling in O(1) via treeRowById instead of scanning every row.
+      // <~>
+      function updateActiveTreeRowOnly(prevId, nextId) {
+        // if !treeVisible -> return
+        // if prevId !== null and prevId !== nextId and treeRowById.has(prevId)
+            // remove "active" class and set aria-selected="false" on prevRow
+        // if nextId !== null and treeRowById.has(nextId)
+            // add "active" class, set aria-selected="true", and scrollIntoView({ block: "nearest" })
       }
 
       function selectNodeById(nodeId, jumpEditor, scrollPreview) {
+        const prevSelectedId = selectedId;
         const hasNode = nodeId !== null && nodeId !== undefined && treeById.has(nodeId);
         selectedId = hasNode ? nodeId : null;
 
@@ -1652,20 +1453,7 @@
         if (ancestorsExpanded) {
           renderTree();
         } else {
-          let activeRowEl = null;
-          const rows = treeListEl.querySelectorAll(".tree-row");
-          for (let i = 0; i < rows.length; i += 1) {
-            const row = rows[i];
-            const isSelected = selectedId !== null && Number(row.getAttribute("data-tree-id")) === selectedId;
-            row.classList.toggle("active", isSelected);
-            row.setAttribute("aria-selected", isSelected ? "true" : "false");
-            if (isSelected) {
-              activeRowEl = row;
-            }
-          }
-          if (activeRowEl) {
-            activeRowEl.scrollIntoView({ block: "nearest" });
-          }
+          updateActiveTreeRowOnly(prevSelectedId, selectedId);
         }
 
         if (jumpEditor && hasNode) {
@@ -1675,39 +1463,25 @@
         }
       }
 
+      // <~>
+      // Tracks activeEl and keptIsolateEls directly to avoid full Shadow DOM scans when
+      // switching selection or toggling Isolate mode.
+      // <~>
+      function clearActiveAndIsolateAttrs() {
+        // if activeEl -> activeEl.removeAttribute("data-oi-active"); activeEl = null
+        // call clearIsolateDimming()
+      }
+
       function applyActiveSelectionToShadow(nodeId, isolated, scrollPreview) {
-        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
-          el.removeAttribute("data-oi-active");
-        });
-        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
-          el.removeAttribute("data-oi-isolated-dim");
-        });
-
-        activeEl = null;
-        if (nodeId !== null && nodeId !== undefined) {
-          const escapedId = String(nodeId).replace(/["\\]/g, "\\$&");
-          activeEl = shadowRoot.querySelector('[data-oi-id="' + escapedId + '"]');
-        }
-
-        if (activeEl) {
-          activeEl.setAttribute("data-oi-active", "true");
-          if (isolated) {
-            applyIsolateDimming(shadowRoot, activeEl);
-          }
-          if (desktopCameraMode) {
-            if (cameraMode === "fit") {
-              fitCameraToViewport(Boolean(scrollPreview));
-            } else {
-              focusCameraOnElement(activeEl, Boolean(scrollPreview));
-            }
-          } else if (scrollPreview) {
-            activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
-          }
-        } else if (desktopCameraMode) {
-          fitCameraToViewport(false);
-        }
-
-        requestAnimationFrame(updateOverlayGeometry);
+        // call clearActiveAndIsolateAttrs()
+        // resolve nextEl by [data-oi-id="<escaped>"] inside previewBodyEl (or shadowRoot)
+        // if nextEl:
+            // set activeEl = nextEl, nextEl.setAttribute("data-oi-active", "true")
+            // if isolated -> call applyIsolateDimming(nextEl)
+            // if desktopCameraMode -> fitCameraToViewport or focusCameraOnElement
+            // else if scrollPreview -> nextEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" })
+        // else if desktopCameraMode -> fitCameraToViewport(false)
+        // call scheduleOverlayGeometry()
       }
 
       function updateWorkspaceLayout() {
@@ -1737,7 +1511,7 @@
           }
         }
 
-        updateOverlayGeometry();
+        scheduleOverlayGeometry();
       }
 
       function setModeButtons(isolateMode) {
@@ -1748,90 +1522,49 @@
         stageEl.classList.toggle("isolate", isolated);
       }
 
-      function appendDimRect(left, top, width, height) {
-        if (width <= 0 || height <= 0) {
-          return;
-        }
-        const rect = document.createElement("div");
-        rect.className = "oi-dim-rect";
-        rect.style.left = left + "px";
-        rect.style.top = top + "px";
-        rect.style.width = width + "px";
-        rect.style.height = height + "px";
-        dimLayerEl.appendChild(rect);
+      // <~>
+      // Reuses 4 pre-allocated .oi-dim-rect overlay divs and coalesces all scroll, pan,
+      // zoom, and resize geometry recalculations into a single requestAnimationFrame.
+      // <~>
+      function ensureDimRects() {
+        // if dimRects.length === 4 -> return
+        // create 4 <div class="oi-dim-rect"> elements once, append to dimLayerEl, store in dimRects
+      }
+
+      function positionDimRect(idx, left, top, width, height) {
+        // update dimRects[idx] style in place: display "none" if width <= 0 or height <= 0, else display "block" + left/top/width/height px
+      }
+
+      function hideDimRects() {
+        // set display = "none" on each element in dimRects
+      }
+
+      function scheduleOverlayGeometry() {
+        // if overlayRafId !== null -> return (already queued for next frame)
+        // overlayRafId = requestAnimationFrame(() => { overlayRafId = null; updateOverlayGeometry(); })
       }
 
       function updateOverlayGeometry() {
-        dimLayerEl.textContent = "";
-        if (!activeEl || !activeEl.isConnected || !shadowRoot.contains(activeEl)) {
-          sizePillEl.textContent = "";
-          activeBadgeEl.classList.add("hidden");
-          return;
-        }
-
-        const rect = activeEl.getBoundingClientRect();
-        const stageRect = stageEl.getBoundingClientRect();
-        const vpRect = desktopCameraMode ? cameraViewportEl.getBoundingClientRect() : null;
-        const scale =
-          desktopCameraMode && vpRect && vpRect.width > 0 && cameraViewportEl.offsetWidth > 0
-            ? vpRect.width / cameraViewportEl.offsetWidth
-            : 1;
-        sizePillEl.textContent =
-          Math.round(rect.width / scale) + " × " + Math.round(rect.height / scale) + " px";
-
-        const relTop = rect.top - stageRect.top + stageEl.scrollTop;
-        const relLeft = rect.left - stageRect.left + stageEl.scrollLeft;
-
-        const badgeLabel =
-          selectedId !== null && treeById.has(selectedId)
-            ? treeById.get(selectedId).label
-            : activeEl.tagName.toLowerCase();
-        activeBadgeEl.textContent = badgeLabel;
-        activeBadgeEl.style.top = Math.max(stageEl.scrollTop + 4, relTop - 20) + "px";
-        activeBadgeEl.style.left = Math.max(stageEl.scrollLeft + 4, relLeft) + "px";
-        activeBadgeEl.classList.remove("hidden");
-
-        if (currentSnapshot && currentSnapshot.isolateMode) {
-          return;
-        }
-
-        const viewTop = stageEl.scrollTop;
-        const viewLeft = stageEl.scrollLeft;
-        const viewWidth = stageEl.clientWidth;
-        const viewHeight = stageEl.clientHeight;
-        const viewBottom = viewTop + viewHeight;
-        const viewRight = viewLeft + viewWidth;
-
-        const holeTop = Math.max(viewTop, Math.min(viewBottom, relTop));
-        const holeBottom = Math.max(viewTop, Math.min(viewBottom, relTop + rect.height));
-        const holeLeft = Math.max(viewLeft, Math.min(viewRight, relLeft));
-        const holeRight = Math.max(viewLeft, Math.min(viewRight, relLeft + rect.width));
-
-        appendDimRect(viewLeft, viewTop, viewWidth, holeTop - viewTop);
-        appendDimRect(viewLeft, holeBottom, viewWidth, viewBottom - holeBottom);
-        appendDimRect(viewLeft, holeTop, holeLeft - viewLeft, holeBottom - holeTop);
-        appendDimRect(holeRight, holeTop, viewRight - holeRight, holeBottom - holeTop);
+        // call ensureDimRects()
+        // if !activeEl || !activeEl.isConnected || !shadowRoot.contains(activeEl)
+            // hideDimRects(), clear sizePillEl, hide activeBadgeEl, return
+        // measure activeEl, stageEl, cameraViewportEl rects and update sizePillEl + activeBadgeEl
+        // if isolateMode is active -> hideDimRects() and return
+        // compute top/bottom/left/right spotlight hole bounds and update the 4 persistent dimRects via positionDimRect(0..3, ...)
       }
 
-      function applyIsolateDimming(root, targetEl) {
-        const keep = new Set();
-        let cur = targetEl;
-        while (cur && cur.nodeType === 1) {
-          keep.add(cur);
-          if (cur.classList && cur.classList.contains("oi-preview-body")) {
-            break;
-          }
-          cur = cur.parentElement;
-        }
+      // <~>
+      // Marks only the O(depth) ancestor chain above targetEl with data-oi-keep="true" so
+      // static Shadow DOM CSS dims all non-ancestor siblings without touching O(N) nodes.
+      // <~>
+      function clearIsolateDimming() {
+        // iterate keptIsolateEls, removeAttribute("data-oi-keep") on each, and clear keptIsolateEls.length = 0
+      }
 
-        const allAnnotated = liveMode
-          ? root.querySelectorAll(".oi-preview-body *")
-          : root.querySelectorAll("[data-oi-id]");
-        allAnnotated.forEach(function (el) {
-          if (!keep.has(el) && !targetEl.contains(el)) {
-            el.setAttribute("data-oi-isolated-dim", "true");
-          }
-        });
+      function applyIsolateDimming(targetEl) {
+        // call clearIsolateDimming()
+        // walk cur = targetEl.parentElement up to (and stopping at) previewBodyEl
+            // set cur.setAttribute("data-oi-keep", "true") and push cur into keptIsolateEls
       }
 
       function applyHtmlAttrsToHost(attrs) {
@@ -1874,173 +1607,41 @@
         }
       }
 
-      function findElementsBySourceHint(sourceHintPath, activeLine) {
-        if (!sourceHintPath || !(activeLine > 0)) {
-          return [];
-        }
-        const normalizedTarget = String(sourceHintPath).replace(/\\/g, "/").toLowerCase();
-        const targetParts = normalizedTarget.split("/").filter(Boolean);
-        const targetTail2 = targetParts.slice(-2).join("/");
-        const targetBase = targetParts[targetParts.length - 1] || normalizedTarget;
-
-        const candidates = shadowRoot.querySelectorAll("[data-oi-src]");
-        const scored = [];
-        for (let i = 0; i < candidates.length; i += 1) {
-          const el = candidates[i];
-          const rawSrc = (el.getAttribute("data-oi-src") || "").trim();
-          if (!rawSrc) {
-            continue;
-          }
-          let srcPath = rawSrc;
-          let srcLine = 0;
-          const lastColon = rawSrc.lastIndexOf(":");
-          if (lastColon > 0) {
-            const maybeLine = Number(rawSrc.slice(lastColon + 1));
-            if (Number.isFinite(maybeLine) && maybeLine > 0) {
-              srcPath = rawSrc.slice(0, lastColon);
-              srcLine = Math.floor(maybeLine);
-            }
-          }
-          const normalizedSrc = srcPath.replace(/\\/g, "/").toLowerCase();
-          const pathMatches =
-            normalizedSrc === normalizedTarget ||
-            normalizedTarget.endsWith("/" + normalizedSrc) ||
-            normalizedSrc.endsWith("/" + normalizedTarget) ||
-            (targetTail2 && normalizedSrc.endsWith("/" + targetTail2)) ||
-            (targetBase && (normalizedSrc === targetBase || normalizedSrc.endsWith("/" + targetBase)));
-
-          if (!pathMatches) {
-            continue;
-          }
-
-          let tier = 3;
-          let distance = 999999;
-          if (srcLine === activeLine) {
-            tier = 0;
-            distance = 0;
-          } else if (srcLine > 0 && Math.abs(srcLine - activeLine) <= 3) {
-            tier = 1;
-            distance = Math.abs(srcLine - activeLine);
-          } else if (srcLine > 0 && srcLine < activeLine) {
-            tier = 2;
-            distance = activeLine - srcLine;
-          }
-          scored.push({ el: el, tier: tier, distance: distance });
-        }
-
-        if (scored.length === 0) {
-          return [];
-        }
-
-        scored.sort(function (a, b) {
-          if (a.tier !== b.tier) {
-            return a.tier - b.tier;
-          }
-          return a.distance - b.distance;
-        });
-
-        const bestTier = scored[0].tier;
-        const bestDist = scored[0].distance;
-        const bestMatches = scored
-          .filter(function (entry) {
-            return entry.tier === bestTier && entry.distance === bestDist;
-          })
-          .map(function (entry) {
-            return entry.el;
-          });
-
-        const visible = bestMatches.filter(function (el) {
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        });
-        return visible.length > 0 ? visible : bestMatches;
+      // <~>
+      // Builds a basename-keyed index of [data-oi-src] elements once per DOM update so
+      // caret moves match React/Vue/Svelte source hints without scanning the entire Shadow DOM.
+      // <~>
+      function rebuildSourceHintIndex() {
+        // clear sourceHintIndex
+        // if !previewBodyEl -> return
+        // query previewBodyEl.querySelectorAll("[data-oi-src]") once
+        // for each el: parse normalized lowercase path, basename, and optional :line, and push { el, normPath, line } into sourceHintIndex.get(base)
       }
 
+      function findElementsBySourceHint(sourceHintPath, activeLine) {
+        // if !sourceHintPath || !(activeLine > 0) || sourceHintIndex.size === 0 -> return []
+        // normalize sourceHintPath -> targetParts, targetTail2, targetBase
+        // look up bucket = sourceHintIndex.get(targetBase); if missing -> return []
+        // score bucket entries by exact/tail path match and line tier (0: exact, 1: within 3 lines, 2: preceding line, 3: file match)
+        // pick best tier+distance matches; filter up to first 60 entries for visible rect (width > 0 && height > 0), falling back to bestMatches
+      }
+
+      // <~>
+      // Resolves live focus target using cached sourceHintIndex or fallback selectors, caps
+      // visibility rect probes on broad selectors, and tracks activeEl/keptIsolateEls directly.
+      // <~>
       function applyLiveSelectorFocus(selectors, isolated, animateCamera) {
-        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
-          el.removeAttribute("data-oi-active");
-        });
-        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
-          el.removeAttribute("data-oi-isolated-dim");
-        });
-
-        let sameSelector = false;
-        matchedElements = [];
-
-        const hintPath = currentSnapshot && currentSnapshot.sourceHintPath ? currentSnapshot.sourceHintPath : "";
-        const hintFileName = currentSnapshot && currentSnapshot.fileName ? currentSnapshot.fileName : hintPath;
-        const isSourceMappedFile = /\.(jsx|tsx|vue|svelte|js|mjs|cjs|ts)$/i.test(hintFileName);
-        if (isSourceMappedFile && hintPath && currentSnapshot && currentSnapshot.activeLine > 0) {
-          const sourceMatches = findElementsBySourceHint(hintPath, currentSnapshot.activeLine);
-          if (sourceMatches.length > 0) {
-            const srcSelectorKey = "src:" + hintPath + ":" + currentSnapshot.activeLine;
-            sameSelector = srcSelectorKey === lastFocusSelectorKey;
-            if (!sameSelector) {
-              matchedIndex = 0;
-            }
-            lastFocusSelectorKey = srcSelectorKey;
-            matchedElements = sourceMatches;
-          }
-        }
-
-        if (matchedElements.length === 0) {
-          const normalizedSelectors = Array.isArray(selectors)
-            ? selectors
-                .map(function (s) {
-                  return typeof s === "string" ? s.trim() : "";
-                })
-                .filter(Boolean)
-            : [];
-          const selectorKey = normalizedSelectors.join("||");
-          sameSelector = selectorKey === lastFocusSelectorKey;
-          if (!sameSelector) {
-            matchedIndex = 0;
-          }
-          lastFocusSelectorKey = selectorKey;
-
-          for (let i = 0; i < normalizedSelectors.length; i += 1) {
-            const sel = normalizedSelectors[i];
-            let found = [];
-            try {
-              found = Array.from(shadowRoot.querySelectorAll(sel));
-            } catch (_err) {
-              found = [];
-            }
-            if (found.length > 0) {
-              const visible = found.filter(function (el) {
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
-              });
-              matchedElements = visible.length > 0 ? visible : found;
-              break;
-            }
-          }
-        }
-
-        if (matchedElements.length > 0) {
-          matchedIndex = Math.max(0, Math.min(matchedElements.length - 1, matchedIndex));
-        } else {
-          matchedIndex = 0;
-        }
-        updateMatchStepperUi();
-        activeEl = matchedElements.length > 0 ? matchedElements[matchedIndex] : null;
-
-        if (activeEl) {
-          activeEl.setAttribute("data-oi-active", "true");
-          if (isolated) {
-            applyIsolateDimming(shadowRoot, activeEl);
-          }
-          if (cameraMode === "fit") {
-            fitCameraToViewport(animateCamera);
-          } else {
-            const shouldAnimate = Boolean(animateCamera) && !sameSelector;
-            focusCameraOnElement(activeEl, shouldAnimate);
-          }
-        } else if (cameraMode === "fit" || !hasCameraPositioned) {
-          fitCameraToViewport(animateCamera);
-        }
-
-        requestAnimationFrame(updateOverlayGeometry);
+        // call clearActiveAndIsolateAttrs()
+        // try findElementsBySourceHint(hintPath, activeLine) for source-mapped framework files
+        // fallback: iterate normalizedSelectors querying previewBodyEl (or shadowRoot)
+            // filter visibility on at most the first 60 matches (preventing O(N) layout stalls on broad selectors like "div")
+        // clamp matchedIndex, call updateMatchStepperUi(), set activeEl
+        // if activeEl:
+            // compute camera target (focusCameraOnElement / fitCameraToViewport) BEFORE writing attributes when animating to reduce write->read reflows
+            // set activeEl.setAttribute("data-oi-active", "true")
+            // if isolated -> call applyIsolateDimming(activeEl)
+        // else if cameraMode === "fit" || !hasCameraPositioned -> fitCameraToViewport(animateCamera)
+        // call scheduleOverlayGeometry()
       }
 
       function focusCameraOnElement(targetEl, animate) {
@@ -2080,7 +1681,7 @@
           Math.abs(ty - cameraState.y) <= 2 &&
           Math.abs(scale - cameraState.scale) <= 0.01
         ) {
-          requestAnimationFrame(updateOverlayGeometry);
+          scheduleOverlayGeometry();
           return;
         }
         hasCameraPositioned = true;
@@ -2110,7 +1711,7 @@
         cameraViewportEl.classList.toggle("animating", Boolean(animate));
         cameraViewportEl.style.transform =
           "translate(" + snappedX + "px, " + snappedY + "px) scale(" + snappedScale + ")";
-        requestAnimationFrame(updateOverlayGeometry);
+        scheduleOverlayGeometry();
       }
 
       function cycleMatch(delta) {
@@ -2118,24 +1719,19 @@
           return;
         }
         matchedIndex = (matchedIndex + delta + matchedElements.length) % matchedElements.length;
-        shadowRoot.querySelectorAll("[data-oi-active]").forEach(function (el) {
-          el.removeAttribute("data-oi-active");
-        });
-        shadowRoot.querySelectorAll("[data-oi-isolated-dim]").forEach(function (el) {
-          el.removeAttribute("data-oi-isolated-dim");
-        });
+        clearActiveAndIsolateAttrs();
         activeEl = matchedElements[matchedIndex];
         if (activeEl) {
           activeEl.setAttribute("data-oi-active", "true");
           if (currentSnapshot && currentSnapshot.isolateMode) {
-            applyIsolateDimming(shadowRoot, activeEl);
+            applyIsolateDimming(activeEl);
           }
           if (cameraMode === "focus") {
             focusCameraOnElement(activeEl, true);
           }
         }
         updateMatchStepperUi();
-        requestAnimationFrame(updateOverlayGeometry);
+        scheduleOverlayGeometry();
       }
 
       function formatLiveHost(url) {
@@ -2150,244 +1746,77 @@
         }
       }
 
+      // <~>
+      // Creates persistent <style> nodes and .oi-preview-body once inside shadowRoot so HTML
+      // edits, CSS edits, bodyClass updates, and Isolate toggles mutate only their own layer
+      // without wiping the Shadow DOM or re-parsing unchanged CSSOM stylesheets.
+      // <~>
+      function ensureShadowScaffold() {
+        // if shadowInitialized -> return
+        // create and append in order:
+            // shadowBaseStyleEl (".oi-preview-body { display: block; min-height: 100%; position: relative; }")
+            // shadowPageStyleEl (data-oi-page-css="true")
+            // shadowLiveStyleEl (data-oi-live-css="true")
+            // shadowInspectorStyleEl with static highlight + O(depth) isolate rules:
+                // ".oi-preview-body.oi-isolate { background: transparent !important; }"
+                // "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }"
+                // ".oi-preview-body.oi-isolate > :not([data-oi-keep='true']):not([data-oi-active='true']), .oi-preview-body.oi-isolate [data-oi-keep='true'] > :not([data-oi-keep='true']):not([data-oi-active='true']) { opacity: 0.06 !important; }"
+            // previewBodyEl (<div class="oi-preview-body">)
+        // set shadowInitialized = true
+      }
+
       function renderShadowPreview(snapshot, targetId) {
-        const isolated = Boolean(snapshot.isolateMode);
-        const rawHtml = snapshot.annotatedHtml || "";
-        const rawCss = snapshot.inlineCss || "";
-        const bodyClass = snapshot.bodyClass ? String(snapshot.bodyClass).trim() : "";
-        const liveCssOverride = snapshot.liveCssOverride || "";
+        // call ensureShadowScaffold()
+        // read isolated, rawHtml (cachedAnnotatedHtml), rawCss (cachedInlineCss), bodyClass, liveCssOverride (cachedLiveCssOverride), liveUrl
+        // update liveMode, desktopCameraMode, stageEl.live-camera, and staticBannerEl
+        // configure desktopCameraMode viewport size/attrs OR reset camera transform for fragment mode
+        // compute cssViewportKey = desktopCameraMode ? (vw + "x" + vh) : "fragment"
 
-        liveMode = Boolean(snapshot.liveMode);
-        desktopCameraMode = Boolean(snapshot.liveMode || snapshot.fullPage);
-        stageEl.classList.toggle("live-camera", desktopCameraMode);
-        if (!liveMode && snapshot.staticFallbackReason) {
-          staticBannerTextEl.textContent = snapshot.staticFallbackReason;
-          staticBannerEl.classList.remove("hidden");
-        } else {
-          staticBannerTextEl.textContent = "";
-          staticBannerEl.classList.add("hidden");
-        }
+        // update page CSS ONLY if rawCss !== renderedCssKey || cssViewportKey !== renderedCssViewportKey
+            // set shadowPageStyleEl.textContent = getScopedPageCss(rawCss, vwOr0, vhOr0)
+            // update renderedCssKey and renderedCssViewportKey
 
-        const baseResetCss =
-          ".oi-preview-body { display: block; min-height: 100%; position: relative; }";
+        // update live CSS override ONLY if liveCssOverride !== renderedLiveCssOverride || cssViewportKey !== renderedCssViewportKey
+            // set shadowLiveStyleEl.textContent = getScopedLiveCss(liveCssOverride, vwOr0, vhOr0)
+            // update renderedLiveCssOverride
 
-        if (desktopCameraMode) {
-          const vw = snapshot.viewportWidth || 1280;
-          const vh = snapshot.viewportHeight || 800;
-          cameraViewportEl.style.width = vw + "px";
-          cameraViewportEl.style.height = vh + "px";
-          applyHtmlAttrsToHost(snapshot.htmlAttrs || []);
+        // update bodyClass and .oi-isolate class on previewBodyEl in place without touching child DOM
 
-          const needsDomRebuild =
-            rawHtml !== renderedHtmlKey ||
-            rawCss !== renderedCssKey ||
-            isolated !== renderedIsolateKey ||
-            bodyClass !== renderedBodyClassKey ||
-            renderedLiveModeKey !== true;
+        // update body DOM ONLY if rawHtml !== renderedHtmlKey || desktopCameraMode !== renderedLiveModeKey
+            // clear activeEl/keptIsolateEls, call previewBodyEl.replaceChildren(buildSanitizedPreviewFragment(rawHtml, liveMode ? liveUrl : ""))
+            // rebuild sourceHintIndex via rebuildSourceHintIndex() when liveMode is true (else clear sourceHintIndex)
+            // update renderedHtmlKey and renderedLiveModeKey
 
-          if (needsDomRebuild) {
-            const inspectorCss = [
-              isolated ? ".oi-preview-body { background: transparent !important; }" : "",
-              "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }",
-              isolated ? "[data-oi-isolated-dim='true'] { opacity: 0.06 !important; }" : ""
-            ].join("\n");
-
-            const scopedCss = scopeCssForShadow(rawCss, vw, vh);
-            const scopedOverride = scopeCssForShadow(liveCssOverride, vw, vh);
-            const safeHtml = sanitizePreviewHtml(rawHtml);
-            const bodyClassAttr = bodyClass
-              ? "oi-preview-body " + bodyClass.replace(/"/g, "&quot;")
-              : "oi-preview-body";
-
-            // Base reset precedes scopedCss so page body flex layouts win.
-            shadowRoot.innerHTML =
-              "<style>" + baseResetCss + "</style>" +
-              "<style>" + scopedCss + "</style>" +
-              '<style data-oi-live-css="true">' + scopedOverride + "</style>" +
-              "<style>" + inspectorCss + "</style>" +
-              '<div class="' + bodyClassAttr + '">' + safeHtml + "</div>";
-
-            renderedHtmlKey = rawHtml;
-            renderedCssKey = rawCss;
-            renderedIsolateKey = isolated;
-            renderedBodyClassKey = bodyClass;
-            renderedLiveModeKey = true;
-            renderedLiveCssOverride = liveCssOverride;
-          } else if (liveCssOverride !== renderedLiveCssOverride) {
-            const liveStyleEl = shadowRoot.querySelector('style[data-oi-live-css="true"]');
-            if (liveStyleEl) {
-              liveStyleEl.textContent = scopeCssForShadow(liveCssOverride, vw, vh);
-            }
-            renderedLiveCssOverride = liveCssOverride;
-          }
-
-          if (liveMode) {
-            applyLiveSelectorFocus(snapshot.focusSelectors || [], isolated, true);
-            return;
-          }
-
-          matchedElements = [];
-          matchedIndex = 0;
-          matchStepperEl.classList.add("hidden");
-          applyActiveSelectionToShadow(targetId, isolated, targetId !== null && targetId !== undefined);
-          return;
-        }
-
-        cameraViewportEl.style.width = "";
-        cameraViewportEl.style.height = "";
-        cameraViewportEl.style.transform = "";
-        cameraViewportEl.classList.remove("animating");
-        cameraState = { x: 0, y: 0, scale: 1 };
-        applyHtmlAttrsToHost([]);
-        matchedElements = [];
-        matchedIndex = 0;
-        matchStepperEl.classList.add("hidden");
-        renderedBodyClassKey = null;
-        renderedLiveCssOverride = "";
-
-        const prevScrollTop = stageEl.scrollTop;
-        const prevScrollLeft = stageEl.scrollLeft;
-
-        if (
-          rawHtml !== renderedHtmlKey ||
-          rawCss !== renderedCssKey ||
-          isolated !== renderedIsolateKey ||
-          renderedLiveModeKey !== false
-        ) {
-          const inspectorCss = [
-            isolated ? ".oi-preview-body { background: transparent !important; }" : "",
-            "[data-oi-active='true'] { outline: 2px solid #38bdf8 !important; outline-offset: -1px; background-color: rgba(56, 189, 248, 0.14); }",
-            isolated ? "[data-oi-isolated-dim='true'] { opacity: 0.06 !important; }" : ""
-          ].join("\n");
-
-          const scopedCss = scopeCssForShadow(rawCss);
-          const safeHtml = sanitizePreviewHtml(rawHtml);
-
-          // Base reset precedes scopedCss so page body flex layouts win.
-          shadowRoot.innerHTML =
-            "<style>" + baseResetCss + "</style>" +
-            "<style>" + scopedCss + "</style>" +
-            "<style>" + inspectorCss + "</style>" +
-            '<div class="oi-preview-body">' + safeHtml + "</div>";
-
-          renderedHtmlKey = rawHtml;
-          renderedCssKey = rawCss;
-          renderedIsolateKey = isolated;
-          renderedLiveModeKey = false;
-        }
-
-        applyActiveSelectionToShadow(targetId, isolated, targetId !== null && targetId !== undefined);
-        if (!activeEl) {
-          stageEl.scrollTop = prevScrollTop;
-          stageEl.scrollLeft = prevScrollLeft;
-        }
+        // focus active element: liveMode -> applyLiveSelectorFocus; static -> applyActiveSelectionToShadow (preserving scroll when no activeEl in fragment mode)
       }
 
       function clearPreviewAndOverlays() {
-        shadowRoot.innerHTML = "";
-        renderedHtmlKey = null;
-        renderedCssKey = null;
-        renderedIsolateKey = null;
-        renderedBodyClassKey = null;
-        renderedLiveModeKey = null;
-        renderedLiveCssOverride = "";
-        matchedElements = [];
-        matchedIndex = 0;
-        matchStepperEl.classList.add("hidden");
-        activeEl = null;
-        selectedId = null;
-        dimLayerEl.textContent = "";
-        activeBadgeEl.classList.add("hidden");
-        breadcrumbsEl.textContent = "";
-        sizePillEl.textContent = "";
-        treeNodes = [];
-        treeById = new Map();
-        childrenByParent = new Map();
-        visibleOrder = [];
-        treeListEl.textContent = "";
-        treeCountEl.textContent = "";
-        treeFileRowEl.textContent = "";
+        // if previewBodyEl -> previewBodyEl.textContent = ""; clear shadowPageStyleEl and shadowLiveStyleEl textContent
+        // reset cachedAnnotatedHtml, cachedInlineCss, cachedLiveCssOverride, rendered keys, sourceHintIndex, keptIsolateEls, activeEl, selectedId
+        // hideDimRects(), hide activeBadgeEl, clear breadcrumbs, sizePill, treeNodes/treeById/treeRowById/childrenByParent/visibleOrder/treeListEl
       }
 
+      // <~>
+      // Merges incoming full or delta snapshots into cached HTML/CSS/tree buffers, clears the
+      // inFlight watchdog, and skips full tree rebuilds on cursor-only deltas.
+      // <~>
       function handleSnapshot(raw) {
-        inFlight = false;
-        if (pendingRefresh) {
-          pendingRefresh = false;
-          setTimeout(requestRefreshNow, 0);
-        }
+        // clear inFlightWatchdog, set inFlight = false; if pendingRefresh -> schedule requestRefreshNow(pendingRefreshForce) on next tick
+        // parse JSON snapshot; return on invalid input
+        // merge delta fields:
+            // if snapshot.isDelta: keep cachedAnnotatedHtml/cachedInlineCss/cachedLiveCssOverride when field is undefined; overwrite when defined
+            // else: replace cachedAnnotatedHtml, cachedInlineCss, cachedLiveCssOverride from snapshot
+        // update currentSnapshot, setModeButtons, updateHostStatusUi
+        // handle !snapshot.supported or empty cachedAnnotatedHtml (show emptyStateEl, clearPreviewAndOverlays)
+        // hide emptyStateEl and btnEmptyConnect
 
-        let snapshot = null;
-        try {
-          snapshot = typeof raw === "string" ? JSON.parse(raw) : raw;
-        } catch (_err) {
-          return;
-        }
-        if (!snapshot || typeof snapshot !== "object") {
-          return;
-        }
-
-        currentSnapshot = snapshot;
-        setModeButtons(Boolean(snapshot.isolateMode));
-        if (snapshot.hostStatus) {
-          pendingHostAction = false;
-          updateHostStatusUi(snapshot.hostStatus);
-        }
-
-        if (!snapshot.supported) {
-          emptyStateEl.classList.remove("hidden");
-          clearPreviewAndOverlays();
-          staticBannerEl.classList.add("hidden");
-          emptyCardEl.textContent = "Open an HTML, JSX, JS, or CSS file and move the caret onto an element.";
-          btnEmptyConnect.classList.add("hidden");
-          return;
-        }
-
-        if (!snapshot.annotatedHtml || !String(snapshot.annotatedHtml).trim()) {
-          emptyStateEl.classList.remove("hidden");
-          clearPreviewAndOverlays();
-          staticBannerEl.classList.add("hidden");
-          emptyCardEl.textContent =
-            snapshot.staticFallbackReason ||
-            ("No previewable DOM elements found in " + (snapshot.fileName || "this file") + ".");
-          btnEmptyConnect.classList.remove("hidden");
-          return;
-        }
-
-        emptyStateEl.classList.add("hidden");
-        btnEmptyConnect.classList.add("hidden");
-
-        indexTreeFromSnapshot(snapshot);
-
-        let resolvedId = null;
-        if (
-          pendingTreeSelect &&
-          Date.now() < pendingTreeSelect.expiresAt &&
-          treeById.has(pendingTreeSelect.id)
-        ) {
-          resolvedId = pendingTreeSelect.id;
-        } else {
-          pendingTreeSelect = null;
-          if (snapshot.activeId !== null && snapshot.activeId !== undefined) {
-            resolvedId = snapshot.activeId;
-          } else {
-            const roots = childrenByParent.get(null);
-            resolvedId = roots && roots.length > 0 ? roots[0].id : null;
-          }
-        }
-
-        selectedId = resolvedId;
-        if (selectedId !== null) {
-          expandAncestorsOf(selectedId);
-        }
-        renderTree();
-
-        const chain = getAncestorChain(selectedId);
-        if (chain.labels.length > 0) {
-          renderBreadcrumbs(chain.labels, chain.ids);
-        } else {
-          renderBreadcrumbs(snapshot.breadcrumb || [], []);
-        }
-        renderShadowPreview(snapshot, selectedId);
+        // tree update: ONLY call indexTreeFromSnapshot(snapshot) + renderTree() when Array.isArray(snapshot.tree)
+        // resolve nextSelectedId (respecting pendingTreeSelect or snapshot.activeId or first root)
+        // if tree was NOT rebuilt:
+            // check expandAncestorsOf(nextSelectedId); if expanded -> renderTree(), else updateActiveTreeRowOnly(prevSelectedId, nextSelectedId)
+        // else:
+            // expandAncestorsOf(nextSelectedId) and renderTree()
+        // renderBreadcrumbs and renderShadowPreview(snapshot, selectedId)
       }
 
       shadowRoot.addEventListener("click", function (ev) {
@@ -2405,8 +1834,6 @@
         const rawId = target.getAttribute("data-oi-id");
         const parsedId = rawId !== null ? Number(rawId) : NaN;
         if (Number.isFinite(parsedId) && treeById.has(parsedId)) {
-          expandAncestorsOf(parsedId);
-          renderTree();
           selectNodeById(parsedId, true, false);
           return;
         }
@@ -2543,6 +1970,9 @@
         treePaneEl.classList.toggle("collapsed", !treeVisible);
         splitterEl.classList.toggle("hidden", !treeVisible);
         btnTree.classList.toggle("active", treeVisible);
+        if (treeVisible && treeNeedsRender) {
+          renderTree();
+        }
         updateWorkspaceLayout();
       });
 
@@ -2593,13 +2023,13 @@
       splitterEl.addEventListener("pointercancel", endSplitterDrag);
 
       btnRefresh.addEventListener("click", function () {
-        requestRefreshNow();
+        requestRefreshNow(true);
       });
 
       autoToggle.addEventListener("change", function () {
         autoEnabled = Boolean(autoToggle.checked);
         if (autoEnabled) {
-          requestRefreshNow();
+          requestRefreshNow(false);
         }
       });
 
@@ -2638,7 +2068,7 @@
       cameraViewportEl.addEventListener("transitionend", function (ev) {
         if (ev.propertyName === "transform") {
           cameraViewportEl.classList.remove("animating");
-          updateOverlayGeometry();
+          scheduleOverlayGeometry();
         }
       });
 
@@ -2726,7 +2156,7 @@
       stageEl.addEventListener("pointerup", endCameraPan);
       stageEl.addEventListener("pointercancel", endCameraPan);
 
-      stageEl.addEventListener("scroll", updateOverlayGeometry, { passive: true });
+      stageEl.addEventListener("scroll", scheduleOverlayGeometry, { passive: true });
       if (typeof ResizeObserver === "function") {
         const ro = new ResizeObserver(function () {
           updateWorkspaceLayout();
@@ -2977,6 +2407,11 @@
 
       function persistHostForm() {
         const form = readHostFormValues();
+        const formKey = form.appUrl + "|" + form.mode + "|" + (form.cdpAttachPort || "");
+        if (formKey === lastPersistedFormKey) {
+          return;
+        }
+        lastPersistedFormKey = formKey;
         postToHost({
           type: "save-host-settings",
           appUrl: form.appUrl,
