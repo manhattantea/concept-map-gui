@@ -15,18 +15,41 @@ DEFAULT_TIMEOUT_SECONDS = 5.0
 
 
 def _is_pid_alive(pid: int) -> bool:
-    # <~>
-    # Checks whether the bridge process recorded in oi-div-inspector-session.json is still
-    # alive so stale discovery files fail fast with a clear message instead of a raw WinError 10061.
-    # <~>
-    # if pid <= 0 -> return False
-    # if os.name is "nt"
-        # open process handle via kernel32.OpenProcess(SYNCHRONIZE 0x00100000, False, pid)
-        # if handle is null -> return False
-        # check kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT (0x00000102) inside try/finally CloseHandle
-    # else (POSIX)
-        # call os.kill(pid, 0); return False on ProcessLookupError, True on success or PermissionError
-    return True
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.argtypes = [
+                ctypes.c_uint32,
+                ctypes.c_int,
+                ctypes.c_uint32,
+            ]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
+
+            # SYNCHRONIZE (0x00100000) lets WaitForSingleObject(0) probe liveness without full access.
+            handle = kernel32.OpenProcess(0x00100000, False, pid)
+            if not handle:
+                return False
+            try:
+                return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
 
 
 def load_session(port_override: int, token_override: str) -> tuple[int, str, dict]:
@@ -43,9 +66,17 @@ def load_session(port_override: int, token_override: str) -> tuple[int, str, dic
         raise RuntimeError(f"Failed to read session discovery file: {exc}") from exc
     if not isinstance(data, dict):
         raise RuntimeError("Session discovery file is malformed.")
-    # <~> Guards against stale discovery files left behind after an abrupt bridge crash or kill. <~>
-    # if port_override == 0 and data.get("pid") is a positive int and not _is_pid_alive(pid)
-        # raise RuntimeError stating bridge session PID is no longer running (stale discovery_path)
+    raw_pid = data.get("pid")
+    if (
+        port_override == 0
+        and isinstance(raw_pid, int)
+        and not isinstance(raw_pid, bool)
+        and raw_pid > 0
+        and not _is_pid_alive(raw_pid)
+    ):
+        raise RuntimeError(
+            f"Bridge session PID {raw_pid} is no longer running (stale {discovery_path})."
+        )
     port = port_override if port_override > 0 else int(data.get("controlPort") or 0)
     token = token_override or str(data.get("token") or "")
     if port <= 0 or not token:
@@ -62,9 +93,7 @@ def request_bridge(
     timeout_s: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> tuple[int, dict | str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout_s)
-    # <~> Requests Connection: close so one-shot CLI calls do not hold bridge handler threads open. <~>
-    # build headers with X-OI-Token: token and Connection: close
-    headers = {"X-OI-Token": token}
+    headers = {"X-OI-Token": token, "Connection": "close"}
     payload: bytes | None = None
     if body is not None:
         payload = json.dumps(body, separators=(",", ":")).encode("utf-8")

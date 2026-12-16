@@ -1240,7 +1240,8 @@ class ConnectorState:
         with self.lock:
             self.ws_clients.append((sock, client_lock))
             self.last_activity = time.monotonic()
-            # record bridge event "ws_connected" with current wsClientCount
+            ws_count = len(self.ws_clients)
+        self.record_bridge_event("ws_connected", {"wsClientCount": ws_count})
         return client_lock
 
     def unregister_ws_client(self, sock: socket.socket) -> None:
@@ -1248,7 +1249,8 @@ class ConnectorState:
             self.ws_clients = [
                 entry for entry in self.ws_clients if entry[0] is not sock
             ]
-            # record bridge event "ws_disconnected" with remaining wsClientCount
+            ws_count = len(self.ws_clients)
+        self.record_bridge_event("ws_disconnected", {"wsClientCount": ws_count})
 
     def send_ws_frame(
         self, sock: socket.socket, client_lock: threading.Lock, frame: bytes
@@ -1296,11 +1298,11 @@ class ConnectorState:
         framework = str(data.get("framework") or "")
         has_hmr = bool(data.get("hasHmr", False))
         url = str(data.get("url") or "")
-        # <~>
-        # Ignores transient about:blank snapshots during initial headless boot so empty
-        # placeholder pages never overwrite state.app_url or bump seq before navigation lands.
-        # <~>
-        # if url is "about:blank" (case-insensitive) and self.app_url is a loopback HTTP URL -> return early
+        if url.strip().lower() == "about:blank":
+            with self.lock:
+                current_app_url = self.app_url
+            if _is_loopback_http_url(current_app_url):
+                return
 
         body_class = str(data.get("bodyClass") or "")
         html_attrs = data.get("htmlAttrs") if isinstance(data.get("htmlAttrs"), list) else []
@@ -1356,21 +1358,33 @@ class ConnectorState:
             self.last_error = None
             self.last_activity = time.monotonic()
 
+            snap_seq = self.seq
+            snap_dom_seq = self.dom_seq
+            snap_css_seq = self.css_seq
+            snap_url = self.app_url
             wakeup = json.dumps(
                 {
                     "type": "snapshot",
-                    "seq": self.seq,
-                    "domSeq": self.dom_seq,
-                    "cssSeq": self.css_seq,
+                    "seq": snap_seq,
+                    "domSeq": snap_dom_seq,
+                    "cssSeq": snap_css_seq,
                     "framework": self.framework,
                     "hasHmr": self.has_hmr,
-                    "url": self.app_url,
+                    "url": snap_url,
                 },
                 separators=(",", ":"),
             )
 
         self._broadcast_text(wakeup)
-        # record bridge event "snapshot_updated" with seq, domSeq, cssSeq, and url
+        self.record_bridge_event(
+            "snapshot_updated",
+            {
+                "seq": snap_seq,
+                "domSeq": snap_dom_seq,
+                "cssSeq": snap_css_seq,
+                "url": snap_url,
+            },
+        )
 
     def get_full_snapshot_bytes(self) -> bytes | None:
         with self.lock:
@@ -1625,7 +1639,9 @@ class CdpClient:
         with self.state.lock:
             self.state.connected = False
             self.state.last_error = "Browser CDP session closed"
-        # record bridge event "cdp_disconnected" with reason "Browser CDP session closed"
+        self.state.record_bridge_event(
+            "cdp_disconnected", {"reason": "Browser CDP session closed"}
+        )
         self.state.broadcast_status("disconnected", "Browser CDP session closed")
 
     def close(self) -> None:
@@ -1688,14 +1704,45 @@ def find_browser_binary() -> str | None:
 def _query_cdp_page_ws_url(
     port: int, app_url: str, timeout_s: float
 ) -> tuple[str | None, str]:
-    # <~>
-    # Queries CDP /json/list and returns both the chosen page WebSocket URL and its
-    # current target URL so BrowserSession.start knows whether explicit Page.navigate is needed.
-    # <~>
-    # perform GET /json/list on 127.0.0.1:port with timeout_s; on error return (None, "")
-    # parse JSON target list; prefer a "page" target whose url starts with app_url (case-insensitive, trailing slash stripped)
-    # return (matched_ws_url, matched_target_url) or fallback (first_page_ws_url, first_page_url), else (None, "")
-    return (None, "")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout_s)
+    try:
+        conn.request("GET", "/json/list")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return (None, "")
+        body = resp.read()
+    except (OSError, http.client.HTTPException):
+        return (None, "")
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    try:
+        targets = json.loads(body.decode("utf-8", errors="replace"))
+    except ValueError:
+        return (None, "")
+    if not isinstance(targets, list):
+        return (None, "")
+
+    normalized_prefix = app_url.rstrip("/").lower()
+    fallback_ws: str | None = None
+    fallback_url = ""
+    for target in targets:
+        if not isinstance(target, dict) or target.get("type") != "page":
+            continue
+        ws_url = target.get("webSocketDebuggerUrl")
+        if not isinstance(ws_url, str) or not ws_url:
+            continue
+        raw_target_url = str(target.get("url") or "")
+        if fallback_ws is None:
+            fallback_ws = ws_url
+            fallback_url = raw_target_url
+        normalized_target = raw_target_url.rstrip("/").lower()
+        if normalized_prefix and normalized_target.startswith(normalized_prefix):
+            return (ws_url, raw_target_url)
+    return (fallback_ws, fallback_url)
 
 
 def _attach_win32_kill_job(proc: subprocess.Popen) -> int | None:
@@ -1862,12 +1909,7 @@ class BrowserSession:
             "--no-pings",
             f"--window-size={DEFAULT_VIEWPORT_WIDTH},{DEFAULT_VIEWPORT_HEIGHT}",
             f"--user-data-dir={profile_dir}",
-            # <~>
-            # Launches headless browser on about:blank instead of self.app_url so CDP opens
-            # immediately without blocking on a busy local server, and telemetry domains
-            # (Runtime/Network) are armed before Page.navigate loads the target app.
-            # <~>
-            # pass "about:blank" as initial startup URL instead of self.app_url
+            # Boot on about:blank so CDP telemetry and observer hooks arm before Page.navigate.
             "about:blank",
         ]
         self.proc = subprocess.Popen(
@@ -1882,7 +1924,9 @@ class BrowserSession:
         ws_url: str | None = None
         target_url = ""
         if self.cdp_attach_port > 0:
-            # unpack (ws_url, target_url) from _query_cdp_page_ws_url(self.cdp_attach_port, self.app_url, 2.0)
+            ws_url, target_url = _query_cdp_page_ws_url(
+                self.cdp_attach_port, self.app_url, 2.0
+            )
             if not ws_url:
                 raise RuntimeError(
                     f"No Chromium/Edge page target found on CDP port {self.cdp_attach_port}."
@@ -1905,17 +1949,12 @@ class BrowserSession:
 
             self._spawn_headless(browser_bin, port, self.profile_dir)
             retried_ephemeral = False
-            # <~>
-            # Extends CDP startup readiness window to 12.0s (with 0.5s per-poll HTTP timeout)
-            # so busy disk/profile I/O or ephemeral-profile fallback completes cleanly before
-            # Rust's 15s handshake timeout fires.
-            # <~>
-            # set deadline = time.monotonic() + 12.0 and sleep_s = 0.025
-            deadline = time.monotonic() + 6.0
+            # Keep below Rust's 15s handshake budget so busy I/O or ephemeral fallback completes.
+            deadline = time.monotonic() + 12.0
             sleep_s = 0.025
 
             while time.monotonic() < deadline:
-                # unpack (ws_url, target_url) from _query_cdp_page_ws_url(port, self.app_url, 0.5)
+                ws_url, target_url = _query_cdp_page_ws_url(port, self.app_url, 0.5)
                 if ws_url:
                     break
                 if self.proc is not None and self.proc.poll() is not None:
@@ -1951,13 +1990,20 @@ class BrowserSession:
 
         self.cdp = CdpClient(ws_url, self.state)
         self.cdp.connect()
-        # <~>
-        # Records the CDP connection in bridge_events and navigates managed headless tabs
-        # from about:blank to self.app_url after Runtime/Network/observer hooks are armed.
-        # <~>
-        # call self.state.record_bridge_event("cdp_connected", {"appUrl": self.app_url, "attached": self.cdp_attach_port > 0, "targetUrl": target_url})
-        # if managed headless mode (self.cdp_attach_port == 0) and target_url does not start with self.app_url (case-insensitive, trailing slash stripped)
-            # call self.cdp.navigate(self.app_url) so page load runs with telemetry and observer already armed
+        self.state.record_bridge_event(
+            "cdp_connected",
+            {
+                "appUrl": self.app_url,
+                "attached": self.cdp_attach_port > 0,
+                "targetUrl": target_url,
+            },
+        )
+        normalized_app = self.app_url.rstrip("/").lower()
+        normalized_target = target_url.rstrip("/").lower()
+        if self.cdp_attach_port == 0 and (
+            not normalized_app or not normalized_target.startswith(normalized_app)
+        ):
+            self.cdp.navigate(self.app_url)
 
     def stop(self) -> None:
         if self.cdp is not None:
@@ -2001,18 +2047,20 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
         return bool(provided) and secrets.compare_digest(provided, self.state.token)
 
     def _wants_close(self) -> bool:
-        # <~> Checks whether the client requested Connection: close so one-shot CLI calls release handler threads immediately. <~>
-        # inspect Connection header (case-insensitive) and return True if "close" is present
-        return False
+        conn_header = self.headers.get("Connection", "")
+        return any(tok.strip().lower() == "close" for tok in conn_header.split(","))
 
     def _send_json(
         self, status: int, body: bytes, extra_headers: list[tuple[str, str]] | None = None
     ) -> None:
+        wants_close = self._wants_close()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        # if self._wants_close() -> send Connection: close and set self.close_connection = True, else send Connection: keep-alive
+        self.send_header("Connection", "close" if wants_close else "keep-alive")
+        if wants_close:
+            self.close_connection = True
         if extra_headers:
             for k, v in extra_headers:
                 self.send_header(k, v)
@@ -2023,12 +2071,15 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
     def _send_text(
         self, status: int, text: str, extra_headers: list[tuple[str, str]] | None = None
     ) -> None:
+        wants_close = self._wants_close()
         body = text.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        # if self._wants_close() -> send Connection: close and set self.close_connection = True, else send Connection: keep-alive
+        self.send_header("Connection", "close" if wants_close else "keep-alive")
+        if wants_close:
+            self.close_connection = True
         if extra_headers:
             for k, v in extra_headers:
                 self.send_header(k, v)
@@ -2190,14 +2241,17 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
                 has_hmr = self.state.has_hmr
             cdp = self.session.cdp
             if cdp is not None and not has_hmr:
-                if file_path.lower().endswith(".css"):
+                css_only = file_path.lower().endswith(".css")
+                if css_only:
                     name_json = json.dumps(basename)
                     cdp.evaluate_js(
                         f"window.__oiHotReloadCss && window.__oiHotReloadCss({name_json});"
                     )
                 else:
                     cdp.reload_page()
-                # record bridge event "reload" with filePath and cssOnly flag
+                self.state.record_bridge_event(
+                    "reload", {"filePath": file_path, "cssOnly": css_only}
+                )
             self._send_empty(204)
             return
 
@@ -2218,7 +2272,7 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
             cdp = self.session.cdp
             if cdp is not None:
                 cdp.navigate(target_url)
-            # record bridge event "navigate" with url target_url
+            self.state.record_bridge_event("navigate", {"url": target_url})
             self._send_empty(204)
             return
 
