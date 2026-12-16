@@ -559,14 +559,10 @@ impl Views for DivInspectorPlugin {
                         }
                     }
                     WebViewMessage::PollLive => {
-                        // <~>
-                        // Drains pending bridge WebSocket wakeups on a lightweight 150ms WebView tick
-                        // so live DOM/CSS updates arrive automatically even when OpenIDEA does not fire
-                        // Event::WebSocketReady into the WASM plugin.
-                        // <~>
-                        // call self.poll_connector_child() to detect abrupt bridge exit
-                        // if self.drain_connector_websocket() returns true (new domSeq or cssSeq arrived)
-                            // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
+                        self.poll_connector_child();
+                        if self.drain_connector_websocket() {
+                            self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None);
+                        }
                     }
                 }
             }
@@ -1316,12 +1312,12 @@ impl DivInspectorPlugin {
             script_args.push("--cdp-port".to_string());
             script_args.push(cdp_port.to_string());
         }
-        // <~>
-        // Passes the workspace root to host_connector.py so the bridge can watch project
-        // files at 30ms instead of waiting ~600ms for OpenIDEA's debounced FileSaved event.
-        // <~>
-        // if project.as_ref().and_then(|p| p.root().ok()) yields a non-empty root path
-            // push "--watch-dir" and root path onto script_args
+        if let Some(root) = project.as_ref().and_then(|p| p.root().ok())
+            && !root.is_empty()
+        {
+            script_args.push("--watch-dir".to_string());
+            script_args.push(root);
+        }
 
         let candidates: &[(&str, &[&str])] = &[
             ("python", &["-u"]),

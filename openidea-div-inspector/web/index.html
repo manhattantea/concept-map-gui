@@ -3092,15 +3092,21 @@
       }
 
       function syncLivePollTimer(status) {
-        // <~>
-        // Runs a 150ms poll-live tick while Live Host is connected so src/lib.rs drains
-        // bridge WebSocket wakeups automatically without waiting for manual Refresh clicks.
-        // <~>
-        // determine active = Boolean(status && status.controlPort && (status.state === "live" || status.state === "connecting"))
-        // if active and livePollTimer is null:
-            // start setInterval every 150ms: if not document.hidden and not inFlight -> postToHost({ type: "poll-live" })
-        // else if not active and livePollTimer is not null:
-            // clearInterval(livePollTimer) and set livePollTimer = null
+        const active = Boolean(
+          status &&
+            status.controlPort &&
+            (status.state === "live" || status.state === "connecting")
+        );
+        if (active && livePollTimer === null) {
+          livePollTimer = setInterval(function () {
+            if (!document.hidden && !inFlight) {
+              postToHost({ type: "poll-live" });
+            }
+          }, 150);
+        } else if (!active && livePollTimer !== null) {
+          clearInterval(livePollTimer);
+          livePollTimer = null;
+        }
       }
 
       function updateHostStatusUi(status) {
@@ -3108,7 +3114,7 @@
           return;
         }
         lastHostStatus = status;
-        // call syncLivePollTimer(status)
+        syncLivePollTimer(status);
         btnHostDetect.textContent = "Detect";
         btnHostDetect.disabled = false;
 

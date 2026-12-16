@@ -509,16 +509,14 @@ UNIVERSAL_OBSERVER_JS = r"""
   }
 
   function scheduleCapture(delayMs) {
-    // <~> Tightens capture debounce from 50ms/180ms to 20ms/80ms to cut reloadToSiteMs in half. <~>
-    // default wait to 20ms (was 50ms) and maxWaitTimer cap to 80ms (was 180ms)
-    var wait = typeof delayMs === "number" ? delayMs : 50;
+    var wait = typeof delayMs === "number" ? delayMs : 20;
     if (captureTimer !== null) {
       clearTimeout(captureTimer);
     }
     captureTimer = setTimeout(flushCapture, wait);
     // Bound trailing debounce so continuous animations/streaming cannot starve capture.
     if (maxWaitTimer === null) {
-      maxWaitTimer = setTimeout(flushCapture, 180);
+      maxWaitTimer = setTimeout(flushCapture, 80);
     }
   }
 
@@ -2267,15 +2265,20 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
         if path == "/reload":
             file_path = str(body_data.get("filePath") or "")
             basename = os.path.basename(file_path.replace("\\", "/"))
-            # <~>
-            # Deduplicates delayed IDE FileSaved reloads when the bridge's own 30ms workspace
-            # watcher already reloaded the same file within the last 1.5 seconds.
-            # <~>
-            # normalize file_path (forward slashes, lowercase on Windows)
-            # under self.state.lock, check if normalized path equals self.state.last_reload_path and (time.monotonic() - self.state.last_reload_monotonic) < 1.5
-                # if duplicate -> send 204 empty and return early without double-reloading
-            # otherwise update self.state.last_reload_path and self.state.last_reload_monotonic
+            norm_path = file_path.replace("\\", "/")
+            if os.name == "nt":
+                norm_path = norm_path.lower()
+            now_mono = time.monotonic()
             with self.state.lock:
+                if (
+                    norm_path
+                    and norm_path == self.state.last_reload_path
+                    and (now_mono - self.state.last_reload_monotonic) < 1.5
+                ):
+                    self._send_empty(204)
+                    return
+                self.state.last_reload_path = norm_path
+                self.state.last_reload_monotonic = now_mono
                 has_hmr = self.state.has_hmr
             cdp = self.session.cdp
             if cdp is not None and not has_hmr:
@@ -2703,7 +2706,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--framework", default="unknown", help="Workspace-detected framework hint")
     parser.add_argument("--watch-dir", default="", help="Optional workspace root to watch for fast non-HMR reloads")
-    return parser
+    return parser.parse_args()
 
 
 def start_workspace_watcher(
@@ -2712,27 +2715,85 @@ def start_workspace_watcher(
     session: BrowserSession,
     stop_event: threading.Event,
 ) -> None:
-    # <~>
-    # Polls web source files under watch_dir every 30ms in a daemon thread so non-HMR apps
-    # reload immediately on disk save instead of waiting ~600ms for IDE FileSaved events.
-    # <~>
-    # if watch_dir is empty or not an existing directory -> return early
-    # define watched extensions (.html, .htm, .css, .js, .mjs, .jsx, .ts, .tsx, .vue, .svelte) and skip dirs (.git, node_modules, target, dist, __pycache__, .venv, .design-index)
-    # helper _scan() walks watch_dir skipping ignored dirs and returns {full_path: (st_mtime_ns, st_size)} capped at 2000 files
-    # in daemon thread _watch():
-        # take initial baseline prev = _scan()
-        # loop while not stop_event.wait(0.03):
-            # read state.has_hmr and session.cdp; if has_hmr or cdp is None -> continue
-            # scan curr = _scan() and collect any path where prev.get(path) is not None and prev[path] != curr[path]
-            # update prev = curr
-            # if changed paths found:
-                # pick first changed path; normalize path and record state.last_reload_path + state.last_reload_monotonic under state.lock
-                # if all changed paths end with ".css":
-                    # call cdp.evaluate_js with window.__oiHotReloadCss(basename)
-                # else:
-                    # call cdp.reload_page()
-                # call state.record_bridge_event("reload", {"filePath": changed_path, "cssOnly": css_only, "source": "fs-watch"})
-    return.parse_args()
+    if not watch_dir or not os.path.isdir(watch_dir):
+        return
+
+    watched_exts = (
+        ".html",
+        ".htm",
+        ".css",
+        ".js",
+        ".mjs",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".vue",
+        ".svelte",
+    )
+    skip_dirs = {
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        "__pycache__",
+        ".venv",
+        ".design-index",
+    }
+
+    def _scan() -> dict[str, tuple[int, int]]:
+        snapshot: dict[str, tuple[int, int]] = {}
+        for root, dirs, files in os.walk(watch_dir):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            for name in files:
+                if not name.lower().endswith(watched_exts):
+                    continue
+                full_path = os.path.join(root, name)
+                try:
+                    st = os.stat(full_path)
+                except OSError:
+                    continue
+                snapshot[full_path] = (st.st_mtime_ns, st.st_size)
+                if len(snapshot) >= 2000:
+                    return snapshot
+        return snapshot
+
+    def _watch() -> None:
+        prev = _scan()
+        while not stop_event.wait(0.03):
+            with state.lock:
+                has_hmr = state.has_hmr
+            cdp = session.cdp
+            if has_hmr or cdp is None:
+                continue
+            curr = _scan()
+            changed = [
+                path for path, sig in curr.items() if path in prev and prev[path] != sig
+            ]
+            prev = curr
+            if not changed:
+                continue
+            changed_path = changed[0]
+            norm_path = changed_path.replace("\\", "/")
+            if os.name == "nt":
+                norm_path = norm_path.lower()
+            with state.lock:
+                state.last_reload_path = norm_path
+                state.last_reload_monotonic = time.monotonic()
+            css_only = all(p.lower().endswith(".css") for p in changed)
+            if css_only:
+                basename = os.path.basename(changed_path.replace("\\", "/"))
+                name_json = json.dumps(basename)
+                cdp.evaluate_js(
+                    f"window.__oiHotReloadCss && window.__oiHotReloadCss({name_json});"
+                )
+            else:
+                cdp.reload_page()
+            state.record_bridge_event(
+                "reload",
+                {"filePath": changed_path, "cssOnly": css_only, "source": "fs-watch"},
+            )
+
+    threading.Thread(target=_watch, daemon=True).start()
 
 
 def start_lifecycle_watchdog(
@@ -2818,7 +2879,8 @@ def main() -> int:
     install_shutdown_signals(server)
     watchdog_stop = threading.Event()
     start_lifecycle_watchdog(server, state, os.getppid(), watchdog_stop)
-    # if args.watch_dir is set -> call start_workspace_watcher(args.watch_dir, state, session, watchdog_stop)
+    if args.watch_dir:
+        start_workspace_watcher(args.watch_dir, state, session, watchdog_stop)
     try:
         server.serve_forever()
     finally:
