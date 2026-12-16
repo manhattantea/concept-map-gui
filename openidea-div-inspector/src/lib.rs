@@ -1189,7 +1189,7 @@ impl DivInspectorPlugin {
             "next" | "react" => &[3000, 3001, 5173, 8080, 8000, 4173, 4321, 4200],
             "astro" => &[4321, 5173, 3000, 8080, 8000],
             "angular" => &[4200, 5173, 3000, 8080, 8000],
-            _ => &[5173, 3000, 8080, 8000, 4173, 4321, 4200, 5500],
+            _ => &[5173, 3000, 8080, 8000, 8765, 4173, 4321, 4200, 5500],
         };
 
         let mut candidate_ports: Vec<u16> = Vec::with_capacity(framework_ports.len() + 1);
@@ -1206,7 +1206,12 @@ impl DivInspectorPlugin {
             let url = format!("http://127.0.0.1:{port}/");
             let mut req = HttpRequest::get(&url);
             req.method = "HEAD".to_string();
-            req.timeout_ms = Some(120);
+            // <~>
+            // Gives the user's saved port extra probe budget so a busy local dev server
+            // (such as Python http.server on 8765 under disk/file I/O) does not false-timeout.
+            // <~>
+            // if port equals saved_port -> set req.timeout_ms to 400ms
+            // else -> set req.timeout_ms to 250ms
             match host::fetch(&req) {
                 Ok(resp) if resp.status < 500 || resp.status == 405 => {
                     self.host_settings.app_url = format!("http://127.0.0.1:{port}");
@@ -1271,7 +1276,8 @@ impl DivInspectorPlugin {
             if let Some(ref token) = self.connector_token {
                 req = req.header("X-OI-Token", token);
             }
-            req.timeout_ms = Some(200);
+            // <~> Raises warm-reuse navigate timeout so busy I/O does not trigger an unnecessary cold browser restart. <~>
+            // set req.timeout_ms to 800ms (was 200ms)
             if let Ok(resp) = host::fetch(&req)
                 && (200..300).contains(&resp.status)
             {
@@ -1342,6 +1348,13 @@ impl DivInspectorPlugin {
             let mut exited_code: Option<i32> = None;
             let mut wait_err: Option<String> = None;
 
+            // <~>
+            // Extends handshake budget to 15 seconds (above host_connector.py's 12s CDP deadline)
+            // so cold Chromium starts or busy disk I/O never get killed mid-boot, and stops
+            // trying fallback Python binaries once a real interpreter already launched.
+            // <~>
+            // wait up to 15000ms total (40ms for first 15 iterations, then 100ms) for handshake JSON
+            // track spawned_python = true once host::start succeeds so timeouts do not retry python3/py
             while elapsed_ms < 6000 {
                 let wait_ms: u32 = if iteration < 15 { 40 } else { 100 };
                 iteration += 1;
@@ -1435,8 +1448,8 @@ impl DivInspectorPlugin {
                 ));
                 return;
             }
-            last_err = wait_err
-                .unwrap_or_else(|| "Timed out waiting for live host connector handshake.".to_string());
+            // set last_err to wait_err or "Timed out waiting for live host connector handshake (15s)."
+            // break candidate loop immediately since Python itself started successfully (avoids burning 2x15s on python3/py)
         }
 
         if permission_denied {
@@ -1565,7 +1578,9 @@ impl DivInspectorPlugin {
             if !wakeup.error.trim().is_empty() {
                 self.host_error = Some(wakeup.error);
             }
-            if wakeup.dom_seq > self.live_dom_seq || wakeup.seq > max_seq {
+            if wakeup.dom_seq > self.live_dom_seq
+                || (wakeup.dom_seq == 0 && wakeup.css_seq == 0 && wakeup.seq > max_seq)
+            {
                 newer_dom = true;
             }
             if wakeup.css_seq > self.live_css_seq {
@@ -1622,7 +1637,8 @@ impl DivInspectorPlugin {
         if let Some(ref token) = self.connector_token {
             req = req.header("X-OI-Token", token);
         }
-        req.timeout_ms = Some(500);
+        // <~> Raises snapshot HTTP timeout so large DOM/CSS payloads survive busy I/O spikes. <~>
+        // set req.timeout_ms to 1500ms (was 500ms)
 
         match host::fetch(&req) {
             Ok(resp) if resp.status == 200 => {
@@ -1670,7 +1686,8 @@ impl DivInspectorPlugin {
         if let Some(ref token) = self.connector_token {
             req = req.header("X-OI-Token", token);
         }
-        req.timeout_ms = Some(500);
+        // <~> Matches snapshot timeout so large stylesheets survive busy I/O spikes. <~>
+        // set req.timeout_ms to 1500ms (was 500ms)
 
         match host::fetch(&req) {
             Ok(resp) if resp.status == 200 => {
@@ -1709,7 +1726,8 @@ impl DivInspectorPlugin {
         if let Some(ref token) = self.connector_token {
             req = req.header("X-OI-Token", token);
         }
-        req.timeout_ms = Some(150);
+        // <~> Raises file-saved reload notification timeout from 150ms to 400ms for busy loopback I/O. <~>
+        // set req.timeout_ms to 400ms (was 150ms)
         let _ = host::fetch(&req);
     }
 
@@ -2023,7 +2041,8 @@ fn push_live_cursor(control_port: u16, token: Option<&str>, payload_json: &str) 
     if let Some(tok) = token {
         req = req.header("X-OI-Token", tok);
     }
-    req.timeout_ms = Some(150);
+    // <~> Raises cursor sync timeout from 150ms to 400ms to reduce drops under busy loopback I/O. <~>
+    // set req.timeout_ms to 400ms (was 150ms)
     // Ignore errors so an offline host never blocks caret movement.
     let _ = host::fetch(&req);
 }

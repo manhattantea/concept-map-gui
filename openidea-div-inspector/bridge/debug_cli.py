@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 
 import argparse
+import ctypes
 import http.client
 import json
+import os
 import sys
 import tempfile
 import urllib.parse
@@ -10,6 +12,21 @@ from pathlib import Path
 
 SESSION_DISCOVERY_FILENAME = "oi-div-inspector-session.json"
 DEFAULT_TIMEOUT_SECONDS = 5.0
+
+
+def _is_pid_alive(pid: int) -> bool:
+    # <~>
+    # Checks whether the bridge process recorded in oi-div-inspector-session.json is still
+    # alive so stale discovery files fail fast with a clear message instead of a raw WinError 10061.
+    # <~>
+    # if pid <= 0 -> return False
+    # if os.name is "nt"
+        # open process handle via kernel32.OpenProcess(SYNCHRONIZE 0x00100000, False, pid)
+        # if handle is null -> return False
+        # check kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT (0x00000102) inside try/finally CloseHandle
+    # else (POSIX)
+        # call os.kill(pid, 0); return False on ProcessLookupError, True on success or PermissionError
+    return True
 
 
 def load_session(port_override: int, token_override: str) -> tuple[int, str, dict]:
@@ -26,6 +43,9 @@ def load_session(port_override: int, token_override: str) -> tuple[int, str, dic
         raise RuntimeError(f"Failed to read session discovery file: {exc}") from exc
     if not isinstance(data, dict):
         raise RuntimeError("Session discovery file is malformed.")
+    # <~> Guards against stale discovery files left behind after an abrupt bridge crash or kill. <~>
+    # if port_override == 0 and data.get("pid") is a positive int and not _is_pid_alive(pid)
+        # raise RuntimeError stating bridge session PID is no longer running (stale discovery_path)
     port = port_override if port_override > 0 else int(data.get("controlPort") or 0)
     token = token_override or str(data.get("token") or "")
     if port <= 0 or not token:
@@ -42,6 +62,8 @@ def request_bridge(
     timeout_s: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> tuple[int, dict | str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout_s)
+    # <~> Requests Connection: close so one-shot CLI calls do not hold bridge handler threads open. <~>
+    # build headers with X-OI-Token: token and Connection: close
     headers = {"X-OI-Token": token}
     payload: bytes | None = None
     if body is not None:
