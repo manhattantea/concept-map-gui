@@ -4,11 +4,13 @@ import argparse
 import base64
 import collections
 import ctypes
+import datetime
 import hashlib
 import http.client
 import http.server
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -948,89 +950,274 @@ class ConnectorState:
         self.last_activity = time.monotonic()
         self.lock = threading.Lock()
         self.ws_clients: list[tuple[socket.socket, threading.Lock]] = []
-        # <~>
-        # In-memory telemetry ring buffers and monotonic event counter for AI debug queries.
-        # Populated by CdpClient events and ConnectorState lifecycle methods, then read by
-        # ControlHandler GET /debug without growing unbounded in memory.
-        # <~>
-        # store server start monotonic timestamp and wall-clock ISO start time for uptime reporting
-        # initialize monotonic telemetry event counter starting at 0
-        # allocate bounded deque console_logs with maxlen DEBUG_CONSOLE_MAX
-        # allocate bounded deque exceptions with maxlen DEBUG_EXCEPTIONS_MAX
-        # allocate bounded deque network_issues with maxlen DEBUG_NETWORK_MAX
-        # allocate bounded deque bridge_events with maxlen DEBUG_BRIDGE_EVENTS_MAX
-        # allocate dict network_requests_by_id (bounded to 500 entries) to correlate request URL/method with loadingFailed or 4xx/5xx responses
+        self.started_monotonic = time.monotonic()
+        self.started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self._event_id = 0
+        self.console_logs: collections.deque[dict] = collections.deque(
+            maxlen=DEBUG_CONSOLE_MAX
+        )
+        self.exceptions: collections.deque[dict] = collections.deque(
+            maxlen=DEBUG_EXCEPTIONS_MAX
+        )
+        self.network_issues: collections.deque[dict] = collections.deque(
+            maxlen=DEBUG_NETWORK_MAX
+        )
+        self.bridge_events: collections.deque[dict] = collections.deque(
+            maxlen=DEBUG_BRIDGE_EVENTS_MAX
+        )
+        self.network_requests_by_id: dict[str, dict] = {}
 
     def record_bridge_event(self, kind: str, detail: dict | None = None) -> None:
-        # <~>
-        # Appends a timestamped internal connector event (snapshot, WS, CDP, navigation)
-        # into bridge_events under state.lock so GET /debug can trace pipeline failures.
-        # <~>
-        # acquire state.lock
-        # increment telemetry event counter and capture current wall-clock timestamp
-        # append dict with id, ts, kind, and detail (default empty dict) to bridge_events
-        pass
+        ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self.lock:
+            self._event_id += 1
+            self.bridge_events.append(
+                {
+                    "id": self._event_id,
+                    "ts": ts,
+                    "kind": kind,
+                    "detail": detail if isinstance(detail, dict) else {},
+                }
+            )
 
     def record_console_event(self, params: dict) -> None:
-        # <~>
-        # Normalizes a CDP Runtime.consoleAPICalled event into console_logs with
-        # readable argument previews and source file:line:col stack frames.
-        # <~>
-        # extract level from params.type (default "log") and args list from params.args
-        # format each arg using value, unserializableValue, or description (truncate combined text at 1000 chars)
-        # extract up to 5 top callFrames from params.stackTrace.callFrames as list of {url, line, col, fn}
-        # acquire state.lock, increment telemetry event counter, and append entry to console_logs
-        pass
+        level = str(params.get("type") or "log")
+        raw_args = params.get("args")
+        parts: list[str] = []
+        if isinstance(raw_args, list):
+            for arg in raw_args:
+                if not isinstance(arg, dict):
+                    parts.append(str(arg))
+                    continue
+                if "value" in arg:
+                    val = arg["value"]
+                    if isinstance(val, str):
+                        parts.append(val)
+                    else:
+                        try:
+                            parts.append(json.dumps(val, separators=(",", ":")))
+                        except (TypeError, ValueError):
+                            parts.append(str(val))
+                elif "unserializableValue" in arg:
+                    parts.append(str(arg["unserializableValue"]))
+                elif "description" in arg:
+                    parts.append(str(arg["description"]))
+                else:
+                    parts.append(str(arg.get("type") or "unknown"))
+        text = " ".join(parts)
+        if len(text) > 1000:
+            text = text[:1000] + "..."
+
+        frames: list[dict] = []
+        stack = params.get("stackTrace")
+        if isinstance(stack, dict) and isinstance(stack.get("callFrames"), list):
+            for frame in stack["callFrames"][:5]:
+                if not isinstance(frame, dict):
+                    continue
+                frames.append(
+                    {
+                        "url": str(frame.get("url") or ""),
+                        "line": int(frame.get("lineNumber", 0)) + 1,
+                        "col": int(frame.get("columnNumber", 0)) + 1,
+                        "fn": str(frame.get("functionName") or ""),
+                    }
+                )
+
+        ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self.lock:
+            self._event_id += 1
+            self.console_logs.append(
+                {
+                    "id": self._event_id,
+                    "ts": ts,
+                    "level": level,
+                    "text": text,
+                    "frames": frames,
+                }
+            )
 
     def record_exception_event(self, params: dict) -> None:
-        # <~>
-        # Normalizes a CDP Runtime.exceptionThrown event into exceptions with message,
-        # source location, and stack frames for source-code cross-referencing.
-        # <~>
-        # read exceptionDetails dict from params
-        # extract text message from exceptionDetails.exception.description or exceptionDetails.text
-        # extract url, lineNumber, columnNumber, and up to 8 callFrames from exceptionDetails.stackTrace
-        # acquire state.lock, increment telemetry event counter, and append entry to exceptions
-        pass
+        details = params.get("exceptionDetails")
+        if not isinstance(details, dict):
+            return
+        exc_obj = details.get("exception")
+        message = ""
+        if isinstance(exc_obj, dict) and exc_obj.get("description"):
+            message = str(exc_obj["description"])
+        else:
+            message = str(details.get("text") or "Uncaught exception")
+        if len(message) > 2000:
+            message = message[:2000] + "..."
+
+        frames: list[dict] = []
+        stack = details.get("stackTrace")
+        if isinstance(stack, dict) and isinstance(stack.get("callFrames"), list):
+            for frame in stack["callFrames"][:8]:
+                if not isinstance(frame, dict):
+                    continue
+                frames.append(
+                    {
+                        "url": str(frame.get("url") or ""),
+                        "line": int(frame.get("lineNumber", 0)) + 1,
+                        "col": int(frame.get("columnNumber", 0)) + 1,
+                        "fn": str(frame.get("functionName") or ""),
+                    }
+                )
+
+        ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self.lock:
+            self._event_id += 1
+            self.exceptions.append(
+                {
+                    "id": self._event_id,
+                    "ts": ts,
+                    "message": message,
+                    "url": str(details.get("url") or ""),
+                    "line": int(details.get("lineNumber", 0)) + 1,
+                    "col": int(details.get("columnNumber", 0)) + 1,
+                    "frames": frames,
+                }
+            )
 
     def record_network_request(self, params: dict) -> None:
-        # <~>
-        # Caches outgoing request metadata by requestId so later loadingFailed or
-        # 4xx/5xx responseReceived events include the URL, HTTP method, and initiator stack.
-        # <~>
-        # extract requestId, request.url, request.method, and initiator top frame (url, line)
-        # if requestId is empty -> return early
-        # acquire state.lock
-        # if network_requests_by_id holds 500 or more entries, evict oldest key
-        # store {url, method, initiator} under requestId
-        pass
+        request_id = str(params.get("requestId") or "")
+        if not request_id:
+            return
+        req = params.get("request") if isinstance(params.get("request"), dict) else {}
+        url = str(req.get("url") or "")
+        method = str(req.get("method") or "GET")
+
+        initiator_info: dict | None = None
+        initiator = params.get("initiator")
+        if isinstance(initiator, dict):
+            stack = initiator.get("stack")
+            if isinstance(stack, dict) and isinstance(stack.get("callFrames"), list):
+                for frame in stack["callFrames"]:
+                    if isinstance(frame, dict) and frame.get("url"):
+                        initiator_info = {
+                            "url": str(frame.get("url") or ""),
+                            "line": int(frame.get("lineNumber", 0)) + 1,
+                        }
+                        break
+            elif initiator.get("url"):
+                initiator_info = {
+                    "url": str(initiator.get("url") or ""),
+                    "line": int(initiator.get("lineNumber", 0)) + 1,
+                }
+
+        with self.lock:
+            if len(self.network_requests_by_id) >= 500:
+                oldest_key = next(iter(self.network_requests_by_id))
+                self.network_requests_by_id.pop(oldest_key, None)
+            self.network_requests_by_id[request_id] = {
+                "url": url,
+                "method": method,
+                "initiator": initiator_info,
+            }
 
     def record_network_issue(self, kind: str, params: dict) -> None:
-        # <~>
-        # Records failed network loads and HTTP 4xx/5xx responses into network_issues
-        # so AI tooling can spot broken assets, API errors, or CORS failures agnostically.
-        # <~>
-        # extract requestId from params and look up cached request metadata under state.lock
-        # if kind is "response"
-            # extract response.status, response.statusText, and response.url
-            # if status is less than 400 -> return early without recording
-        # else (kind is "failed")
-            # extract errorText, canceled flag, and blockedReason from params
-        # acquire state.lock, increment telemetry event counter, and append normalized issue dict to network_issues
-        pass
+        request_id = str(params.get("requestId") or "")
+        with self.lock:
+            cached = self.network_requests_by_id.get(request_id)
+
+        if kind == "response":
+            resp = (
+                params.get("response")
+                if isinstance(params.get("response"), dict)
+                else {}
+            )
+            status = int(resp.get("status") or 0)
+            if status < 400:
+                return
+            entry_body = {
+                "kind": "http_error",
+                "requestId": request_id,
+                "url": str(resp.get("url") or (cached["url"] if cached else "")),
+                "method": cached["method"] if cached else "",
+                "status": status,
+                "statusText": str(resp.get("statusText") or ""),
+                "initiator": cached["initiator"] if cached else None,
+            }
+        else:
+            entry_body = {
+                "kind": "failed",
+                "requestId": request_id,
+                "url": cached["url"] if cached else "",
+                "method": cached["method"] if cached else "",
+                "errorText": str(params.get("errorText") or ""),
+                "canceled": bool(params.get("canceled", False)),
+                "blockedReason": str(params.get("blockedReason") or ""),
+                "initiator": cached["initiator"] if cached else None,
+            }
+
+        ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self.lock:
+            self._event_id += 1
+            entry_body["id"] = self._event_id
+            entry_body["ts"] = ts
+            self.network_issues.append(entry_body)
 
     def get_debug_payload(self, since_id: int = 0, limit: int = 100) -> dict:
-        # <~>
-        # Builds a compact, website-agnostic JSON telemetry snapshot for GET /debug,
-        # filtering ring buffers by since_id and summarizing source-mapped files in the DOM.
-        # <~>
-        # clamp limit to 1..=200
-        # acquire state.lock and copy health fields (appUrl, framework, hasHmr, connected, seq, domSeq, cssSeq, cdpPort, attached, wsClientCount, uptimeSeconds, lastError)
-        # filter console_logs, exceptions, network_issues, and bridge_events to entries with id > since_id, taking the most recent limit items of each
-        # extract latest_dom_bytes size and latest_css_bytes size for payload telemetry
-        # collect distinct data-oi-src file paths from latest_snapshot_dict.bodyHtml (if present) using a regex scan capped at 200 unique paths
-        # return dict containing health, latestEventId, payloadBytes, console, exceptions, networkIssues, bridgeEvents, and sourceFiles
-        return {}
+        clamped_limit = max(1, min(200, int(limit)))
+        with self.lock:
+            health = {
+                "appUrl": self.app_url,
+                "framework": self.framework,
+                "hasHmr": self.has_hmr,
+                "connected": self.connected,
+                "seq": self.seq,
+                "domSeq": self.dom_seq,
+                "cssSeq": self.css_seq,
+                "cdpPort": self.cdp_port,
+                "attached": self.attached,
+                "wsClientCount": len(self.ws_clients),
+                "uptimeSeconds": round(time.monotonic() - self.started_monotonic, 2),
+                "startedAt": self.started_at,
+                "lastError": self.last_error,
+            }
+            latest_event_id = self._event_id
+            console = [e for e in self.console_logs if e["id"] > since_id][
+                -clamped_limit:
+            ]
+            exceptions = [e for e in self.exceptions if e["id"] > since_id][
+                -clamped_limit:
+            ]
+            network_issues = [e for e in self.network_issues if e["id"] > since_id][
+                -clamped_limit:
+            ]
+            bridge_events = [e for e in self.bridge_events if e["id"] > since_id][
+                -clamped_limit:
+            ]
+            dom_bytes = len(self.latest_dom_bytes) if self.latest_dom_bytes else 0
+            css_bytes = len(self.latest_css_bytes)
+            body_html = (
+                str(self.latest_snapshot_dict.get("bodyHtml") or "")
+                if isinstance(self.latest_snapshot_dict, dict)
+                else ""
+            )
+
+        source_files: list[str] = []
+        if body_html:
+            seen: set[str] = set()
+            for match in re.finditer(r'data-oi-src="([^"]+)"', body_html):
+                raw_src = match.group(1)
+                file_only = re.sub(r":\d+$", "", raw_src)
+                if file_only and file_only not in seen:
+                    seen.add(file_only)
+                    source_files.append(file_only)
+                    if len(source_files) >= 200:
+                        break
+
+        return {
+            "health": health,
+            "latestEventId": latest_event_id,
+            "payloadBytes": {"dom": dom_bytes, "css": css_bytes},
+            "console": console,
+            "exceptions": exceptions,
+            "networkIssues": network_issues,
+            "bridgeEvents": bridge_events,
+            "sourceFiles": source_files,
+        }
 
     def touch_activity(self) -> None:
         with self.lock:
@@ -1290,18 +1477,34 @@ class CdpClient:
         params: dict | None = None,
         timeout_s: float = DEBUG_CDP_RPC_TIMEOUT_SECONDS,
     ) -> dict | None:
-        # <~>
-        # Sends a CDP command and blocks until _read_loop delivers its matching response id
-        # or timeout_s expires. Used by /debug/nodes and /debug/eval for on-demand live inspection.
-        # <~>
-        # create a threading.Event and empty response container dict
-        # acquire _pending_rpc_lock and allocate/send command via send_command (registering pending entry before socket send or under lock so fast replies are never missed)
-        # if command id is 0 (socket closed) -> return None
-        # wait on the event for timeout_s seconds
-        # remove cmd_id from _pending_rpc under _pending_rpc_lock
-        # if event was not set before timeout -> return {"error": {"message": "CDP command timed out"}}
-        # return the populated response dict (contains "result" or "error")
-        return None
+        evt = threading.Event()
+        resp: dict = {}
+        with self.send_lock:
+            if self.sock is None:
+                return None
+            cmd_id = self.next_id
+            self.next_id += 1
+            # Register waiter before sending so fast replies on _read_loop are never missed.
+            with self._pending_rpc_lock:
+                self._pending_rpc[cmd_id] = (evt, resp)
+            body = json.dumps(
+                {"id": cmd_id, "method": method, "params": params or {}},
+                separators=(",", ":"),
+            ).encode("utf-8")
+            frame = Rfc6455Frame.encode_frame(body, opcode=0x1, mask=True)
+            try:
+                self.sock.sendall(frame)
+            except OSError:
+                with self._pending_rpc_lock:
+                    self._pending_rpc.pop(cmd_id, None)
+                return None
+
+        signaled = evt.wait(timeout_s)
+        with self._pending_rpc_lock:
+            self._pending_rpc.pop(cmd_id, None)
+        if not signaled:
+            return {"error": {"message": "CDP command timed out"}}
+        return resp
 
     def evaluate_js(self, expression: str) -> None:
         self.send_command(
@@ -1346,15 +1549,14 @@ class CdpClient:
                 continue
 
             msg_id = msg.get("id")
-            # <~>
-            # Resolves any synchronous call_command waiter matching msg_id before falling
-            # through to the existing _init_check_ids and CDP event handlers.
-            # <~>
-            # if msg_id is an int
-                # look up and pop msg_id from _pending_rpc under _pending_rpc_lock
-                # if a waiter entry was found
-                    # copy msg into waiter's response container and set its threading.Event
-                    # continue read loop
+            if isinstance(msg_id, int):
+                with self._pending_rpc_lock:
+                    waiter = self._pending_rpc.pop(msg_id, None)
+                if waiter is not None:
+                    evt, resp = waiter
+                    resp.update(msg)
+                    evt.set()
+                    continue
 
             if isinstance(msg_id, int) and msg_id in self._init_check_ids:
                 self._init_check_ids.discard(msg_id)
@@ -1388,15 +1590,16 @@ class CdpClient:
                 )
                 if cmd_id > 0:
                     self._init_check_ids.add(cmd_id)
-            # <~>
-            # Routes CDP console, exception, and network events into ConnectorState ring buffers
-            # so GET /debug captures runtime failures while the target app runs.
-            # <~>
-            # if method is "Runtime.consoleAPICalled" -> call self.state.record_console_event(params)
-            # if method is "Runtime.exceptionThrown" -> call self.state.record_exception_event(params)
-            # if method is "Network.requestWillBeSent" -> call self.state.record_network_request(params)
-            # if method is "Network.responseReceived" -> call self.state.record_network_issue("response", params)
-            # if method is "Network.loadingFailed" -> call self.state.record_network_issue("failed", params)
+            elif method == "Runtime.consoleAPICalled":
+                self.state.record_console_event(params)
+            elif method == "Runtime.exceptionThrown":
+                self.state.record_exception_event(params)
+            elif method == "Network.requestWillBeSent":
+                self.state.record_network_request(params)
+            elif method == "Network.responseReceived":
+                self.state.record_network_issue("response", params)
+            elif method == "Network.loadingFailed":
+                self.state.record_network_issue("failed", params)
 
         with self.state.lock:
             self.state.connected = False
@@ -1893,18 +2096,23 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
             self._handle_ws_upgrade()
             return
 
-        # <~>
-        # Exposes website-agnostic AI debug endpoints on the authenticated loopback control server:
-        # GET /debug returns in-memory telemetry ring buffers and source-file index;
-        # GET /debug/nodes queries live DOM nodes with layout rects, computed styles, and source hints.
-        # <~>
-        # if path is "/debug"
-            # parse optional integer query params since (default 0) and limit (default 100)
-            # call self.state.get_debug_payload(since_id, limit) and send 200 JSON response
-            # return
+        if path == "/debug":
+            try:
+                since_id = int(query.get("since", ["0"])[0])
+            except ValueError:
+                since_id = 0
+            try:
+                limit = int(query.get("limit", ["100"])[0])
+            except ValueError:
+                limit = 100
+            payload = self.state.get_debug_payload(since_id=since_id, limit=limit)
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self._send_json(200, body)
+            return
 
-        # if path is "/debug/nodes"
-            # call self._handle_debug_nodes(query) and return
+        if path == "/debug/nodes":
+            self._handle_debug_nodes(query)
+            return
 
         self._send_text(404, "Not found")
 
@@ -1996,54 +2204,273 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
 
-        # <~>
-        # Exposes POST /debug/eval so an AI agent can run ad-hoc diagnostic JS expressions
-        # against the live page and receive JSON-serialized values or exception details.
-        # <~>
-        # if path is "/debug/eval"
-            # call self._handle_debug_eval(body_data) and return
+        if path == "/debug/eval":
+            self._handle_debug_eval(body_data)
+            return
 
         self._send_text(404, "Not found")
 
     def _handle_debug_nodes(self, query: dict[str, list[str]]) -> None:
-        # <~>
-        # Queries the live Chromium DOM via CdpClient.call_command("Runtime.evaluate") using
-        # website-agnostic filters (CSS selector, source-file substring, or text substring)
-        # and returns node geometry, computed styles, attributes, and source-code cross-references.
-        # <~>
-        # check self.session.cdp is active; if not -> send 503 JSON error "Browser CDP session not connected"
-        # parse query params: selector (default ""), src (default ""), text (default ""), limit (clamped 1..=DEBUG_NODES_MAX_LIMIT, default DEBUG_NODES_DEFAULT_LIMIT)
-        # build an IIFE JS expression that accepts {selector, src, text, limit} as JSON literals:
-            # if selector is non-empty -> query document.querySelectorAll(selector) inside try/catch (return syntax error on invalid selector)
-            # else -> query document.querySelectorAll("[data-oi-src], body *")
-            # iterate candidates until matched count reaches limit:
-                # resolve sourceHint from element.getAttribute("data-oi-src") or fallback to React fiber _debugSource/_debugStack if present
-                # if src filter is set and sourceHint does not contain src (case-insensitive) -> skip
-                # if text filter is set and element innerText/textContent does not contain text (case-insensitive) -> skip
-                # compute bounding rect (x, y, width, height) and visible flag (width > 0 && height > 0 && visibility !== "hidden" && display !== "none")
-                # read compact computedStyles subset (display, position, opacity, visibility, zIndex, overflow, pointerEvents, color, backgroundColor, fontSize)
-                # collect up to 12 non-empty attributes (truncating each value to 160 chars) and build a concise unique CSS selector path
-                # append node object {tag, id, classes, selector, textPreview, rect, visible, computedStyles, attributes, sourceHint, childCount}
-            # return {totalMatched, truncated, url, title, viewport, nodes}
-        # invoke cdp.call_command("Runtime.evaluate", {expression, returnByValue: True, awaitPromise: False, silent: True})
-        # if CDP call timed out or returned exceptionDetails -> send 502 JSON error with details
-        # serialize result value to UTF-8 JSON and send 200 response
-        pass
+        cdp = self.session.cdp
+        if cdp is None:
+            body = json.dumps(
+                {"ok": False, "error": "Browser CDP session not connected"},
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self._send_json(503, body)
+            return
+
+        selector = (query.get("selector", [""])[0] or "").strip()
+        src_filter = (query.get("src", [""])[0] or "").strip()
+        text_filter = (query.get("text", [""])[0] or "").strip()
+        try:
+            raw_limit = int(query.get("limit", [str(DEBUG_NODES_DEFAULT_LIMIT)])[0])
+        except ValueError:
+            raw_limit = DEBUG_NODES_DEFAULT_LIMIT
+        limit = max(1, min(DEBUG_NODES_MAX_LIMIT, raw_limit))
+
+        opts_json = json.dumps(
+            {
+                "selector": selector,
+                "src": src_filter,
+                "text": text_filter,
+                "limit": limit,
+            },
+            separators=(",", ":"),
+        )
+        expression = (
+            "(function(opts) {"
+            "var candidates;"
+            "if (opts.selector) {"
+            "  try { candidates = document.querySelectorAll(opts.selector); }"
+            "  catch (err) { return { error: 'Invalid CSS selector: ' + String(err && err.message || err) }; }"
+            "} else {"
+            "  candidates = document.querySelectorAll('[data-oi-src], body *');"
+            "}"
+            "var srcNeedle = opts.src ? opts.src.toLowerCase() : '';"
+            "var textNeedle = opts.text ? opts.text.toLowerCase() : '';"
+            "var nodes = [];"
+            "var totalMatched = 0;"
+            "function getSourceHint(el) {"
+            "  var attr = el.getAttribute && el.getAttribute('data-oi-src');"
+            "  if (attr) return attr;"
+            "  try {"
+            "    var keys = Object.keys(el);"
+            "    for (var k = 0; k < keys.length; k += 1) {"
+            "      if (keys[k].indexOf('__reactFiber$') === 0 || keys[k].indexOf('__reactInternalInstance$') === 0) {"
+            "        var fiber = el[keys[k]];"
+            "        for (var hops = 0; fiber && hops < 8; hops += 1) {"
+            "          if (fiber._debugSource && fiber._debugSource.fileName) {"
+            "            var fn = String(fiber._debugSource.fileName).replace(/\\\\/g, '/');"
+            "            var ln = fiber._debugSource.lineNumber;"
+            "            return typeof ln === 'number' && ln > 0 ? fn + ':' + ln : fn;"
+            "          }"
+            "          if (fiber._debugStack && typeof fiber._debugStack.stack === 'string') {"
+            "            var lines = fiber._debugStack.stack.split('\\n');"
+            "            for (var s = 0; s < lines.length; s += 1) {"
+            "              if (!lines[s] || lines[s].indexOf('node_modules') !== -1) continue;"
+            "              var m = lines[s].match(/(?:\\(|at\\s+|@)([^\\s()@]+?):(\\d+)(?::\\d+)?\\)?\\s*$/);"
+            "              if (m && m[1]) {"
+            "                var p = m[1].split('?')[0].split('#')[0].replace(/^https?:\\/\\/[^/]+/i, '').replace(/^\\/@fs\\//, '');"
+            "                if (p && p.indexOf('node_modules') === -1) return p + ':' + m[2];"
+            "              }"
+            "            }"
+            "          }"
+            "          fiber = fiber.return;"
+            "        }"
+            "        break;"
+            "      }"
+            "    }"
+            "  } catch (_e) {}"
+            "  return null;"
+            "}"
+            "function buildSelector(el) {"
+            "  var parts = [];"
+            "  var cur = el;"
+            "  for (var depth = 0; cur && cur.nodeType === 1 && depth < 5; depth += 1) {"
+            "    var seg = cur.tagName.toLowerCase();"
+            "    if (cur.id) { seg += '#' + cur.id; parts.unshift(seg); break; }"
+            "    if (cur.classList && cur.classList.length > 0) {"
+            "      var cls = [];"
+            "      for (var c = 0; c < cur.classList.length && c < 2; c += 1) cls.push(cur.classList[c]);"
+            "      seg += '.' + cls.join('.');"
+            "    }"
+            "    parts.unshift(seg);"
+            "    cur = cur.parentElement;"
+            "  }"
+            "  return parts.join(' > ');"
+            "}"
+            "for (var i = 0; i < candidates.length; i += 1) {"
+            "  var el = candidates[i];"
+            "  if (!el || el.nodeType !== 1) continue;"
+            "  if (el.hasAttribute && el.hasAttribute('data-oi-bridge')) continue;"
+            "  var sourceHint = getSourceHint(el);"
+            "  if (srcNeedle && (!sourceHint || sourceHint.toLowerCase().indexOf(srcNeedle) === -1)) continue;"
+            "  var rawText = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();"
+            "  if (textNeedle && rawText.toLowerCase().indexOf(textNeedle) === -1) continue;"
+            "  totalMatched += 1;"
+            "  if (nodes.length >= opts.limit) continue;"
+            "  var r = el.getBoundingClientRect();"
+            "  var cs = window.getComputedStyle(el);"
+            "  var visible = r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';"
+            "  var attrs = {};"
+            "  var attrCount = 0;"
+            "  if (el.attributes) {"
+            "    for (var a = 0; a < el.attributes.length && attrCount < 12; a += 1) {"
+            "      var av = el.attributes[a].value;"
+            "      if (!av) continue;"
+            "      attrs[el.attributes[a].name] = av.length > 160 ? av.slice(0, 160) + '...' : av;"
+            "      attrCount += 1;"
+            "    }"
+            "  }"
+            "  nodes.push({"
+            "    tag: el.tagName.toLowerCase(),"
+            "    id: el.id || '',"
+            "    classes: el.classList ? Array.prototype.slice.call(el.classList, 0, 12) : [],"
+            "    selector: buildSelector(el),"
+            "    textPreview: rawText.length > 160 ? rawText.slice(0, 160) + '...' : rawText,"
+            "    rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },"
+            "    visible: visible,"
+            "    computedStyles: {"
+            "      display: cs.display,"
+            "      position: cs.position,"
+            "      opacity: cs.opacity,"
+            "      visibility: cs.visibility,"
+            "      zIndex: cs.zIndex,"
+            "      overflow: cs.overflow,"
+            "      pointerEvents: cs.pointerEvents,"
+            "      color: cs.color,"
+            "      backgroundColor: cs.backgroundColor,"
+            "      fontSize: cs.fontSize"
+            "    },"
+            "    attributes: attrs,"
+            "    sourceHint: sourceHint,"
+            "    childCount: el.children ? el.children.length : 0"
+            "  });"
+            "}"
+            "return {"
+            "  totalMatched: totalMatched,"
+            "  truncated: totalMatched > nodes.length,"
+            "  url: window.location.href,"
+            "  title: document.title || '',"
+            "  viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0 },"
+            "  nodes: nodes"
+            "};"
+            f"}})({opts_json})"
+        )
+
+        rpc = cdp.call_command(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": False,
+                "silent": True,
+            },
+        )
+        if rpc is None or "error" in rpc:
+            err_msg = (
+                rpc["error"].get("message", "CDP evaluation failed")
+                if isinstance(rpc, dict) and isinstance(rpc.get("error"), dict)
+                else "CDP evaluation failed"
+            )
+            body = json.dumps(
+                {"ok": False, "error": err_msg}, separators=(",", ":")
+            ).encode("utf-8")
+            self._send_json(502, body)
+            return
+
+        result = rpc.get("result") if isinstance(rpc.get("result"), dict) else {}
+        if "exceptionDetails" in result:
+            body = json.dumps(
+                {
+                    "ok": False,
+                    "error": "Exception while querying DOM nodes",
+                    "exception": result["exceptionDetails"],
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self._send_json(502, body)
+            return
+
+        inner = result.get("result") if isinstance(result.get("result"), dict) else {}
+        value = inner.get("value")
+        if isinstance(value, dict) and "error" in value:
+            body = json.dumps(
+                {"ok": False, "error": value["error"]}, separators=(",", ":")
+            ).encode("utf-8")
+            self._send_json(400, body)
+            return
+
+        body = json.dumps(value if value is not None else {}, separators=(",", ":")).encode("utf-8")
+        self._send_json(200, body)
 
     def _handle_debug_eval(self, body_data: dict) -> None:
-        # <~>
-        # Evaluates an arbitrary diagnostic JS expression in the live page via CDP
-        # with returnByValue and a 256 KiB response cap so AI agents can inspect runtime state.
-        # <~>
-        # check self.session.cdp is active; if not -> send 503 JSON error "Browser CDP session not connected"
-        # extract expression string from body_data.get("expression"); if empty -> send 400 JSON error
-        # extract optional awaitPromise bool (default False)
-        # invoke cdp.call_command("Runtime.evaluate", {expression, returnByValue: True, awaitPromise, silent: False})
-        # if CDP call timed out or returned error -> send 502 JSON error
-        # extract result.exceptionDetails (if any) and result.result.value or description
-        # encode JSON response {ok, value, exception}; if byte length exceeds DEBUG_EVAL_MAX_BYTES -> return truncated error JSON with byte count
-        # send 200 JSON response
-        pass
+        cdp = self.session.cdp
+        if cdp is None:
+            body = json.dumps(
+                {"ok": False, "error": "Browser CDP session not connected"},
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self._send_json(503, body)
+            return
+
+        expression = str(body_data.get("expression") or "").strip()
+        if not expression:
+            body = json.dumps(
+                {"ok": False, "error": "Missing non-empty 'expression' field"},
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self._send_json(400, body)
+            return
+
+        await_promise = bool(body_data.get("awaitPromise", False))
+        rpc = cdp.call_command(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": await_promise,
+                "silent": False,
+            },
+        )
+        if rpc is None or "error" in rpc:
+            err_msg = (
+                rpc["error"].get("message", "CDP evaluation failed")
+                if isinstance(rpc, dict) and isinstance(rpc.get("error"), dict)
+                else "CDP evaluation failed"
+            )
+            body = json.dumps(
+                {"ok": False, "error": err_msg}, separators=(",", ":")
+            ).encode("utf-8")
+            self._send_json(502, body)
+            return
+
+        result = rpc.get("result") if isinstance(rpc.get("result"), dict) else {}
+        exc_details = result.get("exceptionDetails")
+        inner = result.get("result") if isinstance(result.get("result"), dict) else {}
+        if "value" in inner:
+            value = inner["value"]
+        elif "unserializableValue" in inner:
+            value = inner["unserializableValue"]
+        else:
+            value = inner.get("description")
+
+        payload = {
+            "ok": exc_details is None,
+            "value": value,
+            "exception": exc_details,
+        }
+        encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > DEBUG_EVAL_MAX_BYTES:
+            encoded = json.dumps(
+                {
+                    "ok": False,
+                    "error": f"Evaluation result exceeded {DEBUG_EVAL_MAX_BYTES} byte limit ({len(encoded)} bytes)",
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+        self._send_json(200, encoded)
 
     def _handle_ws_upgrade(self) -> None:
         ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
@@ -2185,26 +2612,31 @@ def start_lifecycle_watchdog(
 
 
 def write_session_discovery_file(handshake: dict, app_url: str, framework: str) -> Path:
-    # <~>
-    # Writes the live bridge's ephemeral controlPort and X-OI-Token to a known temp file
-    # so bridge/debug_cli.py and external AI agents can discover and query the active session.
-    # <~>
-    # build target path under tempfile.gettempdir() / SESSION_DISCOVERY_FILENAME
-    # assemble JSON payload with pid, controlPort, cdpPort, token, appUrl, framework, startedAt
-    # write payload to a sibling temp file in the same directory then atomically replace target path (os.replace)
-    # return target path
-    return Path(tempfile.gettempdir()) / SESSION_DISCOVERY_FILENAME
+    target = Path(tempfile.gettempdir()) / SESSION_DISCOVERY_FILENAME
+    payload = {
+        "pid": os.getpid(),
+        "controlPort": handshake.get("controlPort", 0),
+        "cdpPort": handshake.get("cdpPort", 0),
+        "token": handshake.get("token", ""),
+        "appUrl": app_url,
+        "framework": framework,
+        "startedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    tmp_path = target.with_name(f"{SESSION_DISCOVERY_FILENAME}.{os.getpid()}.tmp")
+    tmp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp_path, target)
+    return target
 
 
 def cleanup_session_discovery_file(discovery_path: Path) -> None:
-    # <~>
-    # Removes the discovery file on shutdown only if it still belongs to this process PID,
-    # avoiding races when a newer connector instance has already replaced it.
-    # <~>
-    # if discovery_path exists
-        # read JSON and verify stored pid equals os.getpid()
-        # if pid matches -> unlink discovery_path (ignoring OSError)
-    pass
+    if not discovery_path.exists():
+        return
+    try:
+        data = json.loads(discovery_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("pid") == os.getpid():
+            discovery_path.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
 
 
 def main() -> int:
@@ -2236,11 +2668,7 @@ def main() -> int:
     sys.stdout.write(json.dumps(handshake, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
-    # <~>
-    # Publishes session discovery metadata so AI tooling (debug_cli.py) can attach without
-    # scraping stdout, and cleans it up in finally on connector exit.
-    # <~>
-    # call write_session_discovery_file(handshake, args.app_url, args.framework) and store discovery_path
+    discovery_path = write_session_discovery_file(handshake, args.app_url, args.framework)
 
     install_shutdown_signals(server)
     watchdog_stop = threading.Event()
@@ -2248,7 +2676,7 @@ def main() -> int:
     try:
         server.serve_forever()
     finally:
-        # call cleanup_session_discovery_file(discovery_path)
+        cleanup_session_discovery_file(discovery_path)
         watchdog_stop.set()
         session.stop()
         server.server_close()
