@@ -268,6 +268,7 @@ enum WebViewMessage {
     },
     OpenAppBrowser,
     OpenPermissions,
+    PollLive,
 }
 
 impl Plugin for DivInspectorPlugin {
@@ -457,7 +458,7 @@ impl Views for DivInspectorPlugin {
                         self.reset_view_sync(view);
                         self.ensure_framework_detected(ctx);
                         if self.control_port.is_some() && self.live_snapshot.is_none() {
-                            self.fetch_live_snapshot(true);
+                            self.fetch_live_snapshot(true, "ready");
                         }
                         self.sync_from_editor(ctx, None, Some(view));
                     }
@@ -472,7 +473,7 @@ impl Views for DivInspectorPlugin {
                                 || self.live_snapshot.is_none()
                                 || self.connector_ws.is_none())
                         {
-                            self.fetch_live_snapshot(force);
+                            self.fetch_live_snapshot(force, if force { "refresh-force" } else { "refresh" });
                         }
                         self.sync_from_editor(ctx, None, Some(view));
                     }
@@ -556,6 +557,16 @@ impl Views for DivInspectorPlugin {
                                 None,
                             );
                         }
+                    }
+                    WebViewMessage::PollLive => {
+                        // <~>
+                        // Drains pending bridge WebSocket wakeups on a lightweight 150ms WebView tick
+                        // so live DOM/CSS updates arrive automatically even when OpenIDEA does not fire
+                        // Event::WebSocketReady into the WASM plugin.
+                        // <~>
+                        // call self.poll_connector_child() to detect abrupt bridge exit
+                        // if self.drain_connector_websocket() returns true (new domSeq or cssSeq arrived)
+                            // call self.sync_from_editor(ctx, Some((self.last_line, self.last_col)), None)
                     }
                 }
             }
@@ -668,7 +679,7 @@ impl DivInspectorPlugin {
             && self.control_port.is_some()
             && self.live_snapshot.is_none()
         {
-            self.fetch_live_snapshot(true);
+            self.fetch_live_snapshot(true, "initial");
         }
         let live_mode = self.host_settings.mode != PreviewSourceMode::Static
             && self
@@ -1305,6 +1316,12 @@ impl DivInspectorPlugin {
             script_args.push("--cdp-port".to_string());
             script_args.push(cdp_port.to_string());
         }
+        // <~>
+        // Passes the workspace root to host_connector.py so the bridge can watch project
+        // files at 30ms instead of waiting ~600ms for OpenIDEA's debounced FileSaved event.
+        // <~>
+        // if project.as_ref().and_then(|p| p.root().ok()) yields a non-empty root path
+            // push "--watch-dir" and root path onto script_args
 
         let candidates: &[(&str, &[&str])] = &[
             ("python", &["-u"]),
@@ -1421,7 +1438,7 @@ impl DivInspectorPlugin {
                 }
 
                 if !ws_connected {
-                    self.fetch_live_snapshot(true);
+                    self.fetch_live_snapshot(true, "connect-fallback");
                 }
                 return;
             }
@@ -1615,12 +1632,12 @@ impl DivInspectorPlugin {
             self.fetch_live_css();
         }
         if newer_dom {
-            self.fetch_live_snapshot(false);
+            self.fetch_live_snapshot(false, "ws-wakeup");
         }
         newer_dom || newer_css
     }
 
-    fn fetch_live_snapshot(&mut self, include_css: bool) {
+    fn fetch_live_snapshot(&mut self, include_css: bool, reason: &str) {
         let Some(port) = self.control_port else {
             return;
         };
@@ -1629,7 +1646,7 @@ impl DivInspectorPlugin {
         } else {
             format!("http://127.0.0.1:{port}/snapshot?excludeCss=1")
         };
-        let mut req = HttpRequest::get(&url);
+        let mut req = HttpRequest::get(&url).header("X-OI-Reason", reason);
         if let Some(ref token) = self.connector_token {
             req = req.header("X-OI-Token", token);
         }

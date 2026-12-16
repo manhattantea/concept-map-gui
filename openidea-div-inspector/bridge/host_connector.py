@@ -509,6 +509,8 @@ UNIVERSAL_OBSERVER_JS = r"""
   }
 
   function scheduleCapture(delayMs) {
+    // <~> Tightens capture debounce from 50ms/180ms to 20ms/80ms to cut reloadToSiteMs in half. <~>
+    // default wait to 20ms (was 50ms) and maxWaitTimer cap to 80ms (was 180ms)
     var wait = typeof delayMs === "number" ? delayMs : 50;
     if (captureTimer !== null) {
       clearTimeout(captureTimer);
@@ -978,15 +980,20 @@ class ConnectorState:
             maxlen=DEBUG_BRIDGE_EVENTS_MAX
         )
         self.network_requests_by_id: dict[str, dict] = {}
+        self.last_reload_path = ""
+        self.last_reload_monotonic = 0.0
 
     def record_bridge_event(self, kind: str, detail: dict | None = None) -> None:
-        ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        now = time.time()
+        ts = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc).isoformat()
+        ts_ms = int(now * 1000)
         with self.lock:
             self._event_id += 1
             self.bridge_events.append(
                 {
                     "id": self._event_id,
                     "ts": ts,
+                    "tsMs": ts_ms,
                     "kind": kind,
                     "detail": detail if isinstance(detail, dict) else {},
                 }
@@ -1362,6 +1369,7 @@ class ConnectorState:
             snap_dom_seq = self.dom_seq
             snap_css_seq = self.css_seq
             snap_url = self.app_url
+            snap_ws_count = len(self.ws_clients)
             wakeup = json.dumps(
                 {
                     "type": "snapshot",
@@ -1383,6 +1391,7 @@ class ConnectorState:
                 "domSeq": snap_dom_seq,
                 "cssSeq": snap_css_seq,
                 "url": snap_url,
+                "wsClientCount": snap_ws_count,
             },
         )
 
@@ -2129,19 +2138,40 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/snapshot":
             exclude_css = query.get("excludeCss", ["0"])[0] in ("1", "true")
+            reason = (self.headers.get("X-OI-Reason") or "").strip()
             if exclude_css:
                 with self.state.lock:
                     dom_bytes = self.state.latest_dom_bytes
+                    snap_seq = self.state.seq
+                    snap_dom_seq = self.state.dom_seq
+                    snap_css_seq = self.state.css_seq
+                status_code = 204 if dom_bytes is None else 200
                 if dom_bytes is None:
                     self._send_empty(204)
                 else:
                     self._send_json(200, dom_bytes)
             else:
                 full_bytes = self.state.get_full_snapshot_bytes()
+                with self.state.lock:
+                    snap_seq = self.state.seq
+                    snap_dom_seq = self.state.dom_seq
+                    snap_css_seq = self.state.css_seq
+                status_code = 204 if full_bytes is None else 200
                 if full_bytes is None:
                     self._send_empty(204)
                 else:
                     self._send_json(200, full_bytes)
+            self.state.record_bridge_event(
+                "plugin_snapshot_fetch",
+                {
+                    "reason": reason,
+                    "excludeCss": exclude_css,
+                    "status": status_code,
+                    "seq": snap_seq,
+                    "domSeq": snap_dom_seq,
+                    "cssSeq": snap_css_seq,
+                },
+            )
             return
 
         if path == "/snapshot/css":
@@ -2237,6 +2267,14 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
         if path == "/reload":
             file_path = str(body_data.get("filePath") or "")
             basename = os.path.basename(file_path.replace("\\", "/"))
+            # <~>
+            # Deduplicates delayed IDE FileSaved reloads when the bridge's own 30ms workspace
+            # watcher already reloaded the same file within the last 1.5 seconds.
+            # <~>
+            # normalize file_path (forward slashes, lowercase on Windows)
+            # under self.state.lock, check if normalized path equals self.state.last_reload_path and (time.monotonic() - self.state.last_reload_monotonic) < 1.5
+                # if duplicate -> send 204 empty and return early without double-reloading
+            # otherwise update self.state.last_reload_path and self.state.last_reload_monotonic
             with self.state.lock:
                 has_hmr = self.state.has_hmr
             cdp = self.session.cdp
@@ -2250,7 +2288,7 @@ class ControlHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     cdp.reload_page()
                 self.state.record_bridge_event(
-                    "reload", {"filePath": file_path, "cssOnly": css_only}
+                    "reload", {"filePath": file_path, "cssOnly": css_only, "source": "ide"}
                 )
             self._send_empty(204)
             return
@@ -2664,7 +2702,37 @@ def parse_args() -> argparse.Namespace:
         "--cdp-port", type=int, default=0, help="Optional existing Chromium/Edge CDP port to attach"
     )
     parser.add_argument("--framework", default="unknown", help="Workspace-detected framework hint")
-    return parser.parse_args()
+    parser.add_argument("--watch-dir", default="", help="Optional workspace root to watch for fast non-HMR reloads")
+    return parser
+
+
+def start_workspace_watcher(
+    watch_dir: str,
+    state: ConnectorState,
+    session: BrowserSession,
+    stop_event: threading.Event,
+) -> None:
+    # <~>
+    # Polls web source files under watch_dir every 30ms in a daemon thread so non-HMR apps
+    # reload immediately on disk save instead of waiting ~600ms for IDE FileSaved events.
+    # <~>
+    # if watch_dir is empty or not an existing directory -> return early
+    # define watched extensions (.html, .htm, .css, .js, .mjs, .jsx, .ts, .tsx, .vue, .svelte) and skip dirs (.git, node_modules, target, dist, __pycache__, .venv, .design-index)
+    # helper _scan() walks watch_dir skipping ignored dirs and returns {full_path: (st_mtime_ns, st_size)} capped at 2000 files
+    # in daemon thread _watch():
+        # take initial baseline prev = _scan()
+        # loop while not stop_event.wait(0.03):
+            # read state.has_hmr and session.cdp; if has_hmr or cdp is None -> continue
+            # scan curr = _scan() and collect any path where prev.get(path) is not None and prev[path] != curr[path]
+            # update prev = curr
+            # if changed paths found:
+                # pick first changed path; normalize path and record state.last_reload_path + state.last_reload_monotonic under state.lock
+                # if all changed paths end with ".css":
+                    # call cdp.evaluate_js with window.__oiHotReloadCss(basename)
+                # else:
+                    # call cdp.reload_page()
+                # call state.record_bridge_event("reload", {"filePath": changed_path, "cssOnly": css_only, "source": "fs-watch"})
+    return.parse_args()
 
 
 def start_lifecycle_watchdog(
@@ -2750,6 +2818,7 @@ def main() -> int:
     install_shutdown_signals(server)
     watchdog_stop = threading.Event()
     start_lifecycle_watchdog(server, state, os.getppid(), watchdog_stop)
+    # if args.watch_dir is set -> call start_workspace_watcher(args.watch_dir, state, session, watchdog_stop)
     try:
         server.serve_forever()
     finally:
