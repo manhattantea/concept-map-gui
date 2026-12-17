@@ -1,40 +1,153 @@
 {
-  "id": "chunk-skipping",
-  "title": "Chunk Skipping",
-  "domain": "data-indexing",
-  "description": "Binary scanning technique that jumps past unrecognized or irrelevant chunks using their encoded byte lengths.",
-  "role": "operation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "scanning",
-    "pruning"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "worked-example",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "binary-chunk",
-    "offset",
-    "integer",
-    "arithmetic",
-    "tlv-encoding",
-    "comparison",
-    "equality"
-  ],
-  "composed_of": [],
-  "related": [
-    "binary-chunk",
-    "tlv-encoding",
-    "zone-map",
-    "bloom-filter",
-    "forward-compatibility"
-  ],
-  "lesson": ""
+	"id": "chunk-skipping",
+	"title": "Chunk Skipping",
+	"domain": "data-indexing",
+	"description": "Binary scanning technique that jumps past unrecognized or irrelevant chunks using their encoded byte lengths.",
+	"role": "operation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "scanning", "pruning"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet"
+	],
+	"prerequisites": [
+		"binary-chunk",
+		"offset",
+		"integer",
+		"arithmetic",
+		"tlv-encoding",
+		"comparison",
+		"equality"
+	],
+	"composed_of": [],
+	"related": [
+		"binary-chunk",
+		"tlv-encoding",
+		"zone-map",
+		"bloom-filter",
+		"forward-compatibility"
+	],
+	"lesson": "## Why Chunk Skipping Exists\n\nA binary archive may contain dozens of [[binary-chunk]] blocks—metadata, thumbnails, indexes, and data pages—while a query only cares about one type or one key range. Decoding every payload just to discard it wastes CPU and disk bandwidth.\n\n**Chunk skipping** avoids that work by inspecting only each chunk's small [[tlv-encoding]] header. When the header fails an [[equality]] or [[comparison]] check—or carries an unknown type tag—the reader adds the [[integer]] length to the current [[offset]] using simple [[arithmetic]] and jumps straight to the next chunk.\n\nThis single mechanism powers two major capabilities: fast query pruning (often guided by a [[zone-map]] or [[bloom-filter]]) and [[forward-compatibility]] when older readers encounter new chunk types.\n\n::widget[chunk-skipping-flow]\n\n## Tracing a Chunk-Skipping Scan\n\n> [!WALKTHROUGH] Finding Only `IDX1` Chunks in a 3-Chunk File\n> Suppose each header is 8 bytes (`4-byte tag + 4-byte length`) and a file contains three chunks:\n> - Offset `0`: tag `META`, length `32` -> skip to `0 + 8 + 32 = 40`.\n> - Offset `40`: tag `DATA`, length `4096` -> skip to `40 + 8 + 4096 = 4144`.\n> - Offset `4144`: tag `IDX1`, length `256` -> match! Read payload `[4152..4408)`.\n>\n> Out of 4,408 bytes, the scanner read only 24 bytes of headers before landing on the target index chunk.\n\n::widget[chunk-skipping-trace]\n\n## Implementing Chunk Skipping\n\n```python\nimport struct\nfrom typing import BinaryIO\n\nHDR_FMT = \">4sI\"\nHDR_SIZE = struct.calcsize(HDR_FMT)\n\ndef find_chunks(fh: BinaryIO, target_tag: bytes):\n    while header := fh.read(HDR_SIZE):\n        if len(header) < HDR_SIZE:\n            raise ValueError(\"Truncated chunk header\")\n        tag, length = struct.unpack(HDR_FMT, header)\n        if tag == target_tag:\n            yield fh.read(length)\n        else:\n            fh.seek(length, 1)  # seek forward relative to current position\n```\n\nCalling `fh.seek(length, 1)` advances the file cursor without reading the skipped payload into user-space memory.\n\n> [!TIP] Combine With File-Level Indexes for Random Access\n> Chunk skipping is $O(k)$ in the number of chunks $k$, not the total byte size. When a file has thousands of chunks, pair chunk skipping with a footer directory to jump directly to the right offset in $O(1)$.\n\n## Check Your Understanding\n\n::widget[chunk-skipping-quiz]\n",
+	"widgets": {
+		"chunk-skipping-flow": {
+			"type": "diagram",
+			"title": "Chunk Skipping Decision Loop",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "hdr",
+					"title": "Read Header",
+					"subtitle": "(tag, length)",
+					"tone": "primary"
+				},
+				{
+					"id": "chk",
+					"title": "Relevant Tag?",
+					"subtitle": "tag == target",
+					"tone": "blue"
+				},
+				{
+					"id": "read",
+					"title": "Read Payload",
+					"subtitle": "Decode length bytes",
+					"tone": "highlight"
+				},
+				{
+					"id": "skip",
+					"title": "Seek Forward",
+					"subtitle": "offset += length",
+					"tone": "muted"
+				}
+			],
+			"edges": [
+				{
+					"from": "hdr",
+					"to": "chk"
+				},
+				{
+					"from": "chk",
+					"to": "read",
+					"label": "yes"
+				},
+				{
+					"from": "chk",
+					"to": "skip",
+					"label": "no",
+					"style": "dashed"
+				}
+			]
+		},
+		"chunk-skipping-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Scanning for Target Tag IDX1",
+			"steps": [
+				{
+					"label": "Inspect offset 0",
+					"action": "Read 8-byte header -> (META, 32)",
+					"state": {
+						"offset": 0,
+						"tag": "META",
+						"length": 32,
+						"decision": "SKIP"
+					},
+					"changed": ["tag", "length", "decision"],
+					"note": "META != IDX1, so seek forward 32 bytes to offset 40."
+				},
+				{
+					"label": "Inspect offset 40",
+					"action": "Read 8-byte header -> (DATA, 4096)",
+					"state": {
+						"offset": 40,
+						"tag": "DATA",
+						"length": 4096,
+						"decision": "SKIP"
+					},
+					"changed": ["offset", "tag", "length"],
+					"note": "DATA != IDX1, so seek forward 4,096 bytes without reading the payload."
+				},
+				{
+					"label": "Inspect offset 4144",
+					"action": "Read 8-byte header -> (IDX1, 256)",
+					"state": {
+						"offset": 4144,
+						"tag": "IDX1",
+						"length": 256,
+						"decision": "READ"
+					},
+					"changed": ["offset", "tag", "length", "decision"],
+					"note": "Tag matches IDX1; read the 256-byte payload."
+				}
+			]
+		},
+		"chunk-skipping-quiz": {
+			"type": "quiz",
+			"title": "Chunk Skipping Mechanics",
+			"questions": [
+				{
+					"prompt": "What makes chunk skipping possible even when a reader encounters a brand-new chunk type it has never seen before?",
+					"options": [
+						{
+							"label": "The chunk header encodes an explicit byte length, so the reader can seek past the payload without understanding it.",
+							"explain": "Correct. Explicit length framing decouples navigation from payload decoding."
+						},
+						{
+							"label": "Every unknown chunk is guaranteed to be 0 bytes long.",
+							"explain": "Unknown chunks can have any length; the length field tells the reader how far to jump."
+						},
+						{
+							"label": "The reader guesses the end of the chunk by searching for ASCII text.",
+							"explain": "Scanning for patterns fails on arbitrary binary payloads."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

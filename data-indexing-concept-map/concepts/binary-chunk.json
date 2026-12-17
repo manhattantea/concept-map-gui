@@ -1,39 +1,102 @@
 {
-  "id": "binary-chunk",
-  "title": "Binary Chunk",
-  "domain": "data-indexing",
-  "description": "Contiguous byte block framed by a type tag and length header storing structured records in binary files.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "file-format",
-    "storage-unit"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "code-snippet",
-    "invariants"
-  ],
-  "prerequisites": [
-    "byte",
-    "type-tag",
-    "integer",
-    "offset",
-    "tlv-encoding"
-  ],
-  "composed_of": [],
-  "related": [
-    "tlv-encoding",
-    "record",
-    "chunk-skipping",
-    "zone-map",
-    "self-description",
-    "zero-copy-access"
-  ],
-  "lesson": ""
+	"id": "binary-chunk",
+	"title": "Binary Chunk",
+	"domain": "data-indexing",
+	"description": "Contiguous byte block framed by a type tag and length header storing structured records in binary files.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "file-format", "storage-unit"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": ["byte", "type-tag", "integer", "offset", "tlv-encoding"],
+	"composed_of": [],
+	"related": [
+		"tlv-encoding",
+		"record",
+		"chunk-skipping",
+		"zone-map",
+		"self-description",
+		"zero-copy-access"
+	],
+	"lesson": "## Why Binary Chunks Exist\n\nStoring millions of tiny [[record]] objects one by one with separate file seeks is slow, while dumping an entire file into one giant unframed blob forces readers to load everything at once.\n\nA **binary chunk** is the middle ground: a contiguous [[byte]] block framed by a [[type-tag]] and an explicit [[integer]] length header using [[tlv-encoding]]. Think of a binary file as a freight train where each sealed car (chunk) carries a manifest on its door.\n\nBecause each chunk is self-contained and length-delimited, storage engines can attach a [[zone-map]] to it, perform [[chunk-skipping]] over irrelevant blocks, or map its payload directly into memory for [[zero-copy-access]].\n\n::widget[binary-chunk-anatomy]\n\n## Parsing a Binary Chunk Header\n\n```python\nimport struct\nfrom dataclasses import dataclass\n\nCHUNK_HDR = \">4sI\"  # 4-byte ASCII type tag + 4-byte big-endian payload length\nHDR_SIZE = struct.calcsize(CHUNK_HDR)\n\n@dataclass(frozen=True)\nclass ChunkView:\n    tag: bytes\n    offset: int\n    payload: memoryview\n\ndef read_chunk(view: memoryview, offset: int) -> tuple[ChunkView, int]:\n    tag, length = struct.unpack_from(CHUNK_HDR, view, offset)\n    payload_start = offset + HDR_SIZE\n    payload_end = payload_start + length\n    if payload_end > len(view):\n        raise ValueError(f\"Chunk {tag!r} at {offset} exceeds file bounds\")\n    chunk = ChunkView(tag=tag, offset=offset, payload=view[payload_start:payload_end])\n    return chunk, payload_end\n```\n\nUsing `memoryview` slices the chunk payload without copying bytes, keeping reads fast even for multi-megabyte chunks.\n\n## Binary Chunk Invariants\n\n- **Exact boundary accounting**: `next_offset = offset + header_size + payload_length` (plus any documented trailer or padding bytes) must land cleanly on the next chunk header or EOF.\n- **Contiguous payload**: All bytes belonging to the chunk's payload live in `[payload_start, payload_end)` with no interleaved data from other chunks.\n- **Self-contained framing**: A reader must be able to determine the chunk's size from its header alone, preserving [[self-description]].\n\n> [!WARNING] Watch Out for Alignment Padding\n> If a format pads chunks to 4-byte or 8-byte boundaries, specify clearly whether `length` counts the padding bytes or excludes them. Mixing the two conventions corrupts every subsequent [[offset]].\n\n## Check Your Understanding\n\n::widget[binary-chunk-quiz]\n",
+	"widgets": {
+		"binary-chunk-anatomy": {
+			"type": "diagram",
+			"title": "Binary Chunk Layout Inside a File",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "tag",
+					"title": "Type Tag",
+					"subtitle": "4 bytes (e.g. DATA)",
+					"tone": "primary"
+				},
+				{
+					"id": "len",
+					"title": "Length",
+					"subtitle": "4-byte uint32",
+					"tone": "blue"
+				},
+				{
+					"id": "pay",
+					"title": "Payload",
+					"subtitle": "N contiguous bytes",
+					"tone": "highlight"
+				},
+				{
+					"id": "next",
+					"title": "Next Chunk",
+					"subtitle": "offset + 8 + N",
+					"tone": "muted"
+				}
+			],
+			"edges": [
+				{
+					"from": "tag",
+					"to": "len"
+				},
+				{
+					"from": "len",
+					"to": "pay",
+					"label": "N bytes"
+				},
+				{
+					"from": "pay",
+					"to": "next",
+					"style": "dashed"
+				}
+			]
+		},
+		"binary-chunk-quiz": {
+			"type": "quiz",
+			"title": "Binary Chunk Invariants",
+			"questions": [
+				{
+					"prompt": "Why does read_chunk slice a memoryview instead of copying bytes into a new bytes object?",
+					"options": [
+						{
+							"label": "It avoids allocating and copying potentially large chunk payloads when only inspecting or zero-copy reading.",
+							"explain": "Correct. memoryview creates a lightweight view over the existing buffer."
+						},
+						{
+							"label": "Python bytes objects cannot store binary data.",
+							"explain": "bytes objects store binary data, but slicing them copies the underlying buffer."
+						},
+						{
+							"label": "memoryview automatically verifies checksums.",
+							"explain": "memoryview only provides a zero-copy buffer view; checksums must be verified explicitly."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

@@ -1,35 +1,76 @@
 {
-  "id": "metadata",
-  "title": "Metadata",
-  "domain": "data-indexing",
-  "description": "Descriptive key-value attributes or tags attached to a record or chunk alongside its primary payload.",
-  "role": "primitive",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "core-indexing",
-    "storage-primitive",
-    "schema"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "record",
-    "key",
-    "tag"
-  ],
-  "composed_of": [],
-  "related": [
-    "record",
-    "tag",
-    "type-registry",
-    "zone-map",
-    "covering-index",
-    "faceted-index"
-  ],
-  "lesson": ""
+	"id": "metadata",
+	"title": "Metadata",
+	"domain": "data-indexing",
+	"description": "Descriptive key-value attributes or tags attached to a record or chunk alongside its primary payload.",
+	"role": "primitive",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["core-indexing", "storage-primitive", "schema"],
+	"lesson_tags": ["mental-model", "code-snippet"],
+	"prerequisites": ["record", "key", "tag"],
+	"composed_of": [],
+	"related": [
+		"record",
+		"tag",
+		"type-registry",
+		"zone-map",
+		"covering-index",
+		"faceted-index"
+	],
+	"lesson": "## Why Metadata Exists\n\nA storage engine often needs to filter, route, or skip a [[record]] without unpacking its full payload—such as a 4 MB image or a compressed JSON blob. Reading and decompressing the entire payload just to check its creation date or owner wastes I/O and CPU.\n\n**Metadata** solves this by storing small descriptive [[key]]-value attributes and [[tag]] labels alongside the primary payload. The engine inspects this lightweight envelope first and touches the payload only when the record actually matches.\n\nThink of a shipping box: the label on the outside lists weight, destination, and handling codes so sorting machines never have to cut the box open.\n\n::widget[metadata-envelope]\n\n## Representing Record Metadata\n\nSeparating metadata from the opaque payload lets indexes—such as a [[zone-map]], [[covering-index]], or [[faceted-index]]—operate purely on compact attributes.\n\n```python\nfrom dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass StoredObject:\n    key: str\n    metadata: dict[str, str]   # e.g., {\"tenant\": \"acme\", \"mime\": \"image/png\"}\n    tags: frozenset[str]       # e.g., frozenset({\"public\", \"thumbnail\"})\n    payload: bytes             # opaque primary data\n\ndef matches_filter(obj: StoredObject, tenant: str, required_tag: str) -> bool:\n    return (\n        obj.metadata.get(\"tenant\") == tenant\n        and required_tag in obj.tags\n    )\n```\n\nNotice that `matches_filter` never inspects `obj.payload`. In a file format, placing metadata in a chunk header or a separate index block keeps hot scans small and cache-friendly.\n\n> [!TIP] Keep Metadata Small and Bounded\n> Metadata accelerates scans only when it stays much smaller than the payload. Storing large unbounded text inside metadata erodes the I/O advantage.\n\n## Check Your Understanding\n\n::widget[metadata-quiz]\n",
+	"widgets": {
+		"metadata-envelope": {
+			"type": "diagram",
+			"title": "Record Metadata Envelope vs. Payload",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "meta",
+					"title": "Metadata Header",
+					"subtitle": "tenant=acme, created=2025-01\ntags=[public, thumbnail]",
+					"tone": "primary"
+				},
+				{
+					"id": "pay",
+					"title": "Primary Payload",
+					"subtitle": "4 MB compressed binary blob",
+					"tone": "muted"
+				}
+			],
+			"edges": [
+				{
+					"from": "meta",
+					"to": "pay",
+					"label": "describes"
+				}
+			]
+		},
+		"metadata-quiz": {
+			"type": "quiz",
+			"title": "Metadata in Storage Engines",
+			"questions": [
+				{
+					"prompt": "What is the primary performance benefit of storing descriptive attributes as metadata separate from a large payload?",
+					"options": [
+						{
+							"label": "Queries can filter and prune records without reading or decoding the primary payload.",
+							"explain": "Correct. Inspecting small metadata attributes avoids expensive payload I/O."
+						},
+						{
+							"label": "Metadata automatically compresses the primary payload.",
+							"explain": "Metadata describes the payload; it does not compress it."
+						},
+						{
+							"label": "Metadata eliminates the need for a primary key.",
+							"explain": "Records still use keys for identity and lookup."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

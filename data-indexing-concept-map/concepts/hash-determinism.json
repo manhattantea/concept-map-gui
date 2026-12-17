@@ -1,35 +1,103 @@
 {
-  "id": "hash-determinism",
-  "title": "Hash Determinism",
-  "domain": "data-indexing",
-  "description": "Constraint guaranteeing that hashing identical key bytes always yields the exact same hash output across runs.",
-  "role": "constraint",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "hashing",
-    "correctness",
-    "storage-constraint"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "invariants",
-    "worked-example"
-  ],
-  "prerequisites": [
-    "hashing",
-    "byte",
-    "key",
-    "equality"
-  ],
-  "composed_of": [],
-  "related": [
-    "hashing",
-    "hash-index",
-    "content-addressable-index",
-    "bloom-filter"
-  ],
-  "lesson": ""
+	"id": "hash-determinism",
+	"title": "Hash Determinism",
+	"domain": "data-indexing",
+	"description": "Constraint guaranteeing that hashing identical key bytes always yields the exact same hash output across runs.",
+	"role": "constraint",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["hashing", "correctness", "storage-constraint"],
+	"lesson_tags": ["mental-model", "invariants", "worked-example"],
+	"prerequisites": ["hashing", "byte", "key", "equality"],
+	"composed_of": [],
+	"related": [
+		"hashing",
+		"hash-index",
+		"content-addressable-index",
+		"bloom-filter"
+	],
+	"lesson": "## Why a Hash Must Never Change Its Mind\n\nImagine writing a [[hash-index]] to disk on Monday, restarting the server on Tuesday, and looking up the exact same [[key]]. If [[hashing]] returns a different integer on Tuesday, the engine jumps to the wrong bucket and reports the record missing—even though the data is still on disk.\n\n**Hash determinism** is the constraint that identical input [[byte|bytes]] always produce the exact same hash output across process restarts, machines, and time.\n\n## Where Nondeterminism Sneaks In\n\nIn-memory hash tables in languages like Python or Rust intentionally mix a random per-process seed into `hash()` to defend against hash-flooding attacks. That is safe for ephemeral RAM tables, because the table dies with the process.\n\nPersisted structures—such as a [[hash-index]], a [[bloom-filter]] stored on disk, or a [[content-addressable-index]]—outlive the process. If they rely on a randomized seed, a pointer address, or platform-dependent endianness, lookups break across restarts or architectures.\n\n## Worked Trace: Randomized vs. Fixed Seed Across Restart\n\n> [!WALKTHROUGH] Process Restart Lookup\n> Trace what happens when a process persists an entry for `\"acct-42\"` using a random seed versus a fixed seed.\n\n::widget[determinism-trace]\n\nWith a random seed, Process 2 computes bucket `5` instead of bucket `2` and misses the stored record. With a fixed seed and explicit byte encoding, both processes land on bucket `2`.\n\n## Invariants\n\n- **Pure function of bytes**: For any two key byte sequences $a$ and $b$, if $a = b$ under byte-level [[equality]], then $H(a) = H(b)$ always.\n- **Seed pinning**: Any seed or salt used by $H$ must be fixed by specification or persisted alongside the index header.\n- **Platform independence**: Bit width (32-bit vs. 64-bit), signedness, and byte order (little-endian vs. big-endian) must be specified explicitly so x86 and ARM machines compute identical digests.\n- **Versioned upgrades**: Changing the hash algorithm invalidates every existing bucket layout and requires rebuilding the index.\n\n> [!WARNING] Do Not Persist Language Default `hash()`\n> Python's built-in `hash()`, Go's map hash, and Rust's `DefaultHasher` are explicitly allowed to vary across runs or compiler versions. Always use a pinned, versioned algorithm (like xxHash64 or SHA-256) for on-disk indexes.\n\n## Check Your Understanding\n\n::widget[determinism-quiz]",
+	"widgets": {
+		"determinism-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Persisted Lookup Across Process Restart",
+			"steps": [
+				{
+					"label": "Process 1 writes (random seed)",
+					"action": "seed = 0xA3F1; bucket = hash(\"acct-42\", seed) % 8",
+					"state": {
+						"process": "Run 1",
+						"seed": "0xA3F1 (random)",
+						"bucket": "2",
+						"result": "Stored in bucket 2"
+					},
+					"changed": ["seed", "bucket", "result"],
+					"note": "Process 1 writes the record locator into on-disk bucket 2."
+				},
+				{
+					"label": "Process 2 reads (random seed)",
+					"action": "seed = 0x9C04; bucket = hash(\"acct-42\", seed) % 8",
+					"state": {
+						"process": "Run 2",
+						"seed": "0x9C04 (random)",
+						"bucket": "5",
+						"result": "MISS (silent data loss)"
+					},
+					"changed": ["process", "seed", "bucket", "result"],
+					"note": "After restart, the new random seed routes \"acct-42\" to bucket 5, missing bucket 2."
+				},
+				{
+					"label": "Process 1 writes (pinned seed)",
+					"action": "seed = 0x0000; bucket = xxhash64(\"acct-42\", seed) % 8",
+					"state": {
+						"process": "Run 1",
+						"seed": "0x0000 (pinned)",
+						"bucket": "2",
+						"result": "Stored in bucket 2"
+					},
+					"changed": ["process", "seed", "bucket", "result"],
+					"note": "With a pinned algorithm and seed, Run 1 writes to bucket 2."
+				},
+				{
+					"label": "Process 2 reads (pinned seed)",
+					"action": "seed = 0x0000; bucket = xxhash64(\"acct-42\", seed) % 8",
+					"state": {
+						"process": "Run 2",
+						"seed": "0x0000 (pinned)",
+						"bucket": "2",
+						"result": "HIT in bucket 2"
+					},
+					"changed": ["process", "result"],
+					"note": "Run 2 reproduces the exact same digest and finds the entry in bucket 2."
+				}
+			]
+		},
+		"determinism-quiz": {
+			"type": "quiz",
+			"title": "Hash Determinism Check",
+			"questions": [
+				{
+					"prompt": "Why is Python's built-in hash(\"key\") unsafe for an on-disk hash index?",
+					"options": [
+						{
+							"label": "Python randomizes its string hash seed on every new interpreter process",
+							"explain": "Correct. PYTHONHASHSEED randomization means the same key hashes to different buckets after a restart."
+						},
+						{
+							"label": "Python's hash() is too slow for disk storage",
+							"explain": "Speed is not the issue; correctness across process restarts is."
+						},
+						{
+							"label": "Python's hash() only accepts integers",
+							"explain": "Python's hash() accepts strings and bytes, but its output is not stable across runs."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

@@ -1,34 +1,89 @@
 {
-  "id": "tag",
-  "title": "Tag",
-  "domain": "data-indexing",
-  "description": "Discrete label or category identifier attached to records for grouping, filtering, or inverted indexing.",
-  "role": "primitive",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "metadata-filtering",
-    "storage-primitive",
-    "tag-filtering"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "worked-example"
-  ],
-  "prerequisites": [
-    "enumeration",
-    "string",
-    "equality"
-  ],
-  "composed_of": [],
-  "related": [
-    "type-tag",
-    "metadata",
-    "inverted-index",
-    "bitmap-index",
-    "faceted-index"
-  ],
-  "lesson": ""
+	"id": "tag",
+	"title": "Tag",
+	"domain": "data-indexing",
+	"description": "Discrete label or category identifier attached to records for grouping, filtering, or inverted indexing.",
+	"role": "primitive",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["metadata-filtering", "storage-primitive", "tag-filtering"],
+	"lesson_tags": ["mental-model", "worked-example"],
+	"prerequisites": ["enumeration", "string", "equality"],
+	"composed_of": [],
+	"related": [
+		"type-tag",
+		"metadata",
+		"inverted-index",
+		"bitmap-index",
+		"faceted-index"
+	],
+	"lesson": "## Why Tags Exist\n\nQueries often ask for every record that shares a category, such as all support tickets marked `billing` or all log entries marked `error`. Scanning free-text payloads to infer that category is slow and error-prone.\n\nA **tag** solves this by attaching a discrete label directly to a record. Because tags are drawn from a small vocabulary of [[string]] or [[enumeration]] values, an index can group matching records using exact [[equality]] checks.\n\nThink of a tag as a colored tab clipped to a folder. You do not open the folder to read its contents; you pull every folder with the red tab.\n\n## How Tag Filtering Works\n\nA single record can carry zero, one, or many tags as part of its [[metadata]]. Storage engines exploit this discrete set of labels in three common index layouts:\n\n- An [[inverted-index]] maps each tag to a sorted list of matching record IDs.\n- A [[bitmap-index]] stores one bit per record for each low-cardinality tag, turning `AND`/`OR` queries into bitwise operations.\n- A [[faceted-index]] counts how many matching records carry each tag so users can refine filters interactively.\n\nWhen a tag instead prefixes a binary payload to declare its wire layout, it serves as a [[type-tag]].\n\n> [!WALKTHROUGH] Filtering Tickets by Two Tags\n> Suppose a helpdesk table stores four tickets:\n> - Ticket `1`: `[billing, urgent]`\n> - Ticket `2`: `[auth, mobile]`\n> - Ticket `3`: `[billing, mobile]`\n> - Ticket `4`: `[billing, urgent, vip]`\n>\n> To answer `tag = billing AND tag = urgent`, the engine looks up two posting lists:\n> - `billing` -> `[1, 3, 4]`\n> - `urgent` -> `[1, 4]`\n>\n> Intersecting the two sorted lists yields `[1, 4]`. Ticket `2` and Ticket `3` are never read from disk.\n\n::widget[tag-filter-trace]\n\n> [!WARNING] Normalize Tag Vocabularies\n> Exact [[equality]] means `\"Billing\"`, `\"billing\"`, and `\"billing \"` are three distinct tags unless normalized on write. Canonicalize casing and whitespace—or map tags to a fixed [[enumeration]]—before indexing.\n\n## Check Your Understanding\n\n::widget[tag-quiz]\n",
+	"widgets": {
+		"tag-filter-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Intersecting Tag Posting Lists",
+			"steps": [
+				{
+					"label": "Look up first tag",
+					"action": "Fetch posting list for tag = \"billing\"",
+					"state": {
+						"billing_list": "[1, 3, 4]",
+						"urgent_list": "unloaded",
+						"result": "[]"
+					},
+					"changed": ["billing_list"],
+					"note": "Exact equality lookup returns the three ticket IDs carrying the billing tag."
+				},
+				{
+					"label": "Look up second tag",
+					"action": "Fetch posting list for tag = \"urgent\"",
+					"state": {
+						"billing_list": "[1, 3, 4]",
+						"urgent_list": "[1, 4]",
+						"result": "[]"
+					},
+					"changed": ["urgent_list"],
+					"note": "Only tickets 1 and 4 carry the urgent tag."
+				},
+				{
+					"label": "Intersect sorted lists",
+					"action": "Keep IDs present in both lists",
+					"state": {
+						"billing_list": "[1, 3, 4]",
+						"urgent_list": "[1, 4]",
+						"result": "[1, 4]"
+					},
+					"changed": ["result"],
+					"note": "Tickets 1 and 4 match both tags; tickets 2 and 3 are skipped without reading their payloads."
+				}
+			]
+		},
+		"tag-quiz": {
+			"type": "quiz",
+			"title": "Tag Fundamentals",
+			"questions": [
+				{
+					"prompt": "Why do storage engines normalize tag strings (or map them to an enumeration) before indexing?",
+					"options": [
+						{
+							"label": "Because tag lookups rely on exact equality, so \"Error\" and \"error\" would otherwise split into separate buckets.",
+							"explain": "Correct. Exact equality treats any casing or whitespace difference as a distinct tag."
+						},
+						{
+							"label": "Because tags can only be stored as 8-bit integers.",
+							"explain": "Tags can be strings or enums; normalization is about consistent equality, not an 8-bit limit."
+						},
+						{
+							"label": "Because records can only hold one tag at a time.",
+							"explain": "Records commonly carry multiple tags simultaneously."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

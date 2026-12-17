@@ -19,11 +19,12 @@ Active:
 - Ship a minimal-click downloadable Windows executable (`concept-map-studio.exe`) alongside `concept-map-sample.zip` on GitHub Releases via GitHub Actions.
 - Use a Go single-binary launcher that embeds `web/` as default, starts a local HTTP server on `127.0.0.1`, and opens the system default browser immediately.
 - Support live local overrides: if a `web/` folder exists next to the `.exe`, serve from disk so `index.html`, `style.css`, and JS modules remain directly visible and editable without rebuilding.
-- Auto-discover concept-map folders and `.zip` archives located next to the `.exe`, plus open local folders/`.zip` files via the Go server's native OS picker (`POST /api/open-local`) directly from disk (with browser file-upload fallback only for offline mode or drag-and-drop).
+- Auto-discover concept-map folders and `.zip` archives located next to the `.exe`, plus open local folders/`.zip` files via the Go server's native OS picker (`POST /api/open-local`, using Windows `IFileOpenDialog` with `FOS_PICKFOLDERS` for a wide Explorer folder dialog) and browser drag-and-drop for both `.zip` archives and regular folders (`webkitGetAsEntry`).
 - Top-bar dropdowns and popovers (`View`, `Open Map`, `Font Settings`) are mutually exclusive: opening one closes any other open menu.
 - Split monolithic `web/app.js` into native ES modules (`web/js/*.js`) with zero JS bundler.
 
 Ruled Out:
+- Legacy WinForms `FolderBrowserDialog` on Windows — narrow Win95-style tree dialog without address bar or details view [USER]; replaced by `IFileOpenDialog` (`FOS_PICKFOLDERS`); re-open only if COM interop fails on a target Windows build.
 - Browser `<input type="file" webkitdirectory>` HTTP upload as the primary folder-open path — triggers browser "Upload X files" prompt and uploads local files over HTTP instead of reading them from disk [USER]; re-open only as a fallback when no local Go server or native picker is available.
 - Monolithic single-file `web/app.js` — unmaintainable as features grow [USER]; re-open only if a strict single-file `file://` constraint returns.
 - Electron / bundled Chromium — inherited from `web-viewer.md` [USER].

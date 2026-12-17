@@ -1,41 +1,126 @@
 {
-  "id": "key-extraction",
-  "title": "Key Extraction",
-  "domain": "data-indexing",
-  "description": "Procedure parsing raw records or binary chunks to pull out indexable keys, tags, and locators.",
-  "role": "operation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "ingestion",
-    "binary-layout",
-    "write-path"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "record",
-    "binary-chunk",
-    "type-tag",
-    "type-registry",
-    "key",
-    "tag",
-    "metadata",
-    "offset",
-    "record-locator"
-  ],
-  "composed_of": [],
-  "related": [
-    "type-registry",
-    "binary-chunk",
-    "index-insertion",
-    "reindexing",
-    "metadata"
-  ],
-  "lesson": ""
+	"id": "key-extraction",
+	"title": "Key Extraction",
+	"domain": "data-indexing",
+	"description": "Procedure parsing raw records or binary chunks to pull out indexable keys, tags, and locators.",
+	"role": "operation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["ingestion", "binary-layout", "write-path"],
+	"lesson_tags": ["mental-model", "visual-diagram", "code-snippet"],
+	"prerequisites": [
+		"record",
+		"binary-chunk",
+		"type-tag",
+		"type-registry",
+		"key",
+		"tag",
+		"metadata",
+		"offset",
+		"record-locator"
+	],
+	"composed_of": [],
+	"related": [
+		"type-registry",
+		"binary-chunk",
+		"index-insertion",
+		"reindexing",
+		"metadata"
+	],
+	"lesson": "## Turning Raw Bytes Into Indexable Entries\n\nAn index cannot directly query an opaque [[binary-chunk]] sitting at a byte [[offset]] in a data file. Before [[index-insertion]] can happen, the ingestion pipeline must inspect the incoming [[record]] and pull out the exact fields that each index cares about.\n\n**Key extraction** is that write-path procedure: it reads a record's [[type-tag]], consults the [[type-registry]] to decode its layout, and emits normalized [[key|keys]], [[tag|tags]], and [[metadata]] paired with the record's [[record-locator]].\n\n## The Extraction Pipeline\n\n::widget[extraction-flow]\n\nBecause extraction is decoupled from storage, the same procedure powers both live writes ([[index-insertion]]) and offline rebuilds ([[reindexing]]).\n\n## Minimal Extractor Example\n\n```python\nfrom dataclasses import dataclass\n\n@dataclass\nclass ExtractedEntry:\n    primary_key: str\n    tags: list[str]\n    locator: tuple[int, int]  # (file_id, offset)\n\ndef extract_keys(chunk: bytes, file_id: int, offset: int, registry: dict) -> ExtractedEntry:\n    type_tag = chunk[0]\n    parser = registry[type_tag]\n    record = parser(chunk[1:])\n    return ExtractedEntry(\n        primary_key=record[\"id\"].strip().lower(),\n        tags=[t.lower() for t in record.get(\"tags\", [])],\n        locator=(file_id, offset),\n    )\n```\n\n> [!NOTE] Normalize During Extraction\n> Case folding, trimming whitespace, and canonicalizing timestamps belong in key extraction—not scattered across query code. That way every index receives consistent, canonical key bytes.\n\n## Check Your Understanding\n\n::widget[extraction-quiz]",
+	"widgets": {
+		"extraction-flow": {
+			"type": "diagram",
+			"title": "Key Extraction on the Write Path",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "chunk",
+					"title": "Binary Chunk",
+					"subtitle": "file_id + offset + bytes",
+					"tone": "default",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "tag",
+					"title": "Read Type Tag",
+					"subtitle": "lookup in Type Registry",
+					"tone": "primary",
+					"row": 1,
+					"col": 1
+				},
+				{
+					"id": "parse",
+					"title": "Decode & Normalize",
+					"subtitle": "pull key, tags, metadata",
+					"tone": "blue",
+					"row": 1,
+					"col": 2
+				},
+				{
+					"id": "pk",
+					"title": "Primary Index Entry",
+					"subtitle": "(key, locator)",
+					"tone": "highlight",
+					"row": 0,
+					"col": 3
+				},
+				{
+					"id": "inv",
+					"title": "Inverted Index Entries",
+					"subtitle": "(tag, locator)...",
+					"tone": "highlight",
+					"row": 2,
+					"col": 3
+				}
+			],
+			"edges": [
+				{
+					"from": "chunk",
+					"to": "tag"
+				},
+				{
+					"from": "tag",
+					"to": "parse"
+				},
+				{
+					"from": "parse",
+					"to": "pk",
+					"label": "key"
+				},
+				{
+					"from": "parse",
+					"to": "inv",
+					"label": "tags"
+				}
+			]
+		},
+		"extraction-quiz": {
+			"type": "quiz",
+			"title": "Key Extraction Check",
+			"questions": [
+				{
+					"prompt": "Why does key extraction consult the type registry before reading fields from a binary chunk?",
+					"options": [
+						{
+							"label": "To know the binary layout and field offsets corresponding to the chunk's type tag",
+							"explain": "Correct. Raw bytes have no meaning until the type registry maps the type tag to a concrete field parser."
+						},
+						{
+							"label": "To assign a random hash bucket to the chunk",
+							"explain": "Bucket assignment happens later inside a hash index, not during type lookup."
+						},
+						{
+							"label": "To compress the record before writing it to disk",
+							"explain": "Compression is a storage concern, separate from decoding indexable keys."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

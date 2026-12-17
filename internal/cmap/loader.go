@@ -215,7 +215,7 @@ func LoadZipBytes(archiveName string, data []byte) (MapBundle, error) {
 	}
 
 	if len(rawCards) == 0 {
-		return MapBundle{}, errors.New("no concepts/*.json found in zip")
+		return MapBundle{}, errors.New("no concepts/*.json found in zip (expected concepts/*.json or <map-name>/concepts/*.json)")
 	}
 
 	return CompileMap(mapName, archiveName, "zip", rawCards, strings.Join(warnings, "; ")), nil

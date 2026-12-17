@@ -1,38 +1,180 @@
 {
-  "id": "collision-resolution",
-  "title": "Collision Resolution",
-  "domain": "data-indexing",
-  "description": "Strategy handling multiple distinct keys that hash into the same hash bucket without losing entries.",
-  "role": "operation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "hashing",
-    "hash-index",
-    "conflict-handling"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "worked-example",
-    "comparison"
-  ],
-  "prerequisites": [
-    "hashing",
-    "hash-bucket",
-    "index-entry",
-    "key",
-    "equality",
-    "iteration"
-  ],
-  "composed_of": [],
-  "related": [
-    "hash-index",
-    "hash-bucket",
-    "hashing",
-    "read-amplification"
-  ],
-  "lesson": ""
+	"id": "collision-resolution",
+	"title": "Collision Resolution",
+	"domain": "data-indexing",
+	"description": "Strategy handling multiple distinct keys that hash into the same hash bucket without losing entries.",
+	"role": "operation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["hashing", "hash-index", "conflict-handling"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"comparison"
+	],
+	"prerequisites": [
+		"hashing",
+		"hash-bucket",
+		"index-entry",
+		"key",
+		"equality",
+		"iteration"
+	],
+	"composed_of": [],
+	"related": ["hash-index", "hash-bucket", "hashing", "read-amplification"],
+	"lesson": "## When Two Keys Claim the Same Slot\n\nEven a well-distributed [[hashing]] function will eventually map two distinct [[key|keys]] into the same [[hash-bucket]]. Overwriting the existing [[index-entry]] would silently destroy data.\n\n**Collision resolution** is the rulebook a [[hash-index]] follows to store and later retrieve every colliding entry without loss, using [[iteration]] and exact [[equality]] checks to find the right key.\n\n## Two Main Families\n\n1. **Separate chaining**: Each bucket holds a chain (a list or linked overflow pages) of all entries that hash to it.\n2. **Open addressing**: Every entry lives directly in the bucket array; when the home slot is occupied, the index probes subsequent slots (for example, `i + 1, i + 2, ...` in linear probing) until it finds an empty slot or the target key.\n\n::widget[collision-families]\n\n## Worked Trace: Linear Probing Insert and Lookup\n\n> [!WALKTHROUGH] Inserting `K3` When Bucket 1 Is Taken\n> Suppose `M = 5` buckets. `K1` (hash 1) is in slot 1, and `K2` (hash 2) is in slot 2. Now insert `K3` whose hash is also `1`, then look up `K3`.\n\n::widget[probing-stepper]\n\nNotice that lookup stops only when it finds `K3` (by exact key [[equality]]) or hits a truly empty slot. Deleting an entry in open addressing therefore requires a tombstone marker so probing does not stop prematurely.\n\n## Comparing the Two Strategies\n\n| Dimension | Separate Chaining | Open Addressing (Linear Probing) |\n| :--- | :--- | :--- |\n| **Storage layout** | Bucket points to a list or overflow page | All entries live inline in the bucket array |\n| **Cache locality** | Extra pointer hops / page reads | Contiguous scan across adjacent slots |\n| **Load factor limit** | Can exceed $\\alpha > 1.0$ gracefully | Degrades sharply above $\\alpha \\approx 0.7$ |\n| **Deletion** | Remove node directly | Requires tombstones or backward-shift repair |\n| **Read cost under load** | Follows overflow chain (adds [[read-amplification]]) | Long probe clusters scan many neighbors |\n\n> [!WARNING] Watch the Load Factor\n> As the load factor $\\alpha = N / M$ climbs, both strategies suffer longer chains or probe runs, turning $O(1)$ lookups into $O(N)$ scans. Production hash indexes resize and rehash before $\\alpha$ crosses a threshold.\n\n## Check Your Understanding\n\n::widget[collision-quiz]",
+	"widgets": {
+		"collision-families": {
+			"type": "diagram",
+			"title": "Separate Chaining vs. Open Addressing",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "hash",
+					"title": "hash(K3) % 5 = 1",
+					"subtitle": "home slot occupied",
+					"tone": "primary",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "chain",
+					"title": "Separate Chaining",
+					"subtitle": "append to bucket 1 list",
+					"tone": "blue",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "chain-res",
+					"title": "Bucket 1: [K1] -> [K3]",
+					"subtitle": "stays at home slot",
+					"tone": "default",
+					"row": 0,
+					"col": 2
+				},
+				{
+					"id": "probe",
+					"title": "Open Addressing",
+					"subtitle": "probe slots 1, 2, 3...",
+					"tone": "highlight",
+					"row": 2,
+					"col": 1
+				},
+				{
+					"id": "probe-res",
+					"title": "Slot 3: [K3]",
+					"subtitle": "first empty slot",
+					"tone": "default",
+					"row": 2,
+					"col": 2
+				}
+			],
+			"edges": [
+				{
+					"from": "hash",
+					"to": "chain",
+					"label": "chain"
+				},
+				{
+					"from": "chain",
+					"to": "chain-res"
+				},
+				{
+					"from": "hash",
+					"to": "probe",
+					"label": "probe"
+				},
+				{
+					"from": "probe",
+					"to": "probe-res"
+				}
+			]
+		},
+		"probing-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"title": "Linear Probing Insert of K3 (hash % 5 = 1)",
+			"index_labels": ["0", "1", "2", "3", "4"],
+			"steps": [
+				{
+					"label": "Probe home slot 1",
+					"items": ["-", "K1", "K2", "-", "-"],
+					"states": {
+						"1": "warning"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "hash=1",
+							"position": "top",
+							"tone": "warning"
+						}
+					],
+					"note": "Slot 1 holds K1 (K1 != K3). Collision detected; advance to slot 2."
+				},
+				{
+					"label": "Probe slot 2",
+					"items": ["-", "K1", "K2", "-", "-"],
+					"states": {
+						"1": "muted",
+						"2": "compare"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "probe",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "Slot 2 holds K2 (K2 != K3). Still occupied; advance to slot 3."
+				},
+				{
+					"label": "Insert at empty slot 3",
+					"items": ["-", "K1", "K2", "K3", "-"],
+					"states": {
+						"3": "found"
+					},
+					"pointers": [
+						{
+							"index": 3,
+							"label": "placed",
+							"position": "top",
+							"tone": "highlight"
+						}
+					],
+					"note": "Slot 3 is empty. Write K3 here; future lookups for K3 will probe 1 -> 2 -> 3."
+				}
+			]
+		},
+		"collision-quiz": {
+			"type": "quiz",
+			"title": "Collision Resolution Check",
+			"questions": [
+				{
+					"prompt": "In linear probing, why can you not simply clear a deleted slot back to empty?",
+					"options": [
+						{
+							"label": "It would break the probe chain for later keys that collided past that slot",
+							"explain": "Correct. A lookup stops at the first empty slot, so clearing a middle slot would hide keys stored further down the chain."
+						},
+						{
+							"label": "Empty slots are not allowed in an array",
+							"explain": "Empty slots are normal and necessary to terminate probes."
+						},
+						{
+							"label": "It changes the hash value of every remaining key",
+							"explain": "Hash values depend only on the key bytes, not on neighboring slots."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

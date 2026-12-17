@@ -1,11 +1,12 @@
-Aliases: OpenIDEA plugin, div inspector, split preview, sidepanel preview, shadow dom, caret highlight, element isolation, folder tree, element explorer, openidea-plugin, live host, cdp, framework detection, static backup, camera focus
+Aliases: OpenIDEA plugin, div inspector, split preview, sidepanel preview, shadow dom, caret highlight, element isolation, folder tree, element explorer, openidea-plugin, live host, cdp, framework detection, static backup, camera focus, debugging, debug_cli, telemetry, node inspection
 
 Map:
 - openidea-div-inspector/
   - Manifest & right tool window -> plugin.toml :: div-preview, preview, open-preview, toggle-isolate, on-event:websocket-ready
   - Persistent Shadow DOM web view, camera, Host UI & O(1) tree -> web/index.html :: shadowRoot, ensureShadowScaffold, scopeCssForShadow, buildSanitizedPreviewFragment, rebuildSourceHintIndex, applyLiveSelectorFocus, scheduleOverlayGeometry, updateHostStatusUi
   - Plugin lifecycle, caches, delta sync & Live Host controller -> src/lib.rs :: DivInspectorPlugin, CachedSourceDoc, CachedDiskCss, ViewSyncState, PreviewSnapshot, connect_live_host, detect_and_probe_host, drain_connector_websocket
-  - Universal zero-dep CDP & framework observer -> bridge/host_connector.py :: ConnectorState, CdpClient, BrowserSession, ControlHandler, Rfc6455Frame, UNIVERSAL_OBSERVER_JS, start_lifecycle_watchdog
+  - Universal zero-dep CDP & framework observer -> bridge/host_connector.py :: ConnectorState, CdpClient, BrowserSession, ControlHandler, Rfc6455Frame, UNIVERSAL_OBSERVER_JS, attachMutationObserver, start_lifecycle_watchdog, get_debug_payload, _handle_debug_nodes, _handle_debug_eval, write_session_discovery_file
+  - AI/CLI runtime debugger -> bridge/debug_cli.py :: load_session, request_bridge, build_parser, run_trace, _correlate_trace, main
   - Cacheable static backup parsers (HTML/JSX, JS DOM, CSS) -> src/html_cursor.rs :: parse_html_document, resolve_html_cursor; src/js_dom_cursor.rs :: parse_js_document, resolve_js_cursor; src/css_cursor.rs :: parse_css_document, resolve_css_cursor
 
 Active:
@@ -16,10 +17,14 @@ Active:
 - Framework-aware edits: skips forced reloads and CSS cache-busting when Vite/Next/Webpack HMR is active; hot-reloads only the saved `<link rel="stylesheet">` on non-HMR `.css` saves, reloads vanilla pages on `FileSaved`, and ignores unrelated non-markup background saves.
 - Static Backup Mode (`Auto` | `Live` | `Static`): caps static parsing at 512 KiB (HTML/CSS) and 128 KiB / 64 KiB window (JS) for WASM fuel safety; surfaces a non-blocking banner if parsing is partial.
 - Persistent Shadow DOM UI: keeps persistent `<style>` + `.oi-preview-body` nodes in `web/index.html`, memoizes `scopeCssForShadow`, mounts sanitized `DocumentFragment` directly (rewriting relative live media URLs), updates tree selection in O(1), dims Isolate mode in O(depth) via `data-oi-keep`, indexes `[data-oi-src]` by basename, coalesces 4 persistent dim rects in `rAF`, and guards `inFlight` with a 2.5s watchdog.
+- Runtime debugging CLI (`bridge/debug_cli.py`): active automatically whenever `host_connector.py` is running (writes `%TEMP%/oi-div-inspector-session.json` with `controlPort` and `X-OI-Token`). Run `python openidea-div-inspector/bridge/debug_cli.py <summary|events|nodes|eval|trace>` (`trace --root <dir> --duration 30` watches project files at 25ms and cross-references `fs_change` -> `reload` -> `snapshot_updated` -> `plugin_snapshot_fetch` with `X-OI-Reason` millisecond latency breakdown). Backed by authenticated loopback endpoints `GET /debug`, `GET /debug/nodes`, and `POST /debug/eval`.
+
+Tentative:
+- Target ideal UX: interactive live browser preview with cursor element highlighting and ms-level edit updates without keeping an external browser open; tracking upstream API request to `l0ng-ai/openidea` while evaluating companion WebView vs. in-panel interaction.
 
 Ruled Out:
 - CMD-style bridge scripts (`run-bridge.ps1`) and HTTP-only reverse proxy (`bridge/bridge.py`) — breaks Vite/React/Next WebSocket HMR, requires manual terminal/proxy-port workflow, and causes 1-edit-behind `.openidea/div-inspector.snapshot.json` disk desyncs [USER][OBSERVED]; re-open only if a non-Chromium host without CDP is strictly required.
-- OpenIDEA webview `frames = [...]` iframe embedding for live apps — inherits `sandbox="allow-scripts"` with opaque `null` origin (breaks cookies, storage, same-origin API fetches, and dynamic ports) [OBSERVED]; re-open only if OpenIDEA supports `allow-same-origin` for loopback frames.
+- OpenIDEA webview `frames = [...]` iframe embedding for live apps — `WebView.tsx:790` and `src-tauri/src/plugin_web.rs:25` hardcode `sandbox="allow-scripts"` (`form-action 'none'`), so nested frames inherit opaque `null` origin (unlike built-in `src/features/web/WebEditor.tsx:125` which uses `allow-same-origin allow-forms allow-modals allow-popups`) and break cookies, storage, same-origin fetches, and dynamic ports [OBSERVED]; re-open only if OpenIDEA adds a workbench-level loopback preview frame with `allow-same-origin`.
 - Direct Rust `host::WebSocket` to Chrome CDP — OpenIDEA's `host::WebSocket::send` emits `Message::Binary` (`crates/ide-host/src/plugins/websocket.rs:339`), whereas CDP requires `Message::Text` [OBSERVED]; keep `host_connector.py` as the Text-frame CDP bridge and use `host::WebSocket` for inbound wakeups.
 - Default-priority `layout = "split"` custom editor for `*.html` — shadowed by OpenIDEA's built-in `web.html` wrapper [OBSERVED]; re-open only if plugin wrappers gain precedence.
 - Pure per-file static preview as the only mode — lacks hydrated runtime DOM and framework state [USER]; kept as explicit/automatic Static Backup Mode.

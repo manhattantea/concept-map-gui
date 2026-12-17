@@ -1,36 +1,95 @@
 {
-  "id": "total-order",
-  "title": "Total Order",
-  "domain": "data-indexing",
-  "description": "Strict ordering relation over keys guaranteeing any two distinct keys compare cleanly as less-than or greater-than.",
-  "role": "constraint",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "ordered-index",
-    "storage-constraint",
-    "correctness"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "math-formula",
-    "invariants"
-  ],
-  "prerequisites": [
-    "key",
-    "comparison",
-    "equality"
-  ],
-  "composed_of": [],
-  "related": [
-    "b-tree-index",
-    "lsm-tree-index",
-    "range-scan",
-    "zone-map",
-    "composite-index",
-    "endianness-consistency"
-  ],
-  "lesson": ""
+	"id": "total-order",
+	"title": "Total Order",
+	"domain": "data-indexing",
+	"description": "Strict ordering relation over keys guaranteeing any two distinct keys compare cleanly as less-than or greater-than.",
+	"role": "constraint",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["ordered-index", "storage-constraint", "correctness"],
+	"lesson_tags": ["mental-model", "math-formula", "invariants"],
+	"prerequisites": ["key", "comparison", "equality"],
+	"composed_of": [],
+	"related": [
+		"b-tree-index",
+		"lsm-tree-index",
+		"range-scan",
+		"zone-map",
+		"composite-index",
+		"endianness-consistency"
+	],
+	"lesson": "## Why Ordered Indexes Require a Total Order\n\nBinary search, a [[b-tree-index]], an [[lsm-tree-index]], and a [[range-scan]] all rely on one assumption: given any two keys $a$ and $b$, the index can decide unambiguously whether $a$ belongs to the left of $b$, to the right of $b$, or at the same position.\n\nA **total order** is the mathematical constraint that guarantees this. Over a set of keys $K$, a total order $\\le$ ensures that no pair of keys is incomparable and no circular ranking ($a < b < c < a$) can ever exist.\n\nIf a custom comparator breaks total order—for instance, because of floating-point `NaN` or inconsistent string collation—tree lookups silently miss existing records and [[zone-map]] min/max bounds become invalid.\n\n::widget[total-order-axioms]\n\n## Formal Definition\n\nA binary relation $\\le$ on a [[key]] domain $K$ is a **total order** if and only if for all $a, b, c \\in K$:\n\n1. **Reflexivity**: $a \\le a$\n2. **Antisymmetry**: $(a \\le b \\land b \\le a) \\implies a = b$\n3. **Transitivity**: $(a \\le b \\land b \\le c) \\implies a \\le c$\n4. **Totality (Connexity)**: $a \\le b \\lor b \\le a$\n\nEquivalently, using strict [[comparison]] ($<$) and [[equality]] ($=$), any two keys satisfy exactly one of $a < b$, $a = b$, or $a > b$ (trichotomy).\n\n## Practical Invariants for Storage Engines\n\n- **Handle special values explicitly**: IEEE 754 `NaN` fails totality because `NaN < x`, `NaN == x`, and `NaN > x` are all false. Indexes must either reject `NaN` keys or define a canonical sort position (such as sorting `NaN` greater than $+\\infty$).\n- **Lexicographic tuples preserve total order**: A [[composite-index]] over $(k_1, k_2)$ forms a total order whenever each component domain has a total order.\n- **Byte-order consistency**: When comparing raw encoded keys with `memcmp`, [[endianness-consistency]] (such as big-endian unsigned integers) ensures byte comparison matches numeric total order.\n\n> [!WARNING] Never Mutate Collation Mid-Index\n> Changing a string collation or comparator rule after writing an index invalidates transitivity between old and new entries. Always rebuild the index when the ordering relation changes.\n\n## Check Your Understanding\n\n::widget[total-order-quiz]\n",
+	"widgets": {
+		"total-order-axioms": {
+			"type": "diagram",
+			"title": "The Four Axioms of a Total Order",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "ref",
+					"title": "Reflexive",
+					"subtitle": "a <= a",
+					"tone": "primary"
+				},
+				{
+					"id": "anti",
+					"title": "Antisymmetric",
+					"subtitle": "a<=b & b<=a => a=b",
+					"tone": "blue"
+				},
+				{
+					"id": "trans",
+					"title": "Transitive",
+					"subtitle": "a<=b & b<=c => a<=c",
+					"tone": "blue"
+				},
+				{
+					"id": "tot",
+					"title": "Total",
+					"subtitle": "a<=b or b<=a",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "ref",
+					"to": "anti"
+				},
+				{
+					"from": "anti",
+					"to": "trans"
+				},
+				{
+					"from": "trans",
+					"to": "tot"
+				}
+			]
+		},
+		"total-order-quiz": {
+			"type": "quiz",
+			"title": "Total Order in Indexes",
+			"questions": [
+				{
+					"prompt": "Why does IEEE 754 NaN break a standard B-tree comparator unless handled specially?",
+					"options": [
+						{
+							"label": "NaN violates totality: it is neither less than, equal to, nor greater than any number.",
+							"explain": "Correct. Without a defined canonical position for NaN, tree routing becomes inconsistent."
+						},
+						{
+							"label": "NaN takes 128 bits to store.",
+							"explain": "NaN is a normal 32-bit or 64-bit float bit pattern; the issue is its comparison semantics."
+						},
+						{
+							"label": "NaN is always equal to zero.",
+							"explain": "NaN is not equal to any value, not even itself."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

@@ -2,10 +2,10 @@ ConceptMap is a educational tool for generating via LLM a list of concepts for a
 
 https://github.com/manhattantea/concept-map-skill
 
-![](assets/image-20261213-231059.png)
+![](assets/image-20261217-233439.png)
 
 
 ## Quick Start
 
-- `./setup.sh` — install `uv` (if missing), create `.venv`, and sync dependencies
-- `./run.sh` — launch the application
+Still WIP, probably gonna do a more reasonable launcher or binary
+- ./run-web.sh

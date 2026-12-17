@@ -1,35 +1,107 @@
 {
-  "id": "key-uniqueness",
-  "title": "Key Uniqueness",
-  "domain": "data-indexing",
-  "description": "Constraint enforcing that at most one indexed record locator may correspond to any single key value.",
-  "role": "constraint",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "integrity",
-    "storage-constraint",
-    "key-mapping"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "invariants",
-    "comparison"
-  ],
-  "prerequisites": [
-    "index",
-    "key",
-    "record-locator",
-    "equality"
-  ],
-  "composed_of": [],
-  "related": [
-    "key",
-    "cardinality",
-    "content-addressable-index",
-    "hash-index"
-  ],
-  "lesson": ""
+	"id": "key-uniqueness",
+	"title": "Key Uniqueness",
+	"domain": "data-indexing",
+	"description": "Constraint enforcing that at most one indexed record locator may correspond to any single key value.",
+	"role": "constraint",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["integrity", "storage-constraint", "key-mapping"],
+	"lesson_tags": ["mental-model", "invariants", "comparison"],
+	"prerequisites": ["index", "key", "record-locator", "equality"],
+	"composed_of": [],
+	"related": ["key", "cardinality", "content-addressable-index", "hash-index"],
+	"lesson": "## One Key, At Most One Record\n\nWhen you look up a user by `user_id = 42`, you expect either one record or none—never a surprise list of three conflicting accounts. **Key uniqueness** is the [[index]] constraint guaranteeing that each distinct [[key]] value maps to at most one [[record-locator]].\n\nBecause the index enforces this rule on every write, point lookups can stop as soon as they find the first matching entry instead of scanning further for duplicates.\n\n::widget[uniqueness-diagram]\n\n## Invariants\n\n- **Write-time enforcement**: Before inserting `(k, loc)`, the index checks whether an entry with key $k'$ satisfying $k' = k$ under [[equality]] already exists. If it does, the write must either reject with a duplicate-key error or explicitly overwrite (upsert).\n- **Early-exit lookup**: A point lookup for $k$ terminates immediately upon finding the first match—there is never a second valid locator to collect.\n- **Maximum [[cardinality]]**: In a unique index over $N$ live records, the number of distinct keys equals $N$ (cardinality is $1:1$).\n- **Null handling must be explicit**: Storage engines must decide whether missing/null keys are excluded from uniqueness checks or treated as a single equal value.\n\n> [!WARNING] Uniqueness Requires Atomic Check-and-Insert\n> Under concurrent writes, checking for a duplicate and then inserting in two separate steps creates a race condition. Unique indexes hold a latch, lock, or optimistic conflict check across both steps.\n\n## Unique vs. Non-Unique Indexes\n\n| Dimension | Unique Index | Non-Unique Index |\n| :--- | :--- | :--- |\n| **Mapping** | `key -> 0 or 1 locator` | `key -> 0, 1, or many locators` |\n| **Point lookup stop rule** | Stop at first match | Must scan all matching entries or read a list |\n| **Insert cost** | Must verify absence of duplicate | Can append without duplicate check |\n| **Typical use** | Primary keys, email addresses, [[content-addressable-index]] | Status flags, tags, timestamps, foreign keys |\n\n## Check Your Understanding\n\n::widget[uniqueness-quiz]",
+	"widgets": {
+		"uniqueness-diagram": {
+			"type": "diagram",
+			"title": "Unique vs. Non-Unique Key Mapping",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "uk1",
+					"title": "Unique Key: id=42",
+					"subtitle": "at most 1 locator",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "uloc",
+					"title": "Locator (f1, 1024)",
+					"subtitle": "lookup stops here",
+					"tone": "highlight",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "nk1",
+					"title": "Non-Unique Key: role=admin",
+					"subtitle": "many locators allowed",
+					"tone": "blue",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "nloc1",
+					"title": "(f1, 256)",
+					"subtitle": "match 1",
+					"tone": "default",
+					"row": 1,
+					"col": 1
+				},
+				{
+					"id": "nloc2",
+					"title": "(f2, 768)",
+					"subtitle": "match 2",
+					"tone": "default",
+					"row": 1,
+					"col": 2
+				}
+			],
+			"edges": [
+				{
+					"from": "uk1",
+					"to": "uloc",
+					"label": "1:1"
+				},
+				{
+					"from": "nk1",
+					"to": "nloc1",
+					"label": "1:N"
+				},
+				{
+					"from": "nloc1",
+					"to": "nloc2",
+					"label": "continue"
+				}
+			]
+		},
+		"uniqueness-quiz": {
+			"type": "quiz",
+			"title": "Key Uniqueness Check",
+			"questions": [
+				{
+					"prompt": "What lookup optimization does a unique index unlock that a non-unique index cannot use?",
+					"options": [
+						{
+							"label": "Point lookups can stop immediately after finding the first matching key",
+							"explain": "Correct. Because at most one locator can exist for any key, there is never a need to scan further for duplicates."
+						},
+						{
+							"label": "Unique indexes never experience hash collisions",
+							"explain": "Hash collisions happen when two distinct keys hash to the same bucket, regardless of key uniqueness."
+						},
+						{
+							"label": "Unique indexes do not need to check for duplicates on insert",
+							"explain": "The opposite is true: unique indexes must check for duplicates on every insert to enforce the constraint."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

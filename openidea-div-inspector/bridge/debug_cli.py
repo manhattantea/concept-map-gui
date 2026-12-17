@@ -7,11 +7,22 @@ import json
 import os
 import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
 SESSION_DISCOVERY_FILENAME = "oi-div-inspector-session.json"
 DEFAULT_TIMEOUT_SECONDS = 5.0
+DEFAULT_WATCH_EXTENSIONS = (".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".svelte", ".vue")
+DEFAULT_SKIP_DIRS = frozenset({
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "__pycache__",
+    ".venv",
+    ".design-index",
+})
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -149,7 +160,224 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Await returned Promise before serializing value",
     )
+
+    trace_p = sub.add_parser(
+        "trace",
+        help="Watch project files and cross-reference disk save -> site update -> Div Inspector fetch latency",
+    )
+    trace_p.add_argument(
+        "--root",
+        default=".",
+        help="Project root directory to watch for file changes (default: .)",
+    )
+    trace_p.add_argument(
+        "--duration",
+        type=float,
+        default=30.0,
+        help="Seconds to record before printing the report (0 = until Ctrl+C)",
+    )
+    trace_p.add_argument(
+        "--interval-ms",
+        type=int,
+        default=25,
+        help="File-watch polling interval in milliseconds (default: 25)",
+    )
+    trace_p.add_argument(
+        "--extensions",
+        default=",".join(DEFAULT_WATCH_EXTENSIONS),
+        help="Comma-separated file extensions to watch",
+    )
     return parser
+
+
+def _scan_watch_files(root: Path, extensions: tuple[str, ...]) -> dict[str, tuple[int, int]]:
+    snapshot: dict[str, tuple[int, int]] = {}
+    root_str = str(root)
+    for dirpath, dirnames, filenames in os.walk(root_str):
+        dirnames[:] = [d for d in dirnames if d not in DEFAULT_SKIP_DIRS]
+        for fname in filenames:
+            if not fname.lower().endswith(extensions):
+                continue
+            full = os.path.join(dirpath, fname)
+            try:
+                st = os.stat(full)
+                snapshot[full] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+    return snapshot
+
+
+def _correlate_trace(
+    fs_events: list[dict], bridge_events: list[dict]
+) -> dict:
+    cycles: list[dict] = []
+    for idx, fs_ev in enumerate(fs_events):
+        t0 = fs_ev["tsMs"]
+        next_t0 = fs_events[idx + 1]["tsMs"] if idx + 1 < len(fs_events) else t0 + 10000
+        window_end = min(next_t0, t0 + 10000)
+
+        window = [
+            ev
+            for ev in bridge_events
+            if isinstance(ev.get("tsMs"), int) and t0 - 50 <= ev["tsMs"] < window_end
+        ]
+        reloads = [ev for ev in window if ev.get("kind") == "reload"]
+        snaps = [ev for ev in window if ev.get("kind") == "snapshot_updated"]
+        fetches = [ev for ev in window if ev.get("kind") == "plugin_snapshot_fetch"]
+
+        first_reload = reloads[0] if reloads else None
+        last_snap = snaps[-1] if snaps else None
+        matching_fetch = None
+        if last_snap is not None:
+            for f in fetches:
+                if f["tsMs"] >= last_snap["tsMs"] - 10:
+                    matching_fetch = f
+                    break
+        elif fetches:
+            matching_fetch = fetches[0]
+
+        fs_to_reload = (
+            first_reload["tsMs"] - t0 if first_reload is not None else None
+        )
+        reload_to_site = (
+            last_snap["tsMs"] - first_reload["tsMs"]
+            if (first_reload is not None and last_snap is not None)
+            else None
+        )
+        site_to_inspector = (
+            matching_fetch["tsMs"] - last_snap["tsMs"]
+            if (last_snap is not None and matching_fetch is not None)
+            else None
+        )
+        total_e2e = (
+            matching_fetch["tsMs"] - t0 if matching_fetch is not None else None
+        )
+
+        cycles.append(
+            {
+                "path": fs_ev["path"],
+                "fsTsMs": t0,
+                "reloadTsMs": first_reload["tsMs"] if first_reload else None,
+                "siteUpdateCount": len(snaps),
+                "lastSiteUpdateTsMs": last_snap["tsMs"] if last_snap else None,
+                "inspectorFetchTsMs": matching_fetch["tsMs"] if matching_fetch else None,
+                "inspectorFetchReason": (
+                    matching_fetch.get("detail", {}).get("reason")
+                    if matching_fetch
+                    else None
+                ),
+                "missedInspectorFetch": last_snap is not None and matching_fetch is None,
+                "fsToReloadMs": fs_to_reload,
+                "reloadToSiteMs": reload_to_site,
+                "siteToInspectorMs": site_to_inspector,
+                "totalE2eMs": total_e2e,
+            }
+        )
+
+    def _stats(key: str) -> dict | None:
+        vals = sorted(c[key] for c in cycles if isinstance(c[key], int))
+        if not vals:
+            return None
+        return {
+            "count": len(vals),
+            "minMs": vals[0],
+            "medianMs": vals[len(vals) // 2],
+            "maxMs": vals[-1],
+        }
+
+    return {
+        "fsEventCount": len(fs_events),
+        "bridgeEventCount": len(bridge_events),
+        "summary": {
+            "fsToReload": _stats("fsToReloadMs"),
+            "reloadToSite": _stats("reloadToSiteMs"),
+            "siteToInspector": _stats("siteToInspectorMs"),
+            "totalE2e": _stats("totalE2eMs"),
+            "missedInspectorFetches": sum(
+                1 for c in cycles if c["missedInspectorFetch"]
+            ),
+        },
+        "cycles": cycles,
+        "rawBridgeEvents": bridge_events,
+    }
+
+
+def run_trace(
+    port: int,
+    token: str,
+    root: Path,
+    duration_s: float,
+    interval_ms: int,
+    extensions: tuple[str, ...],
+) -> int:
+    status, init_resp = request_bridge(port, token, "GET", "/debug?limit=1")
+    if status != 200 or not isinstance(init_resp, dict):
+        print(json.dumps({"ok": False, "status": status, "error": init_resp}, indent=2))
+        return 1
+
+    last_event_id = int(init_resp.get("latestEventId") or 0)
+    prev_files = _scan_watch_files(root, extensions)
+    fs_events: list[dict] = []
+    bridge_events: list[dict] = []
+    poll_s = max(0.01, interval_ms / 1000.0)
+    start_mono = time.monotonic()
+    last_bridge_poll = 0.0
+
+    sys.stderr.write(
+        f"Tracing {root.resolve()} ({len(prev_files)} files) + bridge :{port} "
+        f"for {duration_s if duration_s > 0 else '∞'}s... Edit & save files now (Ctrl+C to stop).\n"
+    )
+    sys.stderr.flush()
+
+    try:
+        while duration_s <= 0 or (time.monotonic() - start_mono) < duration_s:
+            now_mono = time.monotonic()
+            curr_files = _scan_watch_files(root, extensions)
+            now_ms = int(time.time() * 1000)
+            for path_str, meta in curr_files.items():
+                old = prev_files.get(path_str)
+                if old is not None and old != meta:
+                    rel = os.path.relpath(path_str, str(root)).replace("\\", "/")
+                    fs_events.append(
+                        {"tsMs": now_ms, "path": rel, "size": meta[1]}
+                    )
+                    sys.stderr.write(f"  [fs] {rel} @ {now_ms}\n")
+                    sys.stderr.flush()
+            prev_files = curr_files
+
+            if now_mono - last_bridge_poll >= 0.1:
+                last_bridge_poll = now_mono
+                qs = urllib.parse.urlencode({"since": last_event_id, "limit": 200})
+                b_status, b_resp = request_bridge(port, token, "GET", f"/debug?{qs}")
+                if b_status == 200 and isinstance(b_resp, dict):
+                    last_event_id = max(
+                        last_event_id, int(b_resp.get("latestEventId") or 0)
+                    )
+                    for ev in b_resp.get("bridgeEvents") or []:
+                        bridge_events.append(ev)
+                        kind = ev.get("kind")
+                        detail = ev.get("detail") or {}
+                        sys.stderr.write(
+                            f"  [bridge] {kind} {json.dumps(detail, separators=(',', ':'))}\n"
+                        )
+                        sys.stderr.flush()
+
+            time.sleep(poll_s)
+    except KeyboardInterrupt:
+        pass
+
+    # Final drain so events triggered right before stopping are included.
+    qs = urllib.parse.urlencode({"since": last_event_id, "limit": 200})
+    try:
+        b_status, b_resp = request_bridge(port, token, "GET", f"/debug?{qs}")
+        if b_status == 200 and isinstance(b_resp, dict):
+            bridge_events.extend(b_resp.get("bridgeEvents") or [])
+    except (OSError, http.client.HTTPException):
+        pass
+
+    report = _correlate_trace(fs_events, bridge_events)
+    print(json.dumps(report, indent=2))
+    return 0
 
 
 def main() -> int:
@@ -212,6 +440,20 @@ def main() -> int:
             if status == 200:
                 print(json.dumps(resp, indent=2))
                 return 0
+        elif args.command == "trace":
+            exts = tuple(
+                e.strip().lower()
+                for e in args.extensions.split(",")
+                if e.strip()
+            ) or DEFAULT_WATCH_EXTENSIONS
+            return run_trace(
+                port,
+                token,
+                Path(args.root),
+                args.duration,
+                args.interval_ms,
+                exts,
+            )
         else:
             status, resp = (0, f"Unknown command: {args.command}")
     except (OSError, http.client.HTTPException) as exc:

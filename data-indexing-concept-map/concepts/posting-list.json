@@ -1,35 +1,171 @@
 {
-  "id": "posting-list",
-  "title": "Posting List",
-  "domain": "data-indexing",
-  "description": "Ordered list of record locators matching a single term or tag inside an inverted index.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "inverted-index",
-    "search",
-    "storage-unit"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "worked-example",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "record-locator",
-    "list",
-    "comparison"
-  ],
-  "composed_of": [],
-  "related": [
-    "inverted-index",
-    "boolean-query-evaluation",
-    "bitmap",
-    "faceted-index",
-    "record-locator"
-  ],
-  "lesson": ""
+	"id": "posting-list",
+	"title": "Posting List",
+	"domain": "data-indexing",
+	"description": "Ordered list of record locators matching a single term or tag inside an inverted index.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": [
+		"inverted-index",
+		"search",
+		"storage-unit"
+	],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet"
+	],
+	"prerequisites": [
+		"record-locator",
+		"list",
+		"comparison"
+	],
+	"composed_of": [],
+	"related": [
+		"inverted-index",
+		"boolean-query-evaluation",
+		"bitmap",
+		"faceted-index",
+		"record-locator"
+	],
+	"lesson": "## A Sorted Book Index for Every Term\n\nLook at the back of a textbook: next to the word *hashing*, you see `14, 29, 88, 104`. You do not flip through every chapter to find those pages, and because the page numbers are sorted, you can intersect two topics in one linear pass.\n\nIn an [[inverted-index]], a **posting list** is that sorted [[list]] of [[record-locator|record locators]] (often compact integer document IDs) for a single term or tag. Keeping every posting list in ascending order turns multi-term [[boolean-query-evaluation]] (`AND`, `OR`, `NOT`) into a fast merge scan using simple [[comparison]].\n\n## Worked Trace: Intersecting Two Posting Lists (`AND`)\n\n> [!WALKTHROUGH] Evaluating `\"rust\" AND \"index\"`\n> Suppose `\"rust\"` has posting list `[2, 5, 9, 14]` and `\"index\"` has `[1, 5, 11, 14]`. Two pointers advance in lockstep, emitting matches whenever both point to the same locator.\n\n::widget[posting-intersect-stepper]\n\nBecause both lists are sorted, each pointer only moves forward. Intersecting lists of lengths $m$ and $n$ takes $O(m + n)$ time—never $O(m \cdot n)$.\n\n## Minimal Merge-Intersection Implementation\n\n```python\ndef intersect_postings(a: list[int], b: list[int]) -> list[int]:\n    i = j = 0\n    result: list[int] = []\n    while i < len(a) and j < len(b):\n        if a[i] == b[j]:\n            result.append(a[i])\n            i += 1\n            j += 1\n        elif a[i] < b[j]:\n            i += 1\n        else:\n            j += 1\n    return result\n```\n\n> [!NOTE] Delta Encoding and Skip Pointers\n> Because posting lists are strictly sorted, engines often store gaps between consecutive IDs (e.g., `[2, 5, 9, 14]` becomes `[2, +3, +4, +5]`) so small integers compress tightly. For very long lists, skip pointers or a [[bitmap]] let the reader jump over large non-matching ranges.\n\n## Check Your Understanding\n\n::widget[posting-quiz]",
+	"widgets": {
+		"posting-intersect-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"title": "Intersecting \"rust\" [2, 5, 9, 14] with \"index\" [1, 5, 11, 14]",
+			"index_labels": ["a[0]", "a[1]", "a[2]", "a[3]", "b[0]", "b[1]", "b[2]", "b[3]"],
+			"steps": [
+				{
+					"label": "Compare 2 vs 1",
+					"items": ["2", "5", "9", "14", "1", "5", "11", "14"],
+					"states": {
+						"0": "compare",
+						"4": "compare"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "i",
+							"position": "top",
+							"tone": "primary"
+						},
+						{
+							"index": 4,
+							"label": "j",
+							"position": "top",
+							"tone": "warning"
+						}
+					],
+					"note": "1 < 2, so advance j to b[1] (5)."
+				},
+				{
+					"label": "Compare 2 vs 5",
+					"items": ["2", "5", "9", "14", "1", "5", "11", "14"],
+					"states": {
+						"0": "compare",
+						"5": "compare",
+						"4": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "i",
+							"position": "top",
+							"tone": "primary"
+						},
+						{
+							"index": 5,
+							"label": "j",
+							"position": "top",
+							"tone": "warning"
+						}
+					],
+					"note": "2 < 5, so advance i to a[1] (5)."
+				},
+				{
+					"label": "Match on 5",
+					"items": ["2", "5", "9", "14", "1", "5", "11", "14"],
+					"states": {
+						"0": "muted",
+						"4": "muted",
+						"1": "found",
+						"5": "found"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "i",
+							"position": "top",
+							"tone": "highlight"
+						},
+						{
+							"index": 5,
+							"label": "j",
+							"position": "top",
+							"tone": "highlight"
+						}
+					],
+					"note": "5 == 5! Emit 5 to result, then advance both i and j."
+				},
+				{
+					"label": "Advance past 9 and 11, match 14",
+					"items": ["2", "5", "9", "14", "1", "5", "11", "14"],
+					"states": {
+						"0": "muted",
+						"1": "sorted",
+						"2": "muted",
+						"3": "found",
+						"4": "muted",
+						"5": "sorted",
+						"6": "muted",
+						"7": "found"
+					},
+					"pointers": [
+						{
+							"index": 3,
+							"label": "i",
+							"position": "top",
+							"tone": "highlight"
+						},
+						{
+							"index": 7,
+							"label": "j",
+							"position": "top",
+							"tone": "highlight"
+						}
+					],
+					"note": "After skipping 9 (< 11) and 11 (< 14), 14 == 14 matches. Final result: [5, 14]."
+				}
+			]
+		},
+		"posting-quiz": {
+			"type": "quiz",
+			"title": "Posting List Check",
+			"questions": [
+				{
+					"prompt": "Why are posting lists kept in sorted order by record locator?",
+					"options": [
+						{
+							"label": "So multi-term AND/OR queries can merge lists in linear O(m + n) time and delta-compress IDs",
+							"explain": "Correct. Sorted order enables two-pointer merges, skip-pointer jumps, and compact delta encoding."
+						},
+						{
+							"label": "So every term maps to at most one document",
+							"explain": "A single term typically matches many documents; sorting does not restrict the list length."
+						},
+						{
+							"label": "So the inverted index never needs a dictionary of terms",
+							"explain": "The term dictionary is still required to locate the posting list for a given term."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

@@ -1,36 +1,87 @@
 {
-  "id": "type-tag",
-  "title": "Type Tag",
-  "domain": "data-indexing",
-  "description": "Compact numeric or enum identifier prefixing a binary chunk to declare the structural type of its payload.",
-  "role": "primitive",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "type-system",
-    "storage-primitive"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "worked-example",
-    "invariants"
-  ],
-  "prerequisites": [
-    "tag",
-    "enumeration",
-    "byte"
-  ],
-  "composed_of": [],
-  "related": [
-    "tag",
-    "type-registry",
-    "tlv-encoding",
-    "binary-chunk",
-    "self-description",
-    "forward-compatibility"
-  ],
-  "lesson": ""
+	"id": "type-tag",
+	"title": "Type Tag",
+	"domain": "data-indexing",
+	"description": "Compact numeric or enum identifier prefixing a binary chunk to declare the structural type of its payload.",
+	"role": "primitive",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "type-system", "storage-primitive"],
+	"lesson_tags": ["mental-model", "worked-example", "invariants"],
+	"prerequisites": ["tag", "enumeration", "byte"],
+	"composed_of": [],
+	"related": [
+		"tag",
+		"type-registry",
+		"tlv-encoding",
+		"binary-chunk",
+		"self-description",
+		"forward-compatibility"
+	],
+	"lesson": "## Why Type Tags Exist\n\nA binary file is just a flat sequence of [[byte]] values. If a file mixes user records, audit events, and index blocks in the same stream, a reader cannot tell which decoder to run by looking at raw payload bytes alone.\n\nA **type tag** solves this by placing a compact numeric [[enumeration]] value at the start of each [[binary-chunk]]. It is a specialized [[tag]] whose sole job is declaring the structural layout of the bytes that follow.\n\nPaired with a length field in [[tlv-encoding]], a type tag gives a file [[self-description]]: the reader inspects the tag, looks up the matching schema in a [[type-registry]], and dispatches the right decoder.\n\n::widget[type-tag-dispatch]\n\n## Tracing a Type-Tag Dispatch\n\n> [!WALKTHROUGH] Decoding a Mixed Binary Stream\n> Suppose a log format assigns 1-byte type tags: `0x01` = `UserRecord`, `0x02` = `OrderEvent`, `0x03` = `Checkpoint`.\n>\n> The reader encounters a chunk starting with bytes `0x02 0x00 0x10 ...`:\n> 1. Read the first [[byte]]: `0x02`.\n> 2. Look up `0x02` in the [[type-registry]] -> `OrderEvent`.\n> 3. Read the length header `0x0010` (16 bytes) and pass those 16 payload bytes to `decode_order_event()`.\n>\n> If the next chunk begins with `0x09` (an unknown tag from a newer writer), the reader cannot decode it, but it can still skip the chunk safely when length-framed, preserving [[forward-compatibility]].\n\n## Type Tag Invariants\n\n- **Stability across versions**: Once a numeric value is assigned to a record type, never reassign it to a different schema. Retiring a type means reserving its number forever.\n- **Fixed width or self-delimiting width**: Every reader must agree on how many bytes the type tag occupies (for example, 1-byte `u8`, 4-byte FourCC, or a varint) before reading the rest of the header.\n- **Uniqueness within a registry**: Two distinct payload layouts in the same stream must never share a type tag.\n\n> [!NOTE] Numeric Tags vs. String Names\n> Storing `0x02` takes 1 byte instead of 10 bytes for `\"OrderEvent\"`. Over millions of chunks, compact numeric tags save both storage space and comparison cycles.\n\n## Check Your Understanding\n\n::widget[type-tag-quiz]\n",
+	"widgets": {
+		"type-tag-dispatch": {
+			"type": "diagram",
+			"title": "Type Tag Dispatch Flow",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "tag",
+					"title": "Type Tag (0x02)",
+					"subtitle": "1-byte prefix",
+					"tone": "primary"
+				},
+				{
+					"id": "reg",
+					"title": "Type Registry",
+					"subtitle": "0x02 -> OrderEvent",
+					"tone": "blue"
+				},
+				{
+					"id": "dec",
+					"title": "OrderEvent Decoder",
+					"subtitle": "Parses payload bytes",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "tag",
+					"to": "reg",
+					"label": "lookup"
+				},
+				{
+					"from": "reg",
+					"to": "dec",
+					"label": "dispatch"
+				}
+			]
+		},
+		"type-tag-quiz": {
+			"type": "quiz",
+			"title": "Type Tag Invariants",
+			"questions": [
+				{
+					"prompt": "Why must a retired type tag number never be reassigned to a new record schema?",
+					"options": [
+						{
+							"label": "Old files still contain that number, so readers would apply the wrong decoder to historical chunks.",
+							"explain": "Correct. Reusing a tag breaks backward compatibility and corrupts reads of archived data."
+						},
+						{
+							"label": "Type tags must always be sequential with no gaps.",
+							"explain": "Gaps in tag numbers are completely fine; stability is what matters."
+						},
+						{
+							"label": "The CPU cannot compare non-contiguous integers.",
+							"explain": "CPUs compare any integers equally well; the constraint is schema compatibility."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

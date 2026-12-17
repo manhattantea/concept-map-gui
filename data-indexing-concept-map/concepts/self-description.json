@@ -1,36 +1,93 @@
 {
-  "id": "self-description",
-  "title": "Self-Description",
-  "domain": "data-indexing",
-  "description": "Property of binary formats carrying embedded type tags and lengths so readers can parse chunks without external schemas.",
-  "role": "property",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "schema-evolution",
-    "file-format"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "comparison"
-  ],
-  "prerequisites": [
-    "binary-chunk",
-    "type-tag",
-    "tlv-encoding",
-    "metadata"
-  ],
-  "composed_of": [],
-  "related": [
-    "tlv-encoding",
-    "binary-chunk",
-    "type-tag",
-    "type-registry",
-    "forward-compatibility"
-  ],
-  "lesson": ""
+	"id": "self-description",
+	"title": "Self-Description",
+	"domain": "data-indexing",
+	"description": "Property of binary formats carrying embedded type tags and lengths so readers can parse chunks without external schemas.",
+	"role": "property",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "schema-evolution", "file-format"],
+	"lesson_tags": ["mental-model", "visual-diagram", "comparison"],
+	"prerequisites": ["binary-chunk", "type-tag", "tlv-encoding", "metadata"],
+	"composed_of": [],
+	"related": [
+		"tlv-encoding",
+		"binary-chunk",
+		"type-tag",
+		"type-registry",
+		"forward-compatibility"
+	],
+	"lesson": "## Why Self-Description Matters\n\nImagine opening an archived binary data file five years after it was written, only to discover the original struct definition is gone. Without structural hints inside the file, the raw bytes are undecodable noise.\n\n**Self-description** is the property of a binary format that embeds its own framing and structural [[metadata]]—such as [[type-tag]] headers and explicit lengths from [[tlv-encoding]]—directly inside each [[binary-chunk]]. A reader can inspect, walk, and filter the file without relying on an out-of-band schema file.\n\nSelf-description exists on a spectrum: lightweight formats embed only numeric tags (resolved via a [[type-registry]]) and byte lengths, while fully self-describing formats also embed field names and types in the file header.\n\n::widget[self-description-diagram]\n\n## Self-Describing vs. Schema-External Formats\n\n| Dimension | Self-Describing (e.g., TLV chunks, Parquet, CBOR) | Schema-External (e.g., raw C structs, bare Protobuf) |\n| :--- | :--- | :--- |\n| **Storage overhead** | Higher: repeats tags, lengths, or header schemas | Minimal: payload bytes only |\n| **Standalone inspection** | Generic tools can walk and dump chunks | Requires matching external schema file |\n| **[[forward-compatibility]]** | Unknown chunks are skipped cleanly via length | Reader breaks if layout shifts unexpectedly |\n| **Best fit** | Long-lived archives, interchange files, extensible logs | Tight inner-loop IPC where both ends share a build |\n\n> [!NOTE] Partial Self-Description Is Often Enough\n> You do not need to repeat string field names on every record to gain self-description. Storing a compact schema table once in the file header and referencing it with 1-byte [[type-tag]] values keeps overhead tiny while keeping the file standalone.\n\n## Check Your Understanding\n\n::widget[self-description-quiz]\n",
+	"widgets": {
+		"self-description-diagram": {
+			"type": "diagram",
+			"title": "Self-Describing File vs. External-Schema File",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "self",
+					"title": "Self-Describing File",
+					"subtitle": "Header + Type Tags + Lengths + Payloads",
+					"tone": "primary"
+				},
+				{
+					"id": "reader",
+					"title": "Generic Reader",
+					"subtitle": "Walks & inspects standalone",
+					"tone": "highlight"
+				},
+				{
+					"id": "ext",
+					"title": "Raw Binary File",
+					"subtitle": "Unframed payload bytes only",
+					"tone": "muted"
+				},
+				{
+					"id": "need",
+					"title": "External Schema",
+					"subtitle": "Required before any parse",
+					"tone": "warning"
+				}
+			],
+			"edges": [
+				{
+					"from": "self",
+					"to": "reader",
+					"label": "parses directly"
+				},
+				{
+					"from": "ext",
+					"to": "need",
+					"label": "depends on",
+					"style": "dashed"
+				}
+			]
+		},
+		"self-description-quiz": {
+			"type": "quiz",
+			"title": "Self-Description Trade-Offs",
+			"questions": [
+				{
+					"prompt": "What is the main trade-off of making a binary format self-describing?",
+					"options": [
+						{
+							"label": "It adds metadata overhead (tags, lengths, or embedded schemas) in exchange for standalone parsing and easier schema evolution.",
+							"explain": "Correct. Self-description trades a small amount of space for independence and extensibility."
+						},
+						{
+							"label": "It prevents the file from storing binary integers.",
+							"explain": "Self-describing formats routinely store binary integers, floats, and raw byte buffers."
+						},
+						{
+							"label": "It makes chunk skipping impossible.",
+							"explain": "Self-description with explicit lengths is what enables chunk skipping."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

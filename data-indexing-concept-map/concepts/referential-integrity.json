@@ -1,37 +1,104 @@
 {
-  "id": "referential-integrity",
-  "title": "Referential Integrity",
-  "domain": "data-indexing",
-  "description": "Constraint guaranteeing every record locator stored in an index points to an existing, valid record.",
-  "role": "constraint",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "integrity",
-    "storage-constraint",
-    "correctness"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "invariants",
-    "worked-example"
-  ],
-  "prerequisites": [
-    "index",
-    "record-locator",
-    "file-id",
-    "offset",
-    "record"
-  ],
-  "composed_of": [],
-  "related": [
-    "record-locator",
-    "secondary-index",
-    "reindexing",
-    "tombstone",
-    "file-id"
-  ],
-  "lesson": ""
+	"id": "referential-integrity",
+	"title": "Referential Integrity",
+	"domain": "data-indexing",
+	"description": "Constraint guaranteeing every record locator stored in an index points to an existing, valid record.",
+	"role": "constraint",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["integrity", "storage-constraint", "correctness"],
+	"lesson_tags": ["mental-model", "invariants", "worked-example"],
+	"prerequisites": ["index", "record-locator", "file-id", "offset", "record"],
+	"composed_of": [],
+	"related": [
+		"record-locator",
+		"secondary-index",
+		"reindexing",
+		"tombstone",
+		"file-id"
+	],
+	"lesson": "## No Dangling Pointers in the Index\n\nAn [[index]] does not store full records; it stores [[record-locator|record locators]]—pairs of `(`[[file-id]]`, `[[offset]]`)`—pointing into data files. If a data file is compacted, truncated, or a [[record]] is deleted without updating the index, that locator becomes a dangling pointer.\n\n**Referential integrity** is the storage constraint guaranteeing that every locator stored in an index resolves to an existing, valid record (or a recognized [[tombstone]] during deferred cleanup).\n\n## How Integrity Breaks\n\nReferential integrity fails whenever the physical location of a record changes out of sync with the index:\n\n- **Uncoordinated deletion**: Removing a record from the data file while leaving its entry in a [[secondary-index]].\n- **Compaction / relocation**: Rewriting segment `file_id = 3` into `file_id = 7` at new offsets without updating or rebuilding affected indexes.\n- **Partial crash**: Writing the index entry before flushing the data record, then crashing before the data file persists.\n\n## Worked Trace: Safe Compaction vs. Dangling Locator\n\n> [!WALKTHROUGH] Relocating Record `R9` During Segment Compaction\n> Trace what happens when `R9` moves from `(file 2, offset 400)` to `(file 5, offset 128)`.\n\n::widget[ref-integrity-trace]\n\nUpdating the index before retiring `file 2` keeps every locator valid at every instant. Deleting `file 2` first would leave concurrent readers chasing a dead `(file 2, 400)` pointer.\n\n## Invariants\n\n- **Write-before-index**: Persist (or WAL-log) the target [[record]] before exposing its [[record-locator]] in any index.\n- **Atomic or ordered retirement**: Never delete or overwrite a data segment referenced by a live index entry until all referencing entries are updated or marked via [[tombstone]].\n- **Validation on dereference**: When following a locator `(file_id, offset)`, verify the record header or key matches the lookup key so any corruption fails loudly rather than returning wrong data.\n- **Recovery via [[reindexing]]**: If an index loses synchronization with the source data files, rebuilding the index from the authoritative data files restores referential integrity.\n\n> [!WARNING] Secondary Indexes Multiply the Blast Radius\n> Moving one record in a data file invalidates its physical offset in every [[secondary-index]] pointing to it. That is why many engines have secondary indexes point to a logical primary key instead of a raw `(file_id, offset)`.\n\n## Check Your Understanding\n\n::widget[ref-integrity-quiz]",
+	"widgets": {
+		"ref-integrity-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Preserving Referential Integrity During Compaction",
+			"steps": [
+				{
+					"label": "Initial state",
+					"action": "Index points to active segment file 2",
+					"state": {
+						"index_entry": "R9 -> (file 2, 400)",
+						"file_2": "live (R9 at 400)",
+						"file_5": "not created",
+						"integrity": "VALID"
+					},
+					"changed": ["index_entry", "file_2", "integrity"],
+					"note": "Every locator in the index resolves to a live record."
+				},
+				{
+					"label": "Copy record to new segment",
+					"action": "Write R9 to (file 5, 128) and fsync",
+					"state": {
+						"index_entry": "R9 -> (file 2, 400)",
+						"file_2": "live (R9 at 400)",
+						"file_5": "live (R9 at 128)",
+						"integrity": "VALID"
+					},
+					"changed": ["file_5"],
+					"note": "Both copies exist safely on disk; readers still follow file 2."
+				},
+				{
+					"label": "Swap index locator",
+					"action": "Update index: R9 -> (file 5, 128)",
+					"state": {
+						"index_entry": "R9 -> (file 5, 128)",
+						"file_2": "live (unreferenced)",
+						"file_5": "live (R9 at 128)",
+						"integrity": "VALID"
+					},
+					"changed": ["index_entry", "file_2"],
+					"note": "Now the index points to file 5. File 2 is no longer referenced."
+				},
+				{
+					"label": "Retire old segment",
+					"action": "Delete file 2 safely",
+					"state": {
+						"index_entry": "R9 -> (file 5, 128)",
+						"file_2": "deleted",
+						"file_5": "live (R9 at 128)",
+						"integrity": "VALID"
+					},
+					"changed": ["file_2"],
+					"note": "Deleting file 2 only after the index swap guarantees zero dangling pointers."
+				}
+			]
+		},
+		"ref-integrity-quiz": {
+			"type": "quiz",
+			"title": "Referential Integrity Check",
+			"questions": [
+				{
+					"prompt": "Why must a storage engine persist a new record before inserting its locator into an index?",
+					"options": [
+						{
+							"label": "So a crash or concurrent read can never observe an index entry pointing to a nonexistent record",
+							"explain": "Correct. Writing the record first ensures every published locator resolves to valid bytes."
+						},
+						{
+							"label": "Because indexes cannot store file IDs until the file is closed",
+							"explain": "File IDs and offsets are known as soon as the record is allocated, but publishing them before the record is durable risks dangling pointers."
+						},
+						{
+							"label": "To guarantee that every key in the index is unique",
+							"explain": "Key uniqueness is a separate constraint from referential integrity."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

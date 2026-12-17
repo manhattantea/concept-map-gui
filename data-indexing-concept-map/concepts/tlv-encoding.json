@@ -1,38 +1,164 @@
 {
-  "id": "tlv-encoding",
-  "title": "Tag-Length-Value Encoding",
-  "domain": "data-indexing",
-  "description": "Binary framing layout storing a type tag, explicit byte length, and raw value bytes in sequence.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "file-format",
-    "encoding"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "worked-example",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "type-tag",
-    "integer",
-    "byte",
-    "offset",
-    "arithmetic"
-  ],
-  "composed_of": [],
-  "related": [
-    "binary-chunk",
-    "type-tag",
-    "chunk-skipping",
-    "self-description",
-    "forward-compatibility"
-  ],
-  "lesson": ""
+	"id": "tlv-encoding",
+	"title": "Tag-Length-Value Encoding",
+	"domain": "data-indexing",
+	"description": "Binary framing layout storing a type tag, explicit byte length, and raw value bytes in sequence.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "file-format", "encoding"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet"
+	],
+	"prerequisites": ["type-tag", "integer", "byte", "offset", "arithmetic"],
+	"composed_of": [],
+	"related": [
+		"binary-chunk",
+		"type-tag",
+		"chunk-skipping",
+		"self-description",
+		"forward-compatibility"
+	],
+	"lesson": "## Why Tag-Length-Value Encoding Exists\n\nIf you concatenate variable-length records into a binary stream without framing, a reader cannot tell where one record ends and the next begins. Sentinel delimiters (like a null [[byte]]) fail whenever the payload itself can contain arbitrary binary data.\n\n**Tag-Length-Value (TLV) encoding** solves this by prefixing every payload with two fixed-format header fields: a [[type-tag]] (`T`) declaring what the payload is, and an [[integer]] byte length (`L`) declaring how many value bytes (`V`) follow.\n\nBecause the length is explicit, a reader can locate the next [[offset]] with simple [[arithmetic]]—without ever parsing the value bytes. That makes TLV the foundation of [[binary-chunk]] formats, [[chunk-skipping]], [[self-description]], and [[forward-compatibility]].\n\n::widget[tlv-layout-diagram]\n\n## Tracing a TLV Stream\n\n> [!WALKTHROUGH] Decoding Two Consecutive TLV Frames\n> Suppose `T` is a 1-byte unsigned integer and `L` is a 2-byte big-endian unsigned integer (`header_size = 3`).\n>\n> Consider the 10-byte buffer: `01 00 02 48 69 02 00 02 00 2A`\n> 1. At offset `0`: `T = 0x01`, `L = 0x0002` (2 bytes). Value is bytes `[3..5)` = `48 69` (`\"Hi\"`).\n> 2. Advance offset: `0 + 3 + 2 = 5`.\n> 3. At offset `5`: `T = 0x02`, `L = 0x0002` (2 bytes). Value is bytes `[8..10)` = `00 2A` (`42`).\n> 4. Advance offset: `5 + 3 + 2 = 10` (end of buffer).\n\n::widget[tlv-stepper]\n\n## Minimal TLV Encoder and Decoder\n\n```python\nimport struct\n\nHEADER_FMT = \">BH\"  # 1-byte tag, 2-byte big-endian length\nHEADER_SIZE = struct.calcsize(HEADER_FMT)\n\ndef encode_tlv(tag: int, value: bytes) -> bytes:\n    return struct.pack(HEADER_FMT, tag, len(value)) + value\n\ndef iter_tlv(buf: bytes):\n    offset = 0\n    while offset < len(buf):\n        tag, length = struct.unpack_from(HEADER_FMT, buf, offset)\n        start = offset + HEADER_SIZE\n        end = start + length\n        if end > len(buf):\n            raise ValueError(\"Truncated TLV frame\")\n        yield tag, buf[start:end]\n        offset = end\n```\n\n> [!WARNING] Validate Length Bounds\n> Always check `end <= len(buf)` before slicing. A corrupted or malicious length field can otherwise trigger out-of-bounds reads or huge memory allocations.\n\n## Check Your Understanding\n\n::widget[tlv-quiz]\n",
+	"widgets": {
+		"tlv-layout-diagram": {
+			"type": "diagram",
+			"title": "TLV Frame Structure",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "t",
+					"title": "Tag (T)",
+					"subtitle": "1 byte: type ID",
+					"tone": "primary"
+				},
+				{
+					"id": "l",
+					"title": "Length (L)",
+					"subtitle": "2 bytes: payload size",
+					"tone": "blue"
+				},
+				{
+					"id": "v",
+					"title": "Value (V)",
+					"subtitle": "L raw payload bytes",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "t",
+					"to": "l"
+				},
+				{
+					"from": "l",
+					"to": "v",
+					"label": "frames L bytes"
+				}
+			]
+		},
+		"tlv-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"title": "Stepping Through a 10-Byte TLV Buffer",
+			"style": "boxes",
+			"index_labels": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+			"steps": [
+				{
+					"label": "Read Frame 1 Header",
+					"items": ["01", "00", "02", "48", "69", "02", "00", "02", "00", "2A"],
+					"states": {
+						"0": "active",
+						"1": "compare",
+						"2": "compare"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "offset=0",
+							"position": "top"
+						}
+					],
+					"note": "Tag = 0x01, Length = 2 bytes."
+				},
+				{
+					"label": "Slice Frame 1 Value",
+					"items": ["01", "00", "02", "48", "69", "02", "00", "02", "00", "2A"],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "muted",
+						"3": "found",
+						"4": "found"
+					},
+					"pointers": [
+						{
+							"index": 3,
+							"label": "start",
+							"position": "top"
+						},
+						{
+							"index": 5,
+							"label": "next=5",
+							"position": "bottom"
+						}
+					],
+					"note": "Value bytes [3..5) are 48 69 (\"Hi\"). Next frame starts at offset 0 + 3 + 2 = 5."
+				},
+				{
+					"label": "Read Frame 2 Header & Value",
+					"items": ["01", "00", "02", "48", "69", "02", "00", "02", "00", "2A"],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "active",
+						"6": "compare",
+						"7": "compare",
+						"8": "found",
+						"9": "found"
+					},
+					"pointers": [
+						{
+							"index": 5,
+							"label": "offset=5",
+							"position": "top"
+						}
+					],
+					"note": "Tag = 0x02, Length = 2 bytes. Value bytes [8..10) are 00 2A (42)."
+				}
+			]
+		},
+		"tlv-quiz": {
+			"type": "quiz",
+			"title": "TLV Framing Check",
+			"questions": [
+				{
+					"prompt": "Why does TLV encoding handle arbitrary binary payloads better than a delimiter byte like 0x00?",
+					"options": [
+						{
+							"label": "The explicit length field marks the exact boundary without scanning or escaping payload bytes.",
+							"explain": "Correct. Any byte value—including 0x00—can appear freely inside the value."
+						},
+						{
+							"label": "TLV payloads are always fixed at 64 bytes.",
+							"explain": "TLV specifically supports variable-length payloads."
+						},
+						{
+							"label": "TLV compresses repeated zero bytes automatically.",
+							"explain": "TLV is a framing layout, not a compression algorithm."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

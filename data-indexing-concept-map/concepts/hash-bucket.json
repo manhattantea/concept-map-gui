@@ -1,33 +1,133 @@
 {
-  "id": "hash-bucket",
-  "title": "Hash Bucket",
-  "domain": "data-indexing",
-  "description": "Fixed slot or container in a hash index holding entries whose keys map to the same hash value.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "hashing",
-    "hash-index",
-    "storage-unit"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "index-entry",
-    "array"
-  ],
-  "composed_of": [],
-  "related": [
-    "hash-index",
-    "hashing",
-    "collision-resolution",
-    "index-entry"
-  ],
-  "lesson": ""
+	"id": "hash-bucket",
+	"title": "Hash Bucket",
+	"domain": "data-indexing",
+	"description": "Fixed slot or container in a hash index holding entries whose keys map to the same hash value.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["hashing", "hash-index", "storage-unit"],
+	"lesson_tags": ["mental-model", "visual-diagram", "code-snippet"],
+	"prerequisites": ["index-entry", "array"],
+	"composed_of": [],
+	"related": ["hash-index", "hashing", "collision-resolution", "index-entry"],
+	"lesson": "## A Mailroom Pigeonhole for Index Entries\n\nWhen [[hashing]] turns a key into an integer from `0` to `M - 1`, that integer needs a concrete place to land. A **hash bucket** is that landing slot: a fixed container inside the backing [[array]] of a [[hash-index]] that stores every [[index-entry]] routed to that slot index.\n\nBecause buckets sit at contiguous offsets in an array or fixed-size page table, jumping to bucket `i` takes $O(1)$ address arithmetic—no tree traversal required.\n\n## Inside a Bucket Array\n\nEach bucket can be empty, hold a single [[index-entry]], or hold several colliding entries depending on the [[collision-resolution]] strategy.\n\n::widget[bucket-layout]\n\nNotice how Bucket `0` holds two entries (`k_12` and `k_44`) because both keys mapped to slot `0`, while Bucket `1` is empty.\n\n## Minimal Bucket Representation\n\nIn a chaining layout, each bucket is a small container (a dynamic list or a fixed-size disk page with an overflow pointer) storing `(key, locator)` pairs:\n\n```python\nclass HashBucket:\n    def __init__(self) -> None:\n        self.entries: list[tuple[bytes, int]] = []\n\n    def find(self, key: bytes) -> int | None:\n        for k, locator in self.entries:\n            if k == key:\n                return locator\n        return None\n\n    def upsert(self, key: bytes, locator: int) -> None:\n        for i, (k, _) in enumerate(self.entries):\n            if k == key:\n                self.entries[i] = (key, locator)\n                return\n        self.entries.append((key, locator))\n```\n\n> [!NOTE] On-Disk Buckets Are Usually Fixed Pages\n> In disk-backed indexes, a hash bucket is typically a fixed 4 KB or 8 KB page holding dozens of entries at once. Reading one bucket costs a single disk I/O, and only an overflowing bucket needs a linked overflow page.\n\n## Check Your Understanding\n\n::widget[bucket-quiz]",
+	"widgets": {
+		"bucket-layout": {
+			"type": "diagram",
+			"title": "Hash Index Bucket Array (M = 4)",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "b0",
+					"title": "Bucket 0",
+					"subtitle": "2 entries",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "b1",
+					"title": "Bucket 1",
+					"subtitle": "empty",
+					"tone": "muted",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "b2",
+					"title": "Bucket 2",
+					"subtitle": "1 entry",
+					"tone": "primary",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "b3",
+					"title": "Bucket 3",
+					"subtitle": "1 entry",
+					"tone": "primary",
+					"row": 3,
+					"col": 0
+				},
+				{
+					"id": "e0a",
+					"title": "(k_12, off:120)",
+					"subtitle": "hash % 4 = 0",
+					"tone": "highlight",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "e0b",
+					"title": "(k_44, off:880)",
+					"subtitle": "hash % 4 = 0",
+					"tone": "highlight",
+					"row": 0,
+					"col": 2
+				},
+				{
+					"id": "e2a",
+					"title": "(k_06, off:400)",
+					"subtitle": "hash % 4 = 2",
+					"tone": "default",
+					"row": 2,
+					"col": 1
+				},
+				{
+					"id": "e3a",
+					"title": "(k_19, off:640)",
+					"subtitle": "hash % 4 = 3",
+					"tone": "default",
+					"row": 3,
+					"col": 1
+				}
+			],
+			"edges": [
+				{
+					"from": "b0",
+					"to": "e0a"
+				},
+				{
+					"from": "e0a",
+					"to": "e0b",
+					"label": "next"
+				},
+				{
+					"from": "b2",
+					"to": "e2a"
+				},
+				{
+					"from": "b3",
+					"to": "e3a"
+				}
+			]
+		},
+		"bucket-quiz": {
+			"type": "quiz",
+			"title": "Hash Bucket Check",
+			"questions": [
+				{
+					"prompt": "Why does a hash bucket store the full key (or key reference) alongside the record locator?",
+					"options": [
+						{
+							"label": "Multiple distinct keys can map to the same bucket, so lookup must verify exact key equality",
+							"explain": "Correct. Matching the bucket index only narrows the search; comparing keys distinguishes colliding entries."
+						},
+						{
+							"label": "Because the bucket array cannot be indexed by an integer",
+							"explain": "The bucket array is indexed directly by the integer hash modulo M."
+						},
+						{
+							"label": "To keep the bucket sorted for binary search across the entire database",
+							"explain": "Hash buckets do not maintain global sort order across keys."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

@@ -1,40 +1,113 @@
 {
-  "id": "hashing",
-  "title": "Hashing",
-  "domain": "data-indexing",
-  "description": "Deterministic function mapping arbitrary-length key bytes to fixed-width integer digests for bucket selection.",
-  "role": "operation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "hashing",
-    "key-mapping",
-    "core-operation"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "worked-example",
-    "code-snippet",
-    "invariants"
-  ],
-  "prerequisites": [
-    "key",
-    "byte",
-    "integer",
-    "arithmetic",
-    "bitwise-operation",
-    "modulo"
-  ],
-  "composed_of": [],
-  "related": [
-    "hash-index",
-    "hash-bucket",
-    "collision-resolution",
-    "bloom-filter",
-    "content-addressable-index",
-    "hash-determinism"
-  ],
-  "lesson": ""
+	"id": "hashing",
+	"title": "Hashing",
+	"domain": "data-indexing",
+	"description": "Deterministic function mapping arbitrary-length key bytes to fixed-width integer digests for bucket selection.",
+	"role": "operation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["hashing", "key-mapping", "core-operation"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": [
+		"key",
+		"byte",
+		"integer",
+		"arithmetic",
+		"bitwise-operation",
+		"modulo"
+	],
+	"composed_of": [],
+	"related": [
+		"hash-index",
+		"hash-bucket",
+		"collision-resolution",
+		"bloom-filter",
+		"content-addressable-index",
+		"hash-determinism"
+	],
+	"lesson": "## Why Scan When You Can Jump?\n\nSuppose a storage engine holds ten million user records keyed by email address. A linear scan checks millions of entries, and even a sorted tree takes around twenty comparisons per lookup.\n\n**Hashing** turns an arbitrary-length [[key]] into a fixed-width [[integer]] digest in a single pass over its [[byte|bytes]]. Dividing that digest by the bucket count with [[modulo]] yields a direct slot index for a [[hash-bucket]] inside a [[hash-index]].\n\n## The Mixing Pipeline\n\nA hash function starts from a fixed seed, folds each input byte into the running state with [[bitwise-operation|bitwise operations]] and [[arithmetic]], and emits a fixed-width digest (such as 32 or 64 bits).\n\nGood index hash functions exhibit an **avalanche effect**: flipping one bit in the input key flips roughly half the bits in the output digest. Keys that look nearly identical—like `user:1001` and `user:1002`—scatter across unrelated buckets instead of piling up in one spot.\n\n```python\ndef fnv1a_32(key_bytes: bytes) -> int:\n    h = 0x811C9DC5\n    for b in key_bytes:\n        h ^= b\n        h = (h * 0x01000193) & 0xFFFFFFFF\n    return h\n\ndef bucket_for(key_bytes: bytes, num_buckets: int) -> int:\n    return fnv1a_32(key_bytes) % num_buckets\n```\n\n> [!NOTE] Non-Cryptographic vs. Cryptographic Hashing\n> Index lookups favor fast non-cryptographic hashes (like FNV-1a, MurmurHash, or xxHash) for speed and uniform spread. Systems like a [[content-addressable-index]] use cryptographic hashes (like SHA-256) when collision resistance against adversaries matters.\n\n## Worked Trace: Hashing `\"ok\"` into 8 Buckets\n\n> [!WALKTHROUGH] FNV-1a 32-bit Trace\n> Feed the ASCII bytes of `\"ok\"` (`0x6F`, `0x6B`) through `fnv1a_32` and map the result into `num_buckets = 8`.\n\n::widget[fnv1a-trace]\n\nNotice how the final bucket index `h % 8` depends on every byte of the key, yet runs in $O(|k|)$ time proportional only to the key length—independent of how many records live in the index.\n\n## Invariants and Guarantees\n\n- **Determinism**: Identical key bytes must always produce the exact same digest. See [[hash-determinism]] for why cross-run stability is non-negotiable for persisted indexes.\n- **Fixed output width**: Whether a key is 2 bytes or 2 kilobytes, the digest fits in a fixed width $w$ (e.g., 32 or 64 bits), so bucket math stays $O(1)$.\n- **Uniformity**: Over a typical key set, digests should distribute evenly across $[0, 2^w - 1]$ so each [[hash-bucket]] receives roughly $N / M$ entries.\n- **Non-invertibility of collisions**: Because the key space is larger than $2^w$ (and far larger than $M$ buckets), distinct keys can share a bucket. Hashing never eliminates collisions; it relies on [[collision-resolution]] to keep lookups exact.\n\n> [!WARNING] Never Hash Unnormalized Representations\n> If two logically equal keys serialize to different byte sequences (for example, trailing whitespace or different UTF-8 normalization), hashing produces different digests and lookups silently miss. Canonicalize key bytes before hashing.\n\n## Check Your Understanding\n\n::widget[hashing-quiz]",
+	"widgets": {
+		"fnv1a-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "FNV-1a 32-bit on \"ok\" (8 buckets)",
+			"steps": [
+				{
+					"label": "Initialize",
+					"action": "Load FNV-1a 32-bit offset basis",
+					"state": {
+						"byte": "-",
+						"digest_hex": "0x811C9DC5",
+						"bucket": "-"
+					},
+					"changed": ["digest_hex"],
+					"note": "Start from the fixed 32-bit seed so every run begins in the exact same state."
+				},
+				{
+					"label": "Fold 'o' (0x6F)",
+					"action": "h = ((h ^ 0x6F) * 0x01000193) & 0xFFFFFFFF",
+					"state": {
+						"byte": "0x6F ('o')",
+						"digest_hex": "0x0B0C057A",
+						"bucket": "-"
+					},
+					"changed": ["byte", "digest_hex"],
+					"note": "XOR mixes the first byte into the low bits; multiplying by the FNV prime spreads it across all 32 bits."
+				},
+				{
+					"label": "Fold 'k' (0x6B)",
+					"action": "h = ((h ^ 0x6B) * 0x01000193) & 0xFFFFFFFF",
+					"state": {
+						"byte": "0x6B ('k')",
+						"digest_hex": "0x69593261",
+						"bucket": "-"
+					},
+					"changed": ["byte", "digest_hex"],
+					"note": "The second byte mixes with the scrambled state, producing the final 32-bit digest."
+				},
+				{
+					"label": "Select bucket",
+					"action": "bucket = 0x69593261 % 8",
+					"state": {
+						"byte": "done",
+						"digest_hex": "0x69593261",
+						"bucket": "1"
+					},
+					"changed": ["byte", "bucket"],
+					"note": "Modulo 8 takes the lowest 3 bits (0x61 & 7 = 1), landing \"ok\" in bucket 1."
+				}
+			]
+		},
+		"hashing-quiz": {
+			"type": "quiz",
+			"title": "Hashing Quick Check",
+			"questions": [
+				{
+					"prompt": "Why does an index hash function want a strong avalanche effect?",
+					"options": [
+						{
+							"label": "So similar keys like \"order-101\" and \"order-102\" spread across different buckets",
+							"explain": "Correct. Sequential or prefixed keys are common in databases; avalanche prevents them from clustering in the same bucket."
+						},
+						{
+							"label": "So the original key can be reconstructed from the digest",
+							"explain": "Hashing is a lossy compression into a fixed width; you cannot recover arbitrary-length keys from a 32-bit or 64-bit digest."
+						},
+						{
+							"label": "So collisions become mathematically impossible",
+							"explain": "By the pigeonhole principle, mapping more keys than buckets always allows collisions; avalanche only keeps them rare and even."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

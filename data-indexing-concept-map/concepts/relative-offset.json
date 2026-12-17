@@ -1,35 +1,86 @@
 {
-  "id": "relative-offset",
-  "title": "Relative Offset",
-  "domain": "data-indexing",
-  "description": "Byte displacement measured from a local anchor such as a header or parent chunk rather than file start.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "addressing",
-    "binary-layout",
-    "zero-copy"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "worked-example",
-    "math-formula",
-    "comparison"
-  ],
-  "prerequisites": [
-    "offset",
-    "integer",
-    "arithmetic"
-  ],
-  "composed_of": [],
-  "related": [
-    "offset",
-    "zero-copy-access",
-    "binary-chunk",
-    "byte-alignment"
-  ],
-  "lesson": ""
+	"id": "relative-offset",
+	"title": "Relative Offset",
+	"domain": "data-indexing",
+	"description": "Byte displacement measured from a local anchor such as a header or parent chunk rather than file start.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["addressing", "binary-layout", "zero-copy"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"math-formula",
+		"comparison"
+	],
+	"prerequisites": ["offset", "integer", "arithmetic"],
+	"composed_of": [],
+	"related": ["offset", "zero-copy-access", "binary-chunk", "byte-alignment"],
+	"lesson": "## Why Relative Offsets Exist\n\nIf a [[binary-chunk]] stores absolute file positions for its internal fields, moving that chunk to another location in the file—or embedding it inside a larger archive—breaks every internal pointer. You would have to rewrite all of them on relocation.\n\nA **relative offset** solves this by storing an [[integer]] byte displacement measured from a local anchor—such as the start of the chunk, the end of a header, or the position of the offset field itself—rather than from byte `0` of the file.\n\nThink of directions that say \"3 doors down from the elevator\" instead of a street address: the instruction stays valid no matter which floor or building you copy the hallway into. That relocatability is essential for [[zero-copy-access]] formats like FlatBuffers and Cap'n Proto.\n\n::widget[relative-offset-diagram]\n\n## Computing the Target Position\n\nGiven a local anchor position $a$ (an absolute [[offset]] in the file or memory buffer) and a relative offset $\\Delta$, the target address $p$ is computed with one [[arithmetic]] addition:\n\n$$p = a + \\Delta$$\n\nWhen $\\Delta$ is a signed integer, it can point either forward ($\\Delta > 0$) or backward ($\\Delta < 0$) from the anchor.\n\n> [!WALKTHROUGH] Relocating a Chunk Without Rewriting Pointers\n> Suppose a chunk contains a 16-byte header followed by a string table, and field `name_off = 24` is stored relative to the chunk's start.\n> - **Original placement**: chunk starts at file offset `a = 1000`. The string lives at $p = 1000 + 24 = 1024$.\n> - **After compaction**: the same chunk is copied verbatim to file offset `a = 8192`. The string now lives at $p = 8192 + 24 = 8216$.\n>\n> Zero bytes inside the chunk had to be patched.\n\n## Relative vs. Absolute Offsets\n\n| Property | Relative Offset | Absolute [[offset]] |\n| :--- | :--- | :--- |\n| **Anchor** | Local header, chunk start, or field address | Byte `0` of the file |\n| **Relocatable** | Yes — copy bytes verbatim | No — must rewrite pointers on move |\n| **Integer width** | Often fits in `int16`/`int32` for local jumps | Usually needs `uint64` for large files |\n| **Lookup cost** | One addition ($a + \\Delta$) | Direct seek to position |\n\n> [!NOTE] Preserve Alignment\n> When choosing relative offsets inside a buffer, ensure target positions still satisfy [[byte-alignment]] requirements for typed reads.\n\n## Check Your Understanding\n\n::widget[relative-offset-quiz]\n",
+	"widgets": {
+		"relative-offset-diagram": {
+			"type": "diagram",
+			"title": "Resolving a Relative Offset from a Chunk Anchor",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "file",
+					"title": "File Start",
+					"subtitle": "byte 0",
+					"tone": "muted"
+				},
+				{
+					"id": "anchor",
+					"title": "Chunk Anchor (a)",
+					"subtitle": "byte 8192",
+					"tone": "primary"
+				},
+				{
+					"id": "target",
+					"title": "Target Field (a + Δ)",
+					"subtitle": "byte 8216 (Δ = +24)",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "file",
+					"to": "anchor",
+					"label": "a = 8192",
+					"style": "dashed"
+				},
+				{
+					"from": "anchor",
+					"to": "target",
+					"label": "+24 bytes"
+				}
+			]
+		},
+		"relative-offset-quiz": {
+			"type": "quiz",
+			"title": "Relative Offset Check",
+			"questions": [
+				{
+					"prompt": "Why do zero-copy binary formats prefer relative offsets over absolute file offsets inside a chunk?",
+					"options": [
+						{
+							"label": "The chunk can be copied or memory-mapped at any address without rewriting its internal offsets.",
+							"explain": "Correct. Relative offsets depend only on the local anchor, so the chunk is position-independent."
+						},
+						{
+							"label": "Relative offsets do not require any addition at read time.",
+							"explain": "They do require one addition (anchor + delta), which is negligible compared to the benefit of relocatability."
+						},
+						{
+							"label": "Absolute offsets cannot address files larger than 64 KB.",
+							"explain": "64-bit absolute offsets can address exabytes; the advantage of relative offsets is relocatability and compactness."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

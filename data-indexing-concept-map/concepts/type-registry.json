@@ -1,36 +1,98 @@
 {
-  "id": "type-registry",
-  "title": "Type Registry",
-  "domain": "data-indexing",
-  "description": "Central mapping table binding numeric binary type tags to their canonical record schemas and decoder rules.",
-  "role": "representation",
-  "depth_tier": "working",
-  "in_scope": true,
-  "foundational": false,
-  "status": "skeleton",
-  "tags": [
-    "binary-layout",
-    "schema",
-    "type-system"
-  ],
-  "lesson_tags": [
-    "mental-model",
-    "visual-diagram",
-    "code-snippet"
-  ],
-  "prerequisites": [
-    "type-tag",
-    "enumeration",
-    "metadata",
-    "key"
-  ],
-  "composed_of": [],
-  "related": [
-    "type-tag",
-    "key-extraction",
-    "metadata",
-    "forward-compatibility",
-    "self-description"
-  ],
-  "lesson": ""
+	"id": "type-registry",
+	"title": "Type Registry",
+	"domain": "data-indexing",
+	"description": "Central mapping table binding numeric binary type tags to their canonical record schemas and decoder rules.",
+	"role": "representation",
+	"depth_tier": "working",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["binary-layout", "schema", "type-system"],
+	"lesson_tags": ["mental-model", "visual-diagram", "code-snippet"],
+	"prerequisites": ["type-tag", "enumeration", "metadata", "key"],
+	"composed_of": [],
+	"related": [
+		"type-tag",
+		"key-extraction",
+		"metadata",
+		"forward-compatibility",
+		"self-description"
+	],
+	"lesson": "## Why a Type Registry Exists\n\nA [[type-tag]] like `0x02` tells a reader *which* kind of chunk it found, but the number itself does not say where the fields live or how to extract an index [[key]]. Hardcoding `switch` statements across every reader, compactor, and indexer quickly drifts out of sync.\n\nA **type registry** centralizes that mapping in one table. It binds each numeric [[enumeration]] tag to its canonical schema [[metadata]], decoder function, and [[key-extraction]] rule.\n\nThink of it as a phone directory for binary formats: given a compact tag number, any component in the storage engine can look up the exact handler without duplicating format logic.\n\n::widget[type-registry-diagram]\n\n## Implementing a Minimal Type Registry\n\nIn code, a type registry is a lookup table indexed by the [[type-tag]]. Registering a type once makes it available to decoders, indexers, and validators alike.\n\n```python\nfrom dataclasses import dataclass\nfrom typing import Callable, Any\n\n@dataclass(frozen=True)\nclass TypeEntry:\n    name: str\n    decode: Callable[[bytes], Any]\n    extract_key: Callable[[Any], bytes]\n\nclass TypeRegistry:\n    def __init__(self) -> None:\n        self._entries: dict[int, TypeEntry] = {}\n\n    def register(self, tag: int, entry: TypeEntry) -> None:\n        if tag in self._entries:\n            raise ValueError(f\"Duplicate type tag: {tag:#x}\")\n        self._entries[tag] = entry\n\n    def resolve(self, tag: int) -> TypeEntry | None:\n        return self._entries.get(tag)\n```\n\nReturning `None` for an unknown tag is deliberate. When paired with [[self-description]] and length-framed chunks, an older reader can skip unrecognized entries instead of crashing, enabling [[forward-compatibility]].\n\n> [!NOTE] Embedded vs. External Registries\n> Some storage engines compile the registry into the application binary. Others embed a schema table in the file header so any standalone tool can inspect the file.\n\n## Check Your Understanding\n\n::widget[type-registry-quiz]\n",
+	"widgets": {
+		"type-registry-diagram": {
+			"type": "diagram",
+			"title": "Type Registry Lookup Table",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "in",
+					"title": "Incoming Tag",
+					"subtitle": "0x01 / 0x02 / 0x09",
+					"tone": "primary"
+				},
+				{
+					"id": "tbl",
+					"title": "Type Registry",
+					"subtitle": "0x01 -> User\n0x02 -> Order",
+					"tone": "blue"
+				},
+				{
+					"id": "ok",
+					"title": "Decoder + Key Rule",
+					"subtitle": "Found entry",
+					"tone": "highlight"
+				},
+				{
+					"id": "unk",
+					"title": "Unknown Handler",
+					"subtitle": "Skip chunk safely",
+					"tone": "muted"
+				}
+			],
+			"edges": [
+				{
+					"from": "in",
+					"to": "tbl",
+					"label": "resolve(tag)"
+				},
+				{
+					"from": "tbl",
+					"to": "ok",
+					"label": "hit"
+				},
+				{
+					"from": "tbl",
+					"to": "unk",
+					"label": "miss",
+					"style": "dashed"
+				}
+			]
+		},
+		"type-registry-quiz": {
+			"type": "quiz",
+			"title": "Type Registry Design",
+			"questions": [
+				{
+					"prompt": "Why does TypeRegistry.register reject duplicate numeric tags?",
+					"options": [
+						{
+							"label": "Each tag must map unambiguously to a single schema and decoder.",
+							"explain": "Correct. Two schemas sharing a tag would make decoding ambiguous."
+						},
+						{
+							"label": "Hash tables cannot store more than one value per process.",
+							"explain": "The restriction is a format invariant, not a hash-table limitation."
+						},
+						{
+							"label": "Unknown tags are automatically assigned the next free number.",
+							"explain": "Unknown tags should be skipped or rejected, never silently reassigned."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
 }

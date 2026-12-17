@@ -39,28 +39,38 @@ export async function uploadZipFile(file) {
 	return await res.json();
 }
 
-export async function uploadFolderFiles(fileList) {
-	const allFiles = Array.from(fileList || []).filter((f) =>
-		f.name.toLowerCase().endsWith(".json"),
+export async function uploadFolderFiles(fileList, explicitMapName = "") {
+	const entries = Array.from(fileList || [])
+		.map((item) => {
+			if (item && item.file instanceof File) {
+				return {
+					file: item.file,
+					rel: (item.relPath || item.file.name).replace(/\\/g, "/"),
+				};
+			}
+			return {
+				file: item,
+				rel: (item?.webkitRelativePath || item?.name || "").replace(/\\/g, "/"),
+			};
+		})
+		.filter(({ file }) => file && file.name.toLowerCase().endsWith(".json"));
+
+	const conceptFiles = entries.filter(
+		({ rel }) => rel.includes("/concepts/") || rel.startsWith("concepts/"),
 	);
-	const conceptFiles = allFiles.filter((f) => {
-		const rel = (f.webkitRelativePath || f.name).replace(/\\/g, "/");
-		return rel.includes("/concepts/") || rel.startsWith("concepts/");
-	});
-	const selected = conceptFiles.length > 0 ? conceptFiles : allFiles;
+	const selected = conceptFiles.length > 0 ? conceptFiles : entries;
 	if (!selected.length) {
 		throw new Error("No concept JSON files found in selected folder");
 	}
 
-	const firstRel = (selected[0].webkitRelativePath || "").replace(/\\/g, "/");
-	const firstSeg = firstRel.split("/")[0];
+	const firstSeg = selected[0].rel.split("/")[0];
 	const mapName =
-		firstSeg && firstSeg !== "concepts" ? firstSeg : "Uploaded Map";
+		explicitMapName.trim() ||
+		(firstSeg && firstSeg !== "concepts" ? firstSeg : "Uploaded Map");
 
 	const formData = new FormData();
 	formData.append("mapName", mapName);
-	for (const file of selected) {
-		const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
+	for (const { file, rel } of selected) {
 		formData.append("files", file, rel);
 	}
 
@@ -266,18 +276,58 @@ export function wireMapLoaderControls({ onBundleLoaded, onStatusMessage }) {
 		}
 	});
 
+	const readDirectoryEntry = async (dirEntry, prefix = "") => {
+		const collected = [];
+		const reader = dirEntry.createReader();
+		const readBatch = () =>
+			new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+		while (true) {
+			const batch = await readBatch();
+			if (!batch.length) break;
+			for (const entry of batch) {
+				const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+				if (entry.isDirectory) {
+					collected.push(...(await readDirectoryEntry(entry, relPath)));
+				} else if (entry.isFile && entry.name.toLowerCase().endsWith(".json")) {
+					const file = await new Promise((resolve, reject) =>
+						entry.file(resolve, reject),
+					);
+					collected.push({ file, relPath });
+				}
+			}
+		}
+		return collected;
+	};
+
 	window.addEventListener("drop", async (ev) => {
 		if (!hasFiles(ev)) return;
 		ev.preventDefault();
 		dragDepth = 0;
 		if (dropOverlay) dropOverlay.hidden = true;
 
+		const items = Array.from(ev.dataTransfer?.items || []);
+		const dirEntry = items
+			.map((item) => item.webkitGetAsEntry?.())
+			.find((entry) => entry?.isDirectory);
+
+		if (dirEntry) {
+			onStatusMessage?.(`Loading folder ${dirEntry.name}...`);
+			try {
+				const folderFiles = await readDirectoryEntry(dirEntry, dirEntry.name);
+				const result = await uploadFolderFiles(folderFiles, dirEntry.name);
+				onBundleLoaded?.(result.bundle, result.selectedMapName);
+			} catch (err) {
+				onStatusMessage?.(`Error: ${err.message}`);
+			}
+			return;
+		}
+
 		const dropped = Array.from(ev.dataTransfer?.files || []);
 		const zipFile = dropped.find((f) => f.name.toLowerCase().endsWith(".zip"));
 		if (zipFile) {
 			await handleZipUpload(zipFile);
 		} else {
-			onStatusMessage?.("Drop a concept map .zip file (or use Open Folder)");
+			onStatusMessage?.("Drop a concept map folder or .zip file");
 		}
 	});
 }
