@@ -1,0 +1,36 @@
+{
+  "id": "pointer-indirection",
+  "title": "Pointer Indirection",
+  "domain": "data-indexing",
+  "description": "Linking serialized structs to other allocations through stable allocation IDs rather than raw addresses or inline copies.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "object-graph",
+    "indirection"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "record-locator",
+    "integer",
+    "indirection-table",
+    "referential-integrity"
+  ],
+  "composed_of": [],
+  "related": [
+    "indirection-table",
+    "relocatable-pointer",
+    "item-relationship",
+    "adjacency-index"
+  ],
+  "lesson": ""
+}

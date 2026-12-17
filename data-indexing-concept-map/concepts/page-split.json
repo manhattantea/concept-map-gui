@@ -1,0 +1,37 @@
+{
+  "id": "page-split",
+  "title": "Page Split",
+  "domain": "data-indexing",
+  "description": "Operation dividing an overflowing index page into two half-full pages and promoting a separator key upward.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "tree-maintenance",
+    "index-mutation",
+    "b-tree"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "b-tree-index",
+    "index-insertion",
+    "key",
+    "total-order",
+    "fanout"
+  ],
+  "composed_of": [],
+  "related": [
+    "page-merge",
+    "fill-factor",
+    "write-amplification",
+    "b-plus-tree-index"
+  ],
+  "lesson": ""
+}

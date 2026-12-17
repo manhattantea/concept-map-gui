@@ -1,0 +1,36 @@
+{
+  "id": "index-scan",
+  "title": "Index Scan",
+  "domain": "data-indexing",
+  "description": "Query execution operator traversing ordered index entries and fetching matching base records via their locators.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-execution",
+    "access-path",
+    "ordered-index"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "record-locator",
+    "record",
+    "range-scan"
+  ],
+  "composed_of": [],
+  "related": [
+    "index-only-scan",
+    "point-lookup",
+    "range-scan",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

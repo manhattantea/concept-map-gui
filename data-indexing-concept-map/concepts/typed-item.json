@@ -1,0 +1,128 @@
+{
+	"id": "typed-item",
+	"title": "Typed Item",
+	"domain": "data-indexing",
+	"description": "WinFS-style primary storage entity possessing a globally unique ID, canonical schema type, structured properties, and optional payload.",
+	"role": "composite",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["winfs", "data-model", "typed-storage"],
+	"lesson_tags": ["mental-model", "visual-diagram", "comparison", "invariants"],
+	"prerequisites": [
+		"record",
+		"type-tag",
+		"key-uniqueness",
+		"metadata",
+		"self-description"
+	],
+	"composed_of": ["record", "type-tag", "metadata"],
+	"related": [
+		"item-extension",
+		"item-relationship",
+		"composite-item",
+		"unified-metadata-store"
+	],
+	"lesson": "## Why Files Alone Are Hard to Query\n\nA traditional file is an opaque byte stream identified by a folder path. If you want to find every invoice over $500 from last quarter, the filesystem cannot answer without opening and parsing every file.\n\nA **typed item** replaces that opaque blob with a [[self-description|self-describing]] storage unit. It combines a globally unique identity, a canonical schema [[type-tag]], structured [[metadata]] properties, and an optional binary payload inside one addressable [[record]].\n\n## Anatomy of a Typed Item\n\nEvery typed item carries four distinct parts:\n\n1. **Globally unique ID (ItemId)**: A stable identifier enforcing [[key-uniqueness]] independent of folder paths or display names.\n2. **Canonical schema type**: A [[type-tag]] (such as `Document.Invoice` or `Contact.Person`) that declares which properties exist and what types they hold.\n3. **Structured properties**: Indexed fields (`Amount = 740.00`, `IssuedOn = 2026-02-14`) stored in a queryable [[record]] layout.\n4. **Optional binary payload**: A raw byte stream (such as a PDF scan) attached when the item also wraps an unstructured file.\n\n::widget[typed-item-anatomy]\n\n> [!NOTE] Identity Decoupled from Location\n> Because an item's identity is its `ItemId` rather than a directory path, moving or renaming the item never breaks references from an [[item-relationship]] or an index entry.\n\n## Typed Item vs. Related Storage Models\n\nA typed item sits between a plain filesystem file and a rigid relational table row, borrowing strengths from both:\n\n| Dimension | Plain File | Relational Row | Typed Item |\n| --- | --- | --- | --- |\n| **Identity** | Mutable path | Table-scoped primary key | Store-wide globally unique `ItemId` |\n| **Schema** | Opaque bytes (extension hint only) | Fixed table columns | Canonical [[type-tag]] + optional [[item-extension]] |\n| **Binary payload** | Primary content | Separate BLOB or external path | First-class optional stream alongside properties |\n| **Queryability** | Filename/timestamps only | Full SQL over columns | Direct index queries over structured properties |\n\nIn a [[unified-metadata-store]], typed items can also be grouped into a [[composite-item]] when several items share a single lifecycle, or linked across domains via [[item-relationship]] edges.\n\n## Invariants\n\n- **Immutable identity**: Once assigned, an item's `ItemId` never changes for its lifetime and satisfies [[key-uniqueness]] across the store.\n- **Single canonical type**: Every item has exactly one base schema [[type-tag]]; additional domain-specific fields attach through [[item-extension]] blocks rather than mutating the base type.\n- **Schema conformance**: All structured properties must match the types and constraints declared by the item's schema before a write commits.\n- **Payload is optional**: Purely structured entities (such as a `Contact` or `CalendarEvent`) carry zero payload bytes while remaining full typed items.\n\n## Quick Check\n\n::widget[typed-item-quiz]\n",
+	"widgets": {
+		"typed-item-anatomy": {
+			"type": "diagram",
+			"title": "Structure of a Typed Item",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "item",
+					"title": "Typed Item",
+					"subtitle": "Primary addressable unit",
+					"tone": "primary"
+				},
+				{
+					"id": "id",
+					"title": "ItemId",
+					"subtitle": "UUID (immutable)",
+					"tone": "highlight"
+				},
+				{
+					"id": "type",
+					"title": "Schema Type-Tag",
+					"subtitle": "Document.Invoice",
+					"tone": "blue"
+				},
+				{
+					"id": "props",
+					"title": "Structured Properties",
+					"subtitle": "Amount, IssuedOn, Vendor",
+					"tone": "default"
+				},
+				{
+					"id": "payload",
+					"title": "Optional Payload",
+					"subtitle": "PDF byte stream (or null)",
+					"tone": "muted"
+				}
+			],
+			"edges": [
+				{
+					"from": "item",
+					"to": "id",
+					"label": "identified by"
+				},
+				{
+					"from": "item",
+					"to": "type",
+					"label": "governed by"
+				},
+				{
+					"from": "item",
+					"to": "props",
+					"label": "indexed fields"
+				},
+				{
+					"from": "item",
+					"to": "payload",
+					"label": "0..1 stream",
+					"style": "dashed"
+				}
+			]
+		},
+		"typed-item-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why does a typed item use a globally unique ItemId instead of a folder path for identity?",
+					"options": [
+						{
+							"label": "So renaming or moving the item does not invalidate relationships or index entries.",
+							"explain": "Correct. Decoupling identity from location keeps links and indexes stable across reorganizations."
+						},
+						{
+							"label": "Because folder paths cannot be stored as strings.",
+							"explain": "Folder paths are trivial to store; the problem is that they are mutable."
+						},
+						{
+							"label": "To prevent the item from having a binary payload.",
+							"explain": "Typed items can still carry an optional binary payload regardless of how they are identified."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Must every typed item include a binary file payload?",
+					"options": [
+						{
+							"label": "Yes, every typed item wraps an underlying file.",
+							"explain": "Entities like contacts or tasks have only structured properties and no binary payload."
+						},
+						{
+							"label": "No, the binary payload is optional.",
+							"explain": "Correct. Structured properties alone are sufficient for a valid typed item."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
+}

@@ -1,0 +1,40 @@
+{
+  "id": "linear-hashing",
+  "title": "Linear Hashing",
+  "domain": "data-indexing",
+  "description": "Dynamic hash index splitting buckets sequentially in round-robin order without maintaining a directory array.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hash-index",
+    "dynamic-hashing",
+    "disk-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "comparison"
+  ],
+  "prerequisites": [
+    "hash-index",
+    "hash-bucket",
+    "hashing",
+    "modulo",
+    "collision-resolution"
+  ],
+  "composed_of": [
+    "hash-index",
+    "hash-bucket"
+  ],
+  "related": [
+    "extendible-hashing",
+    "hash-index",
+    "reindexing",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

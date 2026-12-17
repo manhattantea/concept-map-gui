@@ -1,0 +1,36 @@
+{
+  "id": "histogram",
+  "title": "Value Histogram",
+  "domain": "data-indexing",
+  "description": "Compact bucketed frequency summary over a key domain used to estimate range and equality selectivity.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "statistics",
+    "query-planning",
+    "data-summary"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "math-formula"
+  ],
+  "prerequisites": [
+    "key",
+    "total-order",
+    "cardinality",
+    "integer"
+  ],
+  "composed_of": [],
+  "related": [
+    "index-selectivity-estimation",
+    "zone-map",
+    "selectivity",
+    "query-plan"
+  ],
+  "lesson": ""
+}

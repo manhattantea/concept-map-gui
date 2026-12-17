@@ -1,0 +1,40 @@
+{
+  "id": "skip-list",
+  "title": "Skip List",
+  "domain": "data-indexing",
+  "description": "Probabilistic layered linked list with express forward pointers supporting logarithmic ordered search and insertion.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "in-memory-index",
+    "probabilistic-structure"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "linked-list",
+    "key",
+    "total-order",
+    "comparison",
+    "probability"
+  ],
+  "composed_of": [
+    "linked-list",
+    "total-order"
+  ],
+  "related": [
+    "memtable",
+    "b-tree-index",
+    "range-scan",
+    "index-insertion"
+  ],
+  "lesson": ""
+}

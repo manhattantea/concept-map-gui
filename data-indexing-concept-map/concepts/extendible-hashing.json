@@ -1,0 +1,40 @@
+{
+  "id": "extendible-hashing",
+  "title": "Extendible Hashing",
+  "domain": "data-indexing",
+  "description": "Dynamic hash index doubling a bit-prefix directory on bucket overflow to grow without rehashing every entry.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hash-index",
+    "dynamic-hashing",
+    "disk-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "hash-index",
+    "hash-bucket",
+    "hashing",
+    "prefix-scan",
+    "binary"
+  ],
+  "composed_of": [
+    "hash-index",
+    "hash-bucket"
+  ],
+  "related": [
+    "linear-hashing",
+    "hash-index",
+    "reindexing",
+    "page-split"
+  ],
+  "lesson": ""
+}

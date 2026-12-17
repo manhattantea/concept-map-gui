@@ -1,0 +1,44 @@
+{
+  "id": "b-plus-tree-index",
+  "title": "B+ Tree Index",
+  "domain": "data-indexing",
+  "description": "Balanced multi-way search tree placing all record locators in linked leaf pages for fast sequential range scans.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "tree-structure",
+    "range-query"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "b-tree-index",
+    "index-entry",
+    "key",
+    "record-locator",
+    "total-order",
+    "fanout"
+  ],
+  "composed_of": [
+    "b-tree-index",
+    "index-entry",
+    "record-locator"
+  ],
+  "related": [
+    "b-tree-index",
+    "range-scan",
+    "page-split",
+    "page-merge",
+    "clustered-index"
+  ],
+  "lesson": ""
+}

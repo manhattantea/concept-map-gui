@@ -1,0 +1,41 @@
+{
+  "id": "type-hierarchy-index",
+  "title": "Type Hierarchy Index",
+  "domain": "data-indexing",
+  "description": "Index encoding subtype paths or type-ID ranges so queries over a base type efficiently return all derived subtypes.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "polymorphic-query",
+    "type-system"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "type-tag",
+    "type-registry",
+    "prefix-scan",
+    "typed-item"
+  ],
+  "composed_of": [
+    "index",
+    "type-tag",
+    "type-registry"
+  ],
+  "related": [
+    "typed-item",
+    "bitmap-index",
+    "prefix-scan",
+    "schema-catalog"
+  ],
+  "lesson": ""
+}

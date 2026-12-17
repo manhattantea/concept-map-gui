@@ -1,0 +1,37 @@
+{
+  "id": "slotted-page",
+  "title": "Slotted Page",
+  "domain": "data-indexing",
+  "description": "Fixed-size page containing a header slot array of intra-page offsets so variable-length records can move internally.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "storage-layout",
+    "page-layout",
+    "indirection"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "offset",
+    "byte",
+    "record",
+    "record-locator",
+    "array"
+  ],
+  "composed_of": [],
+  "related": [
+    "heap-file",
+    "indirection-table",
+    "compaction",
+    "in-place-mutation"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,197 @@
+{
+	"id": "indirection-table",
+	"title": "Indirection Table",
+	"domain": "data-indexing",
+	"description": "Dense or sparse handle array mapping stable numeric allocation or type IDs to movable byte offsets in O(1).",
+	"role": "representation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "handle-table", "indirection"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": ["array", "integer", "offset", "record-locator"],
+	"composed_of": [],
+	"related": [
+		"jump-table",
+		"slotted-page",
+		"pointer-indirection",
+		"open-addressing"
+	],
+	"lesson": "## Why an Indirection Table Exists\n\nWhen external callers hold raw byte [[offset|offsets]] to variable-length records, moving a single record during compaction or growth breaks every caller that points to it. Updating all inbound references requires a full scan of the dataset.\n\nAn **indirection table** breaks that coupling by placing a flat [[array]] of [[record-locator|record locators]] between callers and storage. Callers hold a stable [[integer]] *handle* (the array index), and the table maps `table[id] -> byte_offset` in $O(1)$ time.\n\n::widget[indirection-table-diagram]\n\nWhen a record relocates from offset `0x040` to `0x180`, the storage engine updates one slot in the table. Every caller still resolves the same handle ID without knowing the record moved.\n\n## Dense vs. Sparse Layouts\n\n- **Dense handle array:** IDs are compact integers `0..N-1`. Lookup is a single array index `table[id]` with zero hashing overhead. Free slots are recycled via an embedded freelist.\n- **Sparse handle table:** When IDs are non-contiguous (such as sparse type IDs), the table either stores sentinel empty entries or pairs with [[open-addressing]] to keep memory proportional to active handles.\n\nThis same pattern powers [[slotted-page|slotted pages]] inside database engines and object handle tables inside runtime allocators.\n\n> [!WALKTHROUGH] Relocating a record without breaking callers\n> Suppose handle `2` points to a 32-byte record at offset `64`, and the record grows to 64 bytes.\n> 1. Allocate 64 bytes at the end of the arena at offset `256` and write the new record there.\n> 2. Update `table[2] = 256`.\n> 3. Any caller resolving handle `2` now reads `table[2]` and lands at `256` in one memory lookup.\n\n::widget[indirection-table-stepper]\n\n## Minimal Reference Implementation\n\nA dense indirection table tracks a `slots` array and a `free_ids` stack so freed handles can be reused in $O(1)$.\n\n```python\nclass IndirectionTable:\n    EMPTY = -1\n\n    def __init__(self):\n        self.slots: list[int] = []\n        self.free_ids: list[int] = []\n\n    def allocate(self, offset: int) -> int:\n        if self.free_ids:\n            handle = self.free_ids.pop()\n            self.slots[handle] = offset\n            return handle\n        handle = len(self.slots)\n        self.slots.append(offset)\n        return handle\n\n    def resolve(self, handle: int) -> int:\n        offset = self.slots[handle]\n        if offset == self.EMPTY:\n            raise KeyError(f\"dangling handle {handle}\")\n        return offset\n\n    def relocate(self, handle: int, new_offset: int) -> None:\n        self.slots[handle] = new_offset\n\n    def free(self, handle: int) -> None:\n        self.slots[handle] = self.EMPTY\n        self.free_ids.append(handle)\n```\n\n## Invariants and Edge Cases\n\n- **O(1) resolution and relocation:** Both `resolve(id)` and `relocate(id, new_offset)` perform one array access, independent of record count $N$.\n- **Single source of truth:** Only the table slot stores the physical [[offset]]; callers must never cache resolved offsets across operations that can compact or move records.\n- **ABA hazard on handle reuse:** Recycling a freed slot index immediately lets a stale handle accidentally read a brand-new record. Production handle tables pack a generation counter alongside the index—`(index, generation)`—and reject mismatches.\n- **Extra memory hop:** Compared to direct [[pointer-indirection]], every read pays one extra array lookup, though the dense table usually stays hot in CPU cache.\n\n> [!NOTE] Contrast with Jump Tables\n> An indirection table stores an exact entry per handle for $O(1)$ direct lookup. A [[jump-table]] stores only periodic checkpoints and requires a short scan from the nearest anchor.\n\n::widget[indirection-table-quiz]",
+	"widgets": {
+		"indirection-table-diagram": {
+			"type": "diagram",
+			"title": "Stable Handle to Movable Offset",
+			"caption": "Callers reference stable IDs; only the table slot changes when storage compacts.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "caller",
+					"title": "Caller",
+					"subtitle": "Holds handle ID = 2",
+					"tone": "blue",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "s0",
+					"title": "Slot 0",
+					"subtitle": "offset: 0x000",
+					"tone": "default",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "s1",
+					"title": "Slot 1",
+					"subtitle": "offset: 0x020",
+					"tone": "default",
+					"row": 1,
+					"col": 1
+				},
+				{
+					"id": "s2",
+					"title": "Slot 2",
+					"subtitle": "offset: 0x100 (updated)",
+					"tone": "highlight",
+					"row": 2,
+					"col": 1
+				},
+				{
+					"id": "arena",
+					"title": "Storage Arena",
+					"subtitle": "Record 2 moved to 0x100",
+					"tone": "primary",
+					"row": 2,
+					"col": 2
+				}
+			],
+			"edges": [
+				{
+					"from": "caller",
+					"to": "s2",
+					"label": "table[2]"
+				},
+				{
+					"from": "s2",
+					"to": "arena",
+					"label": "0x100"
+				}
+			]
+		},
+		"indirection-table-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["ID 0", "ID 1", "ID 2", "ID 3"],
+			"steps": [
+				{
+					"label": "Initial layout",
+					"items": ["0x000", "0x020", "0x040", "EMPTY"],
+					"states": {
+						"0": "sorted",
+						"1": "sorted",
+						"2": "sorted",
+						"3": "muted"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "target",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "Handle 2 currently resolves to byte offset 0x040."
+				},
+				{
+					"label": "Relocate record 2",
+					"items": ["0x000", "0x020", "0x100", "EMPTY"],
+					"states": {
+						"0": "sorted",
+						"1": "sorted",
+						"2": "swap",
+						"3": "muted"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "updated",
+							"position": "top",
+							"tone": "warning"
+						}
+					],
+					"note": "Record 2 is copied to 0x100 and only slot 2 is rewritten. Handles 0 and 1 are untouched."
+				},
+				{
+					"label": "Free handle 1",
+					"items": ["0x000", "EMPTY", "0x100", "EMPTY"],
+					"states": {
+						"0": "sorted",
+						"1": "warning",
+						"2": "found",
+						"3": "muted"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "freed",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Slot 1 is marked EMPTY and pushed onto the freelist; handle 2 still resolves cleanly to 0x100."
+				}
+			]
+		},
+		"indirection-table-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why does an indirection table simplify storage compaction?",
+					"options": [
+						{
+							"label": "It compresses records so they never need to move.",
+							"explain": "Indirection tables do not compress payloads; they decouple identity from physical location."
+						},
+						{
+							"label": "Moving a record requires updating only one table slot instead of rewriting every caller's reference.",
+							"explain": "Correct. Callers hold stable handle IDs, so physical movement is localized to a single slot update."
+						},
+						{
+							"label": "It sorts all records alphabetically on every write.",
+							"explain": "Handle slots are indexed by numeric ID, not sorted alphabetically."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "How do production handle tables prevent a stale handle from reading a newly allocated record in a recycled slot?",
+					"options": [
+						{
+							"label": "By pairing the slot index with a generation counter that increments on reuse.",
+							"explain": "Correct. Checking the handle's generation against the slot's current generation catches dangling references in O(1)."
+						},
+						{
+							"label": "By never freeing slots once allocated.",
+							"explain": "Never reusing slots causes unbounded table growth in long-running systems."
+						},
+						{
+							"label": "By scanning the entire arena on every lookup.",
+							"explain": "A full scan would destroy the O(1) lookup guarantee."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

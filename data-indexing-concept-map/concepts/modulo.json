@@ -1,0 +1,54 @@
+{
+	"id": "modulo",
+	"title": "Modulo",
+	"domain": "arithmetic",
+	"description": "Arithmetic operation returning the remainder after integer division, wrapping values into a fixed range.",
+	"role": "operation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["arithmetic", "remainder", "wrap-around"],
+	"lesson_tags": [
+		"mental-model",
+		"math-formula",
+		"worked-example",
+		"invariants"
+	],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": [
+		"arithmetic",
+		"integer",
+		"hashing",
+		"hash-bucket",
+		"open-addressing"
+	],
+	"lesson": "Modulo (`a mod n`, written `a % n` in most languages) returns the remainder left over after dividing integer `a` by positive modulus `n`.\n\n## Why Remainders Map Any Integer Into a Fixed Range\n\nSuppose a hash table has `8` buckets numbered `0` through `7`, and a hash function produces the large integer `43`. You need a fast, deterministic rule that turns `43` into a valid bucket index.\n\nTaking the remainder modulo `8` wraps any non-negative integer into the closed range `0..7`:\n\n$$a = q \\cdot n + r, \\quad 0 \\le r < n, \\quad r = a \\bmod n$$\n\nBecause `43 = 5 * 8 + 3`, `43 % 8 = 3`, placing the key cleanly into bucket `3`.\n\n> [!WALKTHROUGH] Wrapping a Ring Buffer Index\n> Suppose a ring buffer has `4` slots (`0, 1, 2, 3`) and the write cursor sits at `pos = 3`.\n>\n> Advancing by `1` computes `(3 + 1) % 4 = 4 % 4 = 0`.\n>\n> Instead of overflowing past slot `3`, modulo wraps the cursor smoothly back to slot `0`.\n\n## Useful Modulo Invariants\n\n- **Range bound**: for non-negative `a` and `n > 0`, `0 <= a % n < n`.\n- **Power-of-two shortcut**: when `n = 2^k`, `a % n == a & (n - 1)` for non-negative `a` (for example, `43 % 8 == 43 & 7 == 3`).\n- **Division by zero**: `a % 0` is undefined and raises an error.\n\n> [!WARNING] Negative Dividends Differ Across Languages\n> In Python, `-1 % 8 == 7` (always matches the sign of the divisor `8`). In C, Java, and Rust, `-1 % 8 == -1` (matches the sign of the dividend). When indexing a [[hash-bucket]] or [[open-addressing]] table from a signed hash, cast to unsigned or normalize with `((a % n) + n) % n`.\n\n::widget[modulo-quiz]\n",
+	"widgets": {
+		"modulo-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "A hash table has 16 buckets (0..15). Which bucket does hash value 50 map to using 50 % 16?",
+					"options": [
+						{
+							"label": "Bucket 2",
+							"explain": "Correct. 50 = 3 * 16 + 2, so 50 % 16 = 2."
+						},
+						{
+							"label": "Bucket 3",
+							"explain": "3 is the quotient (50 // 16), not the remainder."
+						},
+						{
+							"label": "Bucket 14",
+							"explain": "50 - 3 * 16 = 2, not 14."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

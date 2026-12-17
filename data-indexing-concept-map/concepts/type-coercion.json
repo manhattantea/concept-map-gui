@@ -1,0 +1,36 @@
+{
+  "id": "type-coercion",
+  "title": "Type Coercion",
+  "domain": "data-indexing",
+  "description": "Automatic runtime conversion of stored numeric, enum, or text fields into a reader's requested query type.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "schema-compatibility",
+    "type-system"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "type-tag",
+    "type-registry",
+    "endianness-consistency",
+    "schema-evolution"
+  ],
+  "composed_of": [],
+  "related": [
+    "schema-evolution",
+    "key-extraction",
+    "type-tag",
+    "forward-compatibility"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,41 @@
+{
+  "id": "clustered-index",
+  "title": "Clustered Index",
+  "domain": "data-indexing",
+  "description": "Primary index whose sorted key order dictates the physical storage order of records on disk.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "storage-layout",
+    "physical-order"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "record",
+    "total-order",
+    "data-locality"
+  ],
+  "composed_of": [
+    "index",
+    "record",
+    "total-order"
+  ],
+  "related": [
+    "unclustered-index",
+    "b-plus-tree-index",
+    "range-scan",
+    "secondary-index"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,35 @@
+{
+  "id": "full-text-filter",
+  "title": "Full-Text Filter",
+  "domain": "data-indexing",
+  "description": "Format-specific parser plugin extracting normalized text tokens and properties from binary payloads for indexing.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "text-search",
+    "ingestion"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "binary-chunk",
+    "type-tag",
+    "key-extraction",
+    "string"
+  ],
+  "composed_of": [],
+  "related": [
+    "full-text-index",
+    "property-promotion",
+    "type-registry",
+    "unified-metadata-store"
+  ],
+  "lesson": ""
+}

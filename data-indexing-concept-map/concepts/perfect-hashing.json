@@ -1,0 +1,40 @@
+{
+  "id": "perfect-hashing",
+  "title": "Perfect Hashing",
+  "domain": "data-indexing",
+  "description": "Collision-free static hash function mapping a known fixed key set to unique table slots in constant time.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hash-index",
+    "static-index",
+    "zero-collision"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "comparison"
+  ],
+  "prerequisites": [
+    "hashing",
+    "hash-determinism",
+    "key-uniqueness",
+    "array",
+    "point-lookup"
+  ],
+  "composed_of": [
+    "hashing",
+    "key-uniqueness"
+  ],
+  "related": [
+    "hash-index",
+    "open-addressing",
+    "string-interning",
+    "type-registry"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,90 @@
+{
+	"id": "linked-list",
+	"title": "Linked List",
+	"domain": "data-structures",
+	"description": "Chain of heap-allocated nodes where each node stores a value and a pointer to the next node.",
+	"role": "representation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["pointers", "dynamic-structure", "sequential-access"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"comparison",
+		"worked-example"
+	],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": [
+		"array",
+		"list",
+		"separate-chaining",
+		"skip-list",
+		"pointer-indirection"
+	],
+	"lesson": "A linked list connects separate nodes in memory by storing a pointer inside each node that points to the next node in the sequence.\n\n## Why Pointer Chains Avoid Shifting Elements\n\nInserting a new item into the middle of an [[array]] forces every later element to shift right by one slot. If a workload inserts and deletes frequently at known positions, that shifting dominates runtime.\n\nA linked list removes the requirement for contiguous memory. Each node holds two fields: its payload value and a `next` reference (or `null` at the tail). Inserting a new node after node `A` only rewires two pointers in $O(1)$ time.\n\n::widget[linked-list-diagram]\n\n## Inserting a Node by Hand\n\n> [!WALKTHROUGH] Splicing `15` Between `10` and `20`\n> Start with `head -> [10] -> [20] -> null`.\n>\n> Step 1: Allocate a new node `[15]` and set `[15].next = [20]`.\n>\n> Step 2: Update `[10].next = [15]`.\n>\n> The chain is now `head -> [10] -> [15] -> [20] -> null`, and no other nodes moved in memory.\n\n## Linked List vs. Array\n\n| Operation | Linked List | [[array]] |\n| --- | --- | --- |\n| Access index `i` | $O(n)$ (walk from head) | $O(1)$ (direct offset) |\n| Insert after known node | $O(1)$ (rewire pointers) | $O(n)$ (shift tail) |\n| Memory per element | Payload + pointer(s) | Payload only |\n| Cache locality | Poor (nodes scattered) | Strong (contiguous) |\n\n> [!NOTE] Where Linked Lists Appear in Indexing\n> Hash tables using [[separate-chaining]] store colliding keys in short linked-list buckets, and a [[skip-list]] layers express pointer chains on top of a sorted linked list for $O(\\log n)$ search.\n\n::widget[linked-list-quiz]\n",
+	"widgets": {
+		"linked-list-diagram": {
+			"type": "diagram",
+			"title": "Singly Linked List After Splicing 15 Between 10 and 20",
+			"caption": "Nodes can live at arbitrary addresses; order is defined solely by next pointers.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "n10",
+					"title": "Node 10",
+					"subtitle": "next -> 15",
+					"tone": "default",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "n15",
+					"title": "Node 15 (new)",
+					"subtitle": "next -> 20",
+					"tone": "primary",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "n20",
+					"title": "Node 20",
+					"subtitle": "next -> null",
+					"tone": "default",
+					"row": 0,
+					"col": 2
+				}
+			],
+			"edges": [
+				{ "from": "n10", "to": "n15", "label": "next" },
+				{ "from": "n15", "to": "n20", "label": "next" }
+			]
+		},
+		"linked-list-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why is finding the 100th element slower in a singly linked list than in an array?",
+					"options": [
+						{
+							"label": "You must follow 99 next pointers from the head because nodes are not contiguous.",
+							"explain": "Correct. Without contiguous layout, you cannot compute the 100th node's address by offset arithmetic."
+						},
+						{
+							"label": "Linked lists cannot store integers.",
+							"explain": "Linked list nodes can store any value type, including integers."
+						},
+						{
+							"label": "Pointers take longer to compare than integers.",
+							"explain": "The cost comes from O(n) pointer chasing and cache misses, not comparison speed."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

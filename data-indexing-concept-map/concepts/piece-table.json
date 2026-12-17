@@ -1,0 +1,174 @@
+{
+	"id": "piece-table",
+	"title": "Piece Table",
+	"domain": "data-indexing",
+	"description": "Composite buffer representing edits as an immutable base byte array interleaved with ordered insert and delete spans.",
+	"role": "composite",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "overlay-storage", "binary-mutation"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": ["byte", "offset", "linked-list", "interval-index"],
+	"composed_of": ["byte", "offset", "linked-list"],
+	"related": ["delta-overlay", "tombstone", "compaction", "in-place-mutation"],
+	"lesson": "## Why a Piece Table Exists\n\nInserting or deleting [[byte|bytes]] in the middle of a large binary file forces [[in-place-mutation]] to shift every trailing byte. On a 500 MB archive or serialized index, a single 4-byte insertion rewrites hundreds of megabytes.\n\nA **piece table** eliminates shifting by never modifying the original buffer. It keeps two storage areas—an immutable *original* buffer and an append-only *add* buffer—and represents the logical document as an ordered sequence of spans, called *pieces*, that slice into those two buffers.\n\n::widget[piece-table-structure]\n\nEach piece is a small descriptor `(source, start, length)` storing a buffer tag, a starting [[offset]], and a byte count. Reading the logical sequence walks the piece list (or an [[interval-index]] over piece lengths) and copies slices in order.\n\n## How Edits Work Without Copying\n\nEvery edit rewrites only a few piece descriptors instead of moving payload bytes:\n\n- **Insert:** Append the new bytes to the end of the *add* buffer. Split the piece covering the insertion offset into left and right halves, then splice a new piece pointing to the appended bytes between them.\n- **Delete:** Trim or drop the pieces covered by the deleted range. No bytes are erased from either backing buffer; the deleted range simply disappears from the active piece list.\n\nBecause both backing buffers are append-only or read-only, undo and redo reduce to swapping previous piece-list snapshots.\n\n> [!WALKTHROUGH] Splitting a piece on insert and delete\n> Start with a 10-byte original buffer `ABCDEFGHIJ` represented by one piece: `(orig, 0, 10)`.\n> 1. **Insert `XY` at logical offset 4:** Append `XY` to `add` at offset 0. Split `(orig, 0, 10)` into `(orig, 0, 4)` and `(orig, 4, 6)`, and splice `(add, 0, 2)` between them. The logical bytes are now `ABCDXYEFGHIJ`.\n> 2. **Delete 3 bytes starting at logical offset 5 (`YEF`):** Trim `(add, 0, 2)` to `(add, 0, 1)` (dropping `Y`) and advance `(orig, 4, 6)` to `(orig, 6, 4)` (dropping `EF`). The logical bytes are now `ABCDXGHIJ`.\n\n::widget[piece-table-trace]\n\n## Minimal Reference Implementation\n\nThe core splice operation locates the piece containing `logical_pos`, splits it when `logical_pos` falls strictly inside, and inserts the new descriptor into the [[linked-list]] or dynamic array of pieces.\n\n```python\nfrom dataclasses import dataclass\n\n@dataclass\nclass Piece:\n    source: str   # \"orig\" or \"add\"\n    start: int    # byte offset inside source buffer\n    length: int   # byte count\n\nclass PieceTable:\n    def __init__(self, original: bytes):\n        self.orig = original\n        self.add = bytearray()\n        self.pieces = [Piece(\"orig\", 0, len(original))] if original else []\n\n    def insert(self, pos: int, data: bytes) -> None:\n        add_start = len(self.add)\n        self.add.extend(data)\n        new_piece = Piece(\"add\", add_start, len(data))\n\n        cursor = 0\n        for i, p in enumerate(self.pieces):\n            if pos <= cursor + p.length:\n                local = pos - cursor\n                replacement = []\n                if local > 0:\n                    replacement.append(Piece(p.source, p.start, local))\n                replacement.append(new_piece)\n                if local < p.length:\n                    replacement.append(Piece(p.source, p.start + local, p.length - local))\n                self.pieces[i:i + 1] = replacement\n                return\n            cursor += p.length\n        self.pieces.append(new_piece)\n\n    def materialize(self) -> bytes:\n        out = bytearray()\n        for p in self.pieces:\n            buf = self.orig if p.source == \"orig\" else self.add\n            out.extend(buf[p.start:p.start + p.length])\n        return bytes(out)\n```\n\n## Invariants and Operational Bounds\n\n- **Buffer immutability:** Bytes in `orig` never change, and existing bytes in `add` are never overwritten. Any slice referenced by a historical piece list stays valid.\n- **Positive lengths:** Every active piece satisfies $\\text{length} > 0$, and the sum of piece lengths equals the logical buffer size $N = \\sum_i p_i.\\text{length}$.\n- **Piece fragmentation:** After $k$ random edits, a plain [[linked-list]] of pieces can grow to $O(k)$ descriptors, making random-offset lookup $O(k)$. Production engines index piece lengths with a balanced tree (a *piece tree*) to keep lookup and splice at $O(\\log k)$.\n- **Space reclamation:** Deleted bytes remain in `orig` and `add` like logical [[tombstone|tombstones]] until [[compaction]] materializes the active pieces into a fresh base buffer.\n\n> [!WARNING] Unbounded edit histories\n> Without periodic [[compaction]] or a [[delta-overlay]] flush, long-lived binary editors accumulate dead bytes in `add` and thousands of tiny pieces, degrading sequential read throughput.\n\n::widget[piece-table-quiz]",
+	"widgets": {
+		"piece-table-structure": {
+			"type": "diagram",
+			"title": "Piece Table Layout",
+			"caption": "Ordered pieces slice into two immutable/append-only byte buffers without shifting existing data.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "p0",
+					"title": "Piece 0",
+					"subtitle": "(orig, 0, 4) -> ABCD",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "p1",
+					"title": "Piece 1",
+					"subtitle": "(add, 0, 2) -> XY",
+					"tone": "highlight",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "p2",
+					"title": "Piece 2",
+					"subtitle": "(orig, 4, 6) -> EFGHIJ",
+					"tone": "primary",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "orig",
+					"title": "Original Buffer",
+					"subtitle": "Read-only: ABCDEFGHIJ",
+					"tone": "blue",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "add",
+					"title": "Add Buffer",
+					"subtitle": "Append-only: XY",
+					"tone": "warning",
+					"row": 2,
+					"col": 1
+				}
+			],
+			"edges": [
+				{
+					"from": "p0",
+					"to": "orig",
+					"label": "[0..4)"
+				},
+				{
+					"from": "p1",
+					"to": "add",
+					"label": "[0..2)"
+				},
+				{
+					"from": "p2",
+					"to": "orig",
+					"label": "[4..10)"
+				}
+			]
+		},
+		"piece-table-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Initial state",
+					"action": "Load 10-byte original buffer",
+					"state": {
+						"orig": "ABCDEFGHIJ",
+						"add": "\"\"",
+						"pieces": "[(orig,0,10)]",
+						"logical": "ABCDEFGHIJ"
+					},
+					"changed": ["orig", "pieces", "logical"],
+					"note": "One piece spans the entire immutable original buffer."
+				},
+				{
+					"label": "Insert XY at 4",
+					"action": "Append XY to add; split piece 0 at local offset 4",
+					"state": {
+						"orig": "ABCDEFGHIJ",
+						"add": "XY",
+						"pieces": "[(orig,0,4), (add,0,2), (orig,4,6)]",
+						"logical": "ABCDXYEFGHIJ"
+					},
+					"changed": ["add", "pieces", "logical"],
+					"note": "Original bytes never move; only piece descriptors change."
+				},
+				{
+					"label": "Delete [5..8)",
+					"action": "Trim (add,0,2) and advance (orig,4,6)",
+					"state": {
+						"orig": "ABCDEFGHIJ",
+						"add": "XY",
+						"pieces": "[(orig,0,4), (add,0,1), (orig,6,4)]",
+						"logical": "ABCDXGHIJ"
+					},
+					"changed": ["pieces", "logical"],
+					"note": "Deleted bytes YEF remain in backing buffers but are excluded from the piece list."
+				}
+			]
+		},
+		"piece-table-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "What happens to the original buffer when you delete 1,000 bytes from the middle of a piece table?",
+					"options": [
+						{
+							"label": "The trailing bytes in the original buffer are shifted left by 1,000 bytes.",
+							"explain": "Shifting bytes is what in-place mutation does; a piece table leaves the original buffer untouched."
+						},
+						{
+							"label": "The original buffer is unchanged; only the affected piece descriptors are split, trimmed, or removed.",
+							"explain": "Correct. Both backing buffers stay intact, and the deletion is represented purely by updating piece spans."
+						},
+						{
+							"label": "The deleted bytes are overwritten with zero bytes in the add buffer.",
+							"explain": "The add buffer is append-only and never overwrites existing bytes."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "Why do large editors index piece lengths with a balanced tree instead of a plain linked list?",
+					"options": [
+						{
+							"label": "To compress the bytes stored inside the original buffer.",
+							"explain": "A piece tree indexes piece lengths, not payload compression."
+						},
+						{
+							"label": "To reduce random-offset lookup from O(k) pieces to O(log k).",
+							"explain": "Correct. After k edits, scanning a linked list takes O(k), whereas a tree augmented with subtree byte counts finds any offset in O(log k)."
+						},
+						{
+							"label": "To eliminate the need for an add buffer.",
+							"explain": "Inserted bytes still live in the append-only add buffer."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
+}

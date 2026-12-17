@@ -1,0 +1,35 @@
+{
+  "id": "reference-relationship",
+  "title": "Reference Relationship",
+  "domain": "data-indexing",
+  "description": "Weak associative link between independently lifecycled items that does not prevent target deletion or own its lifetime.",
+  "role": "property",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "relationships",
+    "lifetime-management"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "item-relationship",
+    "typed-item",
+    "referential-integrity"
+  ],
+  "composed_of": [],
+  "related": [
+    "holding-relationship",
+    "item-relationship",
+    "adjacency-index",
+    "tombstone"
+  ],
+  "lesson": ""
+}

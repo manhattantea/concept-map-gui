@@ -1,0 +1,37 @@
+{
+  "id": "roaring-bitmap",
+  "title": "Roaring Bitmap",
+  "domain": "data-indexing",
+  "description": "Compressed 32-bit integer set partitioning keys into 16-bit chunks stored as arrays, bitsets, or runs.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "bitmap-index",
+    "compression",
+    "posting-list"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "bitmap",
+    "array",
+    "integer",
+    "bitwise-operations",
+    "run-length-encoding"
+  ],
+  "composed_of": [],
+  "related": [
+    "bitmap-index",
+    "posting-list",
+    "boolean-query-evaluation",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

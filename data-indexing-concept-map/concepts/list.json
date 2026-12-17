@@ -1,0 +1,59 @@
+{
+	"id": "list",
+	"title": "List",
+	"domain": "data-structures",
+	"description": "Ordered, resizable sequence of elements supporting append, removal, and positional access.",
+	"role": "representation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["sequence", "dynamic-array", "collections"],
+	"lesson_tags": ["mental-model", "worked-example", "comparison", "invariants"],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": ["array", "linked-list", "posting-list", "iteration"],
+	"lesson": "A list is an ordered, resizable sequence of elements that preserves insertion order and grows automatically as you append new items.\n\n## Why Lists Abstract Away Fixed Capacity\n\nWhen collecting matching document IDs for a search query (`[4, 19, 27]`), you rarely know ahead of time how many matches exist. A fixed-size [[array]] forces you to pick a maximum length up front.\n\nA list (implemented in most languages as a **dynamic array**) tracks two numbers behind the scenes:\n\n- **Length (`len`)**: how many elements are currently stored.\n- **Capacity (`cap`)**: how many slots are allocated in the backing [[array]].\n\nWhen `len < cap`, appending writes into `backing[len]` in $O(1)$ time. When `len == cap`, the list allocates a new backing block—typically doubling capacity—copies the existing elements once, and continues appending.\n\n::widget[list-growth-stepper]\n\n> [!WALKTHROUGH] Appending a Fifth Item When Capacity Is `4`\n> Suppose `items = [4, 19, 27, 42]` with `len = 4` and `cap = 4`.\n>\n> Calling `append(58)` sees `len == cap`, so it allocates an `8`-slot block, copies `4, 19, 27, 42`, writes `58` at index `4`, and sets `len = 5, cap = 8`.\n>\n> The next three appends (`len = 5, 6, 7`) write directly into spare slots with zero copying.\n\n## List vs. Fixed Array vs. Linked List\n\n| Structure | Resizable? | Random Access | Append at End |\n| --- | --- | --- | --- |\n| Fixed [[array]] | No | $O(1)$ | Fixed limit |\n| Dynamic **List** | Yes | $O(1)$ | $O(1)$ amortized |\n| [[linked-list]] | Yes | $O(n)$ | $O(1)$ with tail pointer |\n\n> [!NOTE] Amortized Constant Append\n> Because doubling capacity spreads the copy cost of $n$ elements across the next $n$ appends, each append pays an average (amortized) cost of $O(1)$.\n",
+	"widgets": {
+		"list-growth-stepper": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Dynamic List Doubling on Append",
+			"steps": [
+				{
+					"label": "Full at capacity 4",
+					"action": "items = [4, 19, 27, 42]",
+					"state": {
+						"length": "4",
+						"capacity": "4",
+						"free slots": "0"
+					},
+					"changed": ["length", "capacity", "free slots"],
+					"note": "No spare slots remain in the current backing array."
+				},
+				{
+					"label": "Resize and append 58",
+					"action": "items.append(58)",
+					"state": {
+						"length": "5",
+						"capacity": "8",
+						"free slots": "3"
+					},
+					"changed": ["length", "capacity", "free slots"],
+					"note": "Capacity doubles to 8, existing 4 items copy over, and 58 lands at index 4."
+				},
+				{
+					"label": "Fast append 63",
+					"action": "items.append(63)",
+					"state": {
+						"length": "6",
+						"capacity": "8",
+						"free slots": "2"
+					},
+					"changed": ["length", "free slots"],
+					"note": "Writes directly into slot 5 in O(1) time without reallocating."
+				}
+			]
+		}
+	}
+}

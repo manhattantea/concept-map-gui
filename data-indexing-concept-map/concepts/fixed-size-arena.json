@@ -1,0 +1,36 @@
+{
+  "id": "fixed-size-arena",
+  "title": "Fixed-Size Arena",
+  "domain": "data-indexing",
+  "description": "Contiguous pre-allocated memory pool serving bump allocations for headers, inserts, or flat index tables without heap churn.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "memory-management",
+    "flat-memory"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "byte",
+    "offset",
+    "byte-alignment",
+    "arithmetic"
+  ],
+  "composed_of": [],
+  "related": [
+    "open-addressing",
+    "piece-table",
+    "data-locality",
+    "relocatable-pointer"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,35 @@
+{
+  "id": "varint-encoding",
+  "title": "Varint Encoding",
+  "domain": "data-indexing",
+  "description": "Variable-width integer representation using continuation bits so small offsets, lengths, and deltas occupy fewer bytes.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "binary-layout",
+    "compression",
+    "encoding"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "integer",
+    "byte",
+    "bitwise-operations"
+  ],
+  "composed_of": [],
+  "related": [
+    "delta-encoding",
+    "tlv-encoding",
+    "byte-alignment",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

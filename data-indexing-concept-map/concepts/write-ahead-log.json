@@ -1,0 +1,39 @@
+{
+  "id": "write-ahead-log",
+  "title": "Write-Ahead Log",
+  "domain": "data-indexing",
+  "description": "Append-only durability log recording index mutations before page updates so crashes recover to a consistent state.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "durability",
+    "crash-recovery",
+    "append-only"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "file",
+    "byte",
+    "offset",
+    "index-insertion"
+  ],
+  "composed_of": [
+    "file",
+    "index-insertion"
+  ],
+  "related": [
+    "memtable",
+    "compaction",
+    "change-tracking",
+    "in-place-mutation"
+  ],
+  "lesson": ""
+}

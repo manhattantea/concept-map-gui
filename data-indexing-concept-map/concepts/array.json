@@ -1,0 +1,108 @@
+{
+	"id": "array",
+	"title": "Array",
+	"domain": "data-structures",
+	"description": "Contiguous fixed-size sequence of same-sized elements accessed directly by zero-based integer index.",
+	"role": "representation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["memory-layout", "random-access", "contiguous-storage"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"math-formula",
+		"worked-example"
+	],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": [
+		"list",
+		"linked-list",
+		"offset",
+		"data-locality",
+		"strided-access"
+	],
+	"lesson": "An array stores a fixed number of equal-sized elements side by side in one contiguous block of memory, letting you jump to any slot in one calculation.\n\n## Why Contiguous Slots Unlock Constant-Time Lookup\n\nImagine storing five daily sensor readings (`21`, `24`, `19`, `27`, `22`) as separate scattered variables. To find the fourth reading, you would have to follow a chain of references or check names one by one.\n\nPlacing all five `4`-byte integers back to back starting at base address `1000` eliminates searching. Because every element occupies the same width, the address of index `i` is a single multiply-and-add:\n\n$$\\text{address}(i) = \\text{base} + i \\times \\text{element\\_size}$$\n\nThat formula runs in $O(1)$ time whether the array holds `5` elements or `5,000,000`. It also packs neighbors onto the same CPU cache line, giving arrays strong [[data-locality]] during sequential scans.\n\n::widget[array-layout-diagram]\n\n## Stepping Through Direct Indexing\n\n> [!WALKTHROUGH] Computing the Address of Index `3`\n> Suppose `base = 1000` and each `int32` reading uses `4` bytes.\n>\n> Index `0` starts at `1000 + 0 * 4 = 1000` (`21`).\n>\n> Index `3` starts at `1000 + 3 * 4 = 1012` (`27`).\n>\n> The hardware reads `4` bytes at `1012` directly, without touching indices `0`, `1`, or `2`.\n\n## The Cost of Staying Contiguous\n\nBecause every slot sits immediately next to its neighbors, inserting a new element in the middle requires shifting every later element one slot to the right. Growing past the allocated capacity requires allocating a larger contiguous block and copying all existing elements over.\n\n> [!WARNING] Out-of-Bounds Indices Read or Corrupt Neighboring Memory\n> Because indexing is pure [[offset]] arithmetic, asking for index `5` in a `5`-element array computes `1000 + 5 * 4 = 1020`, which lies outside the array. Managed runtimes raise an bounds error; low-level languages silently read or overwrite whatever sits at `1020`.\n\n::widget[array-quiz]\n",
+	"widgets": {
+		"array-layout-diagram": {
+			"type": "diagram",
+			"title": "Contiguous Layout of Five 4-Byte Integers (base = 1000)",
+			"caption": "Each slot sits at base + index * 4, so any element resolves in one arithmetic step.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "i0",
+					"title": "[0] = 21",
+					"subtitle": "addr 1000",
+					"tone": "default",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "i1",
+					"title": "[1] = 24",
+					"subtitle": "addr 1004",
+					"tone": "default",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "i2",
+					"title": "[2] = 19",
+					"subtitle": "addr 1008",
+					"tone": "default",
+					"row": 0,
+					"col": 2
+				},
+				{
+					"id": "i3",
+					"title": "[3] = 27",
+					"subtitle": "addr 1012",
+					"tone": "primary",
+					"row": 0,
+					"col": 3
+				},
+				{
+					"id": "i4",
+					"title": "[4] = 22",
+					"subtitle": "addr 1016",
+					"tone": "default",
+					"row": 0,
+					"col": 4
+				}
+			],
+			"edges": [
+				{ "from": "i0", "to": "i1", "label": "+4B" },
+				{ "from": "i1", "to": "i2", "label": "+4B" },
+				{ "from": "i2", "to": "i3", "label": "+4B" },
+				{ "from": "i3", "to": "i4", "label": "+4B" }
+			]
+		},
+		"array-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "An array of 8-byte integers starts at address 2000. What is the address of index 4?",
+					"options": [
+						{
+							"label": "2024",
+							"explain": "2024 is 2000 + 3 * 8, which is index 3 (the fourth element under zero-based indexing)."
+						},
+						{
+							"label": "2032",
+							"explain": "Correct. base + i * element_size = 2000 + 4 * 8 = 2032."
+						},
+						{
+							"label": "2040",
+							"explain": "2040 is 2000 + 5 * 8, which is index 5."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
+}

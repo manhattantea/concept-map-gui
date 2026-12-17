@@ -1,0 +1,36 @@
+{
+  "id": "conflict-resolution",
+  "title": "Conflict Resolution",
+  "domain": "data-indexing",
+  "description": "Deterministic policy reconciling concurrent divergent edits to the same typed item or property across disconnected replicas.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "sync",
+    "consistency"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "change-tracking",
+    "sync-anchor",
+    "comparison"
+  ],
+  "composed_of": [],
+  "related": [
+    "change-tracking",
+    "sync-anchor",
+    "mvcc",
+    "referential-integrity"
+  ],
+  "lesson": ""
+}

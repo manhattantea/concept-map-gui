@@ -1,0 +1,40 @@
+{
+  "id": "expression-index",
+  "title": "Expression Index",
+  "domain": "data-indexing",
+  "description": "Index built on keys computed from deterministic functions over record fields rather than raw stored attributes.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "derived-key",
+    "query-optimization",
+    "key-extraction"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "key",
+    "key-extraction",
+    "record",
+    "function"
+  ],
+  "composed_of": [
+    "index",
+    "key-extraction"
+  ],
+  "related": [
+    "partial-index",
+    "secondary-index",
+    "composite-index",
+    "property-promotion"
+  ],
+  "lesson": ""
+}

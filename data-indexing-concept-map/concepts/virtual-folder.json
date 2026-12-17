@@ -1,0 +1,39 @@
+{
+  "id": "virtual-folder",
+  "title": "Virtual Folder",
+  "domain": "data-indexing",
+  "description": "Saved query presented as a browsable container whose membership updates dynamically as indexed item properties change.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "query-view",
+    "user-navigation"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "query-plan",
+    "secondary-index",
+    "boolean-query-evaluation"
+  ],
+  "composed_of": [
+    "query-plan",
+    "secondary-index"
+  ],
+  "related": [
+    "materialized-view",
+    "hierarchical-namespace",
+    "faceted-index",
+    "notification-subscription"
+  ],
+  "lesson": ""
+}

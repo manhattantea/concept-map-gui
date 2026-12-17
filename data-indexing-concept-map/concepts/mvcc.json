@@ -1,0 +1,41 @@
+{
+  "id": "mvcc",
+  "title": "Multi-Version Concurrency Control",
+  "domain": "data-indexing",
+  "description": "Versioning scheme tagging records or index entries with transaction timestamps so readers scan non-blocking snapshots.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "concurrency",
+    "snapshot-isolation",
+    "versioning"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "record",
+    "index-entry",
+    "integer",
+    "comparison",
+    "tombstone"
+  ],
+  "composed_of": [
+    "record",
+    "index-entry",
+    "tombstone"
+  ],
+  "related": [
+    "compaction",
+    "delta-overlay",
+    "change-tracking",
+    "cache-invalidation"
+  ],
+  "lesson": ""
+}

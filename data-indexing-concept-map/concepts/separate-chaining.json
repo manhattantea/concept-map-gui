@@ -1,0 +1,37 @@
+{
+  "id": "separate-chaining",
+  "title": "Separate Chaining",
+  "domain": "data-indexing",
+  "description": "Hash table collision strategy attaching an external list or overflow bucket chain to each hash slot.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hash-index",
+    "collision-resolution",
+    "pointer-structure"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "hashing",
+    "hash-bucket",
+    "collision-resolution",
+    "key",
+    "linked-list"
+  ],
+  "composed_of": [],
+  "related": [
+    "open-addressing",
+    "hash-index",
+    "data-locality",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

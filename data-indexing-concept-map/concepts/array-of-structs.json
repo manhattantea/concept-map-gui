@@ -1,0 +1,36 @@
+{
+  "id": "array-of-structs",
+  "title": "Array of Structs",
+  "domain": "data-indexing",
+  "description": "Row-oriented memory layout packing all members of each record contiguously at a fixed byte stride.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "memory-layout",
+    "data-locality"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "record",
+    "array",
+    "byte-alignment",
+    "offset"
+  ],
+  "composed_of": [],
+  "related": [
+    "struct-of-arrays",
+    "strided-access",
+    "in-place-mutation",
+    "data-locality"
+  ],
+  "lesson": ""
+}

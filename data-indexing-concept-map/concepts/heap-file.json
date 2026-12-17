@@ -1,0 +1,35 @@
+{
+  "id": "heap-file",
+  "title": "Heap File",
+  "domain": "data-indexing",
+  "description": "Unordered collection of data pages storing records wherever free space exists, accessed via locators.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "storage-layout",
+    "file-organization",
+    "record-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison"
+  ],
+  "prerequisites": [
+    "file",
+    "record",
+    "offset",
+    "record-locator"
+  ],
+  "composed_of": [],
+  "related": [
+    "slotted-page",
+    "unclustered-index",
+    "clustered-index",
+    "compaction"
+  ],
+  "lesson": ""
+}

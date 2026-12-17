@@ -1,0 +1,36 @@
+{
+  "id": "property-demotion",
+  "title": "Property Demotion",
+  "domain": "data-indexing",
+  "description": "Writing updated store metadata back into an item's underlying binary payload so external readers stay consistent.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "consistency",
+    "binary-mutation"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "property-promotion",
+    "typed-item",
+    "metadata",
+    "binary-chunk"
+  ],
+  "composed_of": [],
+  "related": [
+    "property-promotion",
+    "in-place-mutation",
+    "unified-metadata-store",
+    "schema-evolution"
+  ],
+  "lesson": ""
+}

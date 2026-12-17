@@ -1,0 +1,153 @@
+{
+	"id": "item-relationship",
+	"title": "Item Relationship",
+	"domain": "data-indexing",
+	"description": "First-class typed, directed link connecting two typed items with optional relationship properties independent of folder paths.",
+	"role": "composite",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["winfs", "object-graph", "relationships"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"invariants"
+	],
+	"prerequisites": [
+		"typed-item",
+		"record-locator",
+		"type-tag",
+		"referential-integrity"
+	],
+	"composed_of": ["typed-item", "type-tag"],
+	"related": [
+		"holding-relationship",
+		"reference-relationship",
+		"adjacency-index",
+		"pointer-indirection"
+	],
+	"lesson": "## Beyond Single-Parent Folders\n\nA hierarchical folder tree forces every file to live in exactly one place. A photograph taken at a conference with three colleagues cannot simultaneously live in `Trips/2026`, `People/Ada`, and `Projects/Launch` without duplicating bytes or managing fragile symlinks.\n\nAn **item relationship** turns that connection into a first-class, directed edge between two [[typed-item]] instances. Each edge carries its own [[type-tag]] and optional properties, completely independent of folder paths.\n\n## Anatomy of a Directed Link\n\nEvery item relationship record stores five pieces of information:\n\n- **RelationshipId**: Unique identifier for the edge itself.\n- **SourceItemId**: [[record-locator|Locator]] for the origin [[typed-item]].\n- **TargetItemId**: Locator for the destination [[typed-item]].\n- **Relationship [[type-tag]]**: Semantic meaning of the link (for example, `AuthoredBy`, `AttachedTo`, or `TaggedWith`).\n- **Optional properties**: Edge-specific metadata that belongs to neither endpoint alone (for example, `Role = \"Primary Reviewer\"` or `AddedAt = 2026-03-01`).\n\n::widget[relationship-diagram]\n\n> [!NOTE] Ownership vs. Reference\n> Stores typically distinguish a [[holding-relationship]] (which controls target lifetime, like a folder owning a document) from a [[reference-relationship]] (a loose semantic link that does not delete the target when removed).\n\n## Worked Example: Linking a Photo to a Trip and a Person\n\nSuppose a store holds three items: `Photo#91`, `Trip#12`, and `Person#04`. Instead of copying `Photo#91` into two folders, the store writes two typed relationships.\n\n::widget[relationship-walkthrough]\n\n> [!WALKTHROUGH] Creating and Querying Typed Links\n> 1. **Insert items**: Commit `Photo#91`, `Trip#12`, and `Person#04` as independent [[typed-item]] records.\n> 2. **Link photo to trip**: Create `Rel#1` with `Source = Trip#12`, `Target = Photo#91`, `Type = Contains`, `Order = 7`.\n> 3. **Link photo to person**: Create `Rel#2` with `Source = Photo#91`, `Target = Person#04`, `Type = Depicts`, `Confidence = 0.98`.\n> 4. **Query from either side**: Using an [[adjacency-index]], finding all photos in `Trip#12` or all photos depicting `Person#04` requires zero file copies and zero path parsing.\n\n## Invariants\n\n- **[[referential-integrity]]**: Both `SourceItemId` and `TargetItemId` must resolve to existing items when the relationship is committed; deleting an endpoint must either cascade or reject dangling edges according to the link's lifecycle policy.\n- **Directionality is explicit**: `(A -> B, Type = Mentors)` is distinct from `(B -> A, Type = Mentors)`. Reverse traversal reads the incoming side of the [[adjacency-index]] rather than assuming symmetry.\n- **Multi-edges are allowed**: Two items may be connected by multiple distinct relationships (different types or different `RelationshipId`s), such as `AuthoredBy` and `ApprovedBy`.\n- **Path independence**: Moving either endpoint to another container never alters `SourceItemId` or `TargetItemId`, avoiding the broken-path problem of filesystem symlinks (a form of logical [[pointer-indirection]]).\n\n## Quick Check\n\n::widget[relationship-quiz]\n",
+	"widgets": {
+		"relationship-diagram": {
+			"type": "diagram",
+			"title": "First-Class Directed Item Relationships",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "trip",
+					"title": "Trip#12",
+					"subtitle": "Event.Trip",
+					"tone": "blue"
+				},
+				{
+					"id": "photo",
+					"title": "Photo#91",
+					"subtitle": "Media.Photo",
+					"tone": "primary"
+				},
+				{
+					"id": "person",
+					"title": "Person#04",
+					"subtitle": "Contact.Person",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "trip",
+					"to": "photo",
+					"label": "Contains (Order=7)"
+				},
+				{
+					"from": "photo",
+					"to": "person",
+					"label": "Depicts (Conf=0.98)"
+				}
+			]
+		},
+		"relationship-walkthrough": {
+			"type": "stepper",
+			"mode": "graph",
+			"title": "Building a Multi-Context Object Graph",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "trip",
+					"title": "Trip#12",
+					"subtitle": "Event.Trip"
+				},
+				{
+					"id": "photo",
+					"title": "Photo#91",
+					"subtitle": "Media.Photo"
+				},
+				{
+					"id": "person",
+					"title": "Person#04",
+					"subtitle": "Contact.Person"
+				}
+			],
+			"edges": [
+				{
+					"from": "trip",
+					"to": "photo",
+					"label": "Contains"
+				},
+				{
+					"from": "photo",
+					"to": "person",
+					"label": "Depicts"
+				}
+			],
+			"steps": [
+				{
+					"label": "Commit standalone typed items",
+					"active_nodes": ["trip", "photo", "person"],
+					"visited_nodes": [],
+					"active_edges": [],
+					"note": "Each item exists independently with its own ItemId; none is nested inside another's folder path."
+				},
+				{
+					"label": "Attach Contains relationship",
+					"active_nodes": ["trip", "photo"],
+					"visited_nodes": ["trip"],
+					"active_edges": ["trip->photo"],
+					"note": "Rel#1 links Trip#12 to Photo#91 with edge property Order=7."
+				},
+				{
+					"label": "Attach Depicts relationship",
+					"active_nodes": ["photo", "person"],
+					"visited_nodes": ["trip", "photo"],
+					"active_edges": ["photo->person"],
+					"note": "Rel#2 links Photo#91 to Person#04 with edge property Confidence=0.98. One photo now participates in two contexts with zero duplication."
+				}
+			]
+		},
+		"relationship-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Where should a property like 'Role = Primary Reviewer' between a Person and a Document be stored?",
+					"options": [
+						{
+							"label": "On the item relationship edge connecting the Person and the Document.",
+							"explain": "Correct. The role describes the link between those two specific items, not the Person or Document in isolation."
+						},
+						{
+							"label": "As a global field on the Person item.",
+							"explain": "A person can have different roles on different documents, so a single field on Person cannot represent it."
+						},
+						{
+							"label": "Encoded into the document's folder path.",
+							"explain": "Encoding semantics in folder paths breaks when multiple reviewers exist or files move."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

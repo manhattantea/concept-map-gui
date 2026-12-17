@@ -1,0 +1,36 @@
+{
+  "id": "delta-encoding",
+  "title": "Delta Encoding",
+  "domain": "data-indexing",
+  "description": "Storing arithmetic differences between consecutive sorted keys or record IDs instead of full absolute values.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "compression",
+    "posting-list",
+    "ordered-keys"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "math-formula",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "integer",
+    "arithmetic",
+    "total-order",
+    "posting-list"
+  ],
+  "composed_of": [],
+  "related": [
+    "varint-encoding",
+    "prefix-compression",
+    "posting-list",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

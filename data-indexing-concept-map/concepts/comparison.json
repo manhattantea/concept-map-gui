@@ -1,0 +1,43 @@
+{
+	"id": "comparison",
+	"title": "Comparison",
+	"domain": "programming-basics",
+	"description": "Binary operation evaluating the relative order or equality of two values, returning boolean or ordering.",
+	"role": "operation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["ordering", "predicates", "control-flow"],
+	"lesson_tags": ["mental-model", "worked-example", "comparison", "invariants"],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": ["equality", "total-order", "range-scan", "b-tree-index"],
+	"lesson": "A comparison inspects two values and reports whether they are equal or which one comes first.\n\n## Why Ordering Decisions Drive Search and Branching\n\nWhenever a program decides whether a customer's balance exceeds a limit, or whether a search key `\"M\"` belongs to the left or right of `\"K\"` in a [[b-tree-index]], it performs a comparison.\n\nComparisons appear in two common forms:\n\n- **Boolean predicates** (`==`, `!=`, `<`, `<=`, `>`, `>=`) answer a single yes/no question.\n- **Three-way comparison** (`compare(a, b)`) returns `-1` (`a < b`), `0` (`a == b`), or `+1` (`a > b`) in one pass.\n\n| Form | Output | Typical Use |\n| --- | --- | --- |\n| Boolean predicate (`a < b`) | `true` or `false` | `if` branches, filter predicates |\n| Three-way (`compare(a, b)`) | `-1`, `0`, or `+1` | Sorting, binary search, tree routing |\n\n## Tracing a Three-Way Comparison\n\n> [!WALKTHROUGH] Routing Key `42` Against Split Key `50`\n> Call `compare(42, 50)`.\n>\n> Because `42 < 50`, the operation returns `-1`.\n>\n> The caller immediately knows `42` is neither equal to `50` nor greater than `50`, so it takes the left branch without running a second comparison.\n\n## Invariants for Consistent Ordering\n\nFor sorting and binary search to work reliably, `<` and `==` must form a [[total-order]]:\n\n- **Antisymmetry**: if `a < b` is true, then `b < a` must be false.\n- **Transitivity**: if `a < b` and `b < c`, then `a < c` must hold.\n- **Trichotomy**: for any two values `a` and `b`, exactly one of `a < b`, `a == b`, or `a > b` is true.\n\n> [!WARNING] Non-Transitive or NaN Comparisons Break Sorting\n> Floating-point `NaN` returns `false` for every comparison (`NaN < x`, `NaN == x`, `NaN > x` are all `false`). Passing `NaN` into a comparator that expects trichotomy can corrupt sorted arrays or crash tree lookups.\n\n::widget[comparison-quiz]\n",
+	"widgets": {
+		"comparison-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why do B-tree searches and sorting libraries prefer a three-way compare(a, b) over separate == and < checks?",
+					"options": [
+						{
+							"label": "It distinguishes less-than, equal, and greater-than in a single key inspection.",
+							"explain": "Correct. One three-way comparison tells the caller whether to stop (0), go left (-1), or go right (+1), which matters especially for long strings."
+						},
+						{
+							"label": "It works even when values have no total order.",
+							"explain": "Three-way comparison still requires a consistent total order to sort or search reliably."
+						},
+						{
+							"label": "It avoids checking equality altogether.",
+							"explain": "Three-way comparison explicitly reports equality by returning 0."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

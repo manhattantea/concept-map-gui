@@ -1,0 +1,37 @@
+{
+  "id": "strided-access",
+  "title": "Strided Access",
+  "domain": "data-indexing",
+  "description": "Reading or mutating one field across packed records by stepping through memory via base + index * stride + member_offset.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "memory-layout",
+    "scanning"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "code-snippet"
+  ],
+  "prerequisites": [
+    "array-of-structs",
+    "offset",
+    "integer",
+    "arithmetic",
+    "byte-alignment"
+  ],
+  "composed_of": [],
+  "related": [
+    "array-of-structs",
+    "struct-of-arrays",
+    "in-place-mutation",
+    "index-selectivity-estimation"
+  ],
+  "lesson": ""
+}

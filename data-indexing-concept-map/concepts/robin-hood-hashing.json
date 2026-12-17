@@ -1,0 +1,37 @@
+{
+  "id": "robin-hood-hashing",
+  "title": "Robin Hood Hashing",
+  "domain": "data-indexing",
+  "description": "Open-addressing variant that swaps displaced entries by probe distance to cap worst-case lookup probes.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "hash-index",
+    "open-addressing",
+    "collision-resolution"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "open-addressing",
+    "hashing",
+    "collision-resolution",
+    "integer",
+    "comparison"
+  ],
+  "composed_of": [],
+  "related": [
+    "open-addressing",
+    "hash-index",
+    "point-lookup",
+    "tombstone"
+  ],
+  "lesson": ""
+}

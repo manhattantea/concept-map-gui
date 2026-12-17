@@ -1,0 +1,40 @@
+{
+  "id": "composite-item",
+  "title": "Composite Item",
+  "domain": "data-indexing",
+  "description": "Root typed item grouping nested sub-items, extensions, and fragments under a single transactional and lifecycle boundary.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "data-model",
+    "consistency"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "item-extension",
+    "holding-relationship",
+    "referential-integrity"
+  ],
+  "composed_of": [
+    "typed-item",
+    "item-extension",
+    "holding-relationship"
+  ],
+  "related": [
+    "typed-item",
+    "pointer-indirection",
+    "unified-metadata-store",
+    "adjacency-index"
+  ],
+  "lesson": ""
+}

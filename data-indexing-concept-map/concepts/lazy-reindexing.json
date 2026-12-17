@@ -1,0 +1,36 @@
+{
+  "id": "lazy-reindexing",
+  "title": "Lazy Reindexing",
+  "domain": "data-indexing",
+  "description": "Deferring index reconstruction until dirty flags or query arrival require up-to-date lookups, amortizing burst writes.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "index-maintenance",
+    "write-optimization",
+    "consistency"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "reindexing",
+    "cache-invalidation",
+    "write-amplification",
+    "read-amplification"
+  ],
+  "composed_of": [],
+  "related": [
+    "incremental-index-maintenance",
+    "cache-invalidation",
+    "bulk-loading",
+    "reindexing"
+  ],
+  "lesson": ""
+}

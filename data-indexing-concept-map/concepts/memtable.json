@@ -1,0 +1,39 @@
+{
+  "id": "memtable",
+  "title": "Memtable",
+  "domain": "data-indexing",
+  "description": "Mutable in-memory ordered structure absorbing incoming writes before flushing them sequentially into an immutable segment.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "write-buffer",
+    "in-memory-index"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index-insertion",
+    "key",
+    "total-order",
+    "skip-list"
+  ],
+  "composed_of": [
+    "index-insertion",
+    "total-order"
+  ],
+  "related": [
+    "sstable",
+    "lsm-tree-index",
+    "write-ahead-log",
+    "delta-overlay"
+  ],
+  "lesson": ""
+}

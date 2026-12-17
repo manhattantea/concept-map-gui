@@ -1,0 +1,35 @@
+{
+  "id": "holding-relationship",
+  "title": "Holding Relationship",
+  "domain": "data-indexing",
+  "description": "Ownership link in a WinFS-style store guaranteeing a target item stays alive while at least one holding link references it.",
+  "role": "constraint",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "relationships",
+    "lifetime-management"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "item-relationship",
+    "typed-item",
+    "referential-integrity"
+  ],
+  "composed_of": [],
+  "related": [
+    "reference-relationship",
+    "item-relationship",
+    "composite-item",
+    "hierarchical-namespace"
+  ],
+  "lesson": ""
+}

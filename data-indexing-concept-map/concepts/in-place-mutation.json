@@ -1,0 +1,36 @@
+{
+  "id": "in-place-mutation",
+  "title": "In-Place Mutation",
+  "domain": "data-indexing",
+  "description": "Overwriting fixed-size serialized values directly at their existing byte offset without reallocating or re-serializing the container.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "binary-mutation",
+    "zero-copy"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "offset",
+    "byte",
+    "byte-alignment",
+    "endianness-consistency"
+  ],
+  "composed_of": [],
+  "related": [
+    "piece-table",
+    "delta-overlay",
+    "strided-access",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

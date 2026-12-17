@@ -1,0 +1,39 @@
+{
+  "id": "delta-overlay",
+  "title": "Delta Overlay",
+  "domain": "data-indexing",
+  "description": "Copy-on-write patch layer recording modified spans over a write-protected base buffer without mutating original bytes.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "copy-on-write",
+    "overlay-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "piece-table",
+    "byte",
+    "offset",
+    "tombstone"
+  ],
+  "composed_of": [
+    "piece-table",
+    "tombstone"
+  ],
+  "related": [
+    "piece-table",
+    "memtable",
+    "compaction",
+    "memory-mapped-io"
+  ],
+  "lesson": ""
+}

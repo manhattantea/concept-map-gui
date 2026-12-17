@@ -1,0 +1,37 @@
+{
+  "id": "index-intersection",
+  "title": "Index Intersection",
+  "domain": "data-indexing",
+  "description": "Combining locator sets from two or more separate secondary indexes to answer a multi-predicate conjunctive query.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-execution",
+    "multi-index",
+    "boolean-query"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "secondary-index",
+    "record-locator",
+    "boolean-query-evaluation",
+    "posting-list",
+    "set-intersection"
+  ],
+  "composed_of": [],
+  "related": [
+    "composite-index",
+    "bitmap-index",
+    "faceted-index",
+    "sort-merge-join"
+  ],
+  "lesson": ""
+}

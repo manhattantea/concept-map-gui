@@ -1,0 +1,36 @@
+{
+  "id": "schema-evolution",
+  "title": "Schema Evolution",
+  "domain": "data-indexing",
+  "description": "Adding, removing, or changing record fields across versions while preserving compatibility with existing serialized data and indexes.",
+  "role": "property",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "schema-compatibility",
+    "data-modeling"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "type-registry",
+    "self-description",
+    "forward-compatibility",
+    "metadata"
+  ],
+  "composed_of": [],
+  "related": [
+    "forward-compatibility",
+    "type-coercion",
+    "header-signature",
+    "item-extension"
+  ],
+  "lesson": ""
+}

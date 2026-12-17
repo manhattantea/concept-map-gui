@@ -1,0 +1,136 @@
+{
+	"id": "adjacency-index",
+	"title": "Adjacency Index",
+	"domain": "data-indexing",
+	"description": "Bidirectional index mapping each item ID to its outgoing and incoming typed relationships for fast graph traversal.",
+	"role": "composite",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["winfs", "graph-index", "relationships"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"invariants"
+	],
+	"prerequisites": [
+		"index",
+		"item-relationship",
+		"key",
+		"posting-list",
+		"record-locator"
+	],
+	"composed_of": ["index", "item-relationship", "posting-list"],
+	"related": [
+		"inverted-index",
+		"item-relationship",
+		"pointer-indirection",
+		"composite-index"
+	],
+	"lesson": "## Why Scanning Relationships Fails at Scale\n\nStoring every [[item-relationship]] in a flat table makes inserting a link cheap, but answering \"which photos depict `Person#04`?\" would require scanning every relationship in the store.\n\nAn **adjacency index** eliminates that full scan. It maintains two synchronized lookup structures—one keyed by `SourceItemId` for outgoing edges and one keyed by `TargetItemId` for incoming edges—each pointing to a [[posting-list]] of neighbor [[record-locator]]s.\n\n## Bidirectional Key Layout\n\nMost adjacency indexes use a [[composite-index]] key so range scans can filter by relationship type without reading unrelated edges:\n\n- **Outgoing index**: `(SourceItemId, RelType) -> [TargetItemId, RelLocator, ...]`\n- **Incoming index**: `(TargetItemId, RelType) -> [SourceItemId, RelLocator, ...]`\n\n::widget[adjacency-diagram]\n\n> [!NOTE] Relationship to an Inverted Index\n> Conceptually, the incoming side of an adjacency index behaves like an [[inverted-index]]: instead of mapping a word to documents containing it, it maps a target item to every source item that points to it.\n\n## Worked Example: Bidirectional Traversal\n\nConsider three relationships in a store:\n- `Rel#1`: `Trip#12 --Contains--> Photo#91`\n- `Rel#2`: `Photo#91 --Depicts--> Person#04`\n- `Rel#3`: `Photo#92 --Depicts--> Person#04`\n\nTo answer \"find all photos in `Trip#12`\" and \"find all photos depicting `Person#04`\", the query engine probes opposite halves of the adjacency index.\n\n::widget[adjacency-walkthrough]\n\n> [!WALKTHROUGH] Probing Outgoing vs. Incoming Lists\n> 1. **Outgoing query (`Trip#12`, `Contains`)**: Look up `(Trip#12, Contains)` in the outgoing [[index]]. It returns `[Photo#91]` in $O(\\log N + k)$ time, where $k$ is the number of matching edges.\n> 2. **Incoming query (`Person#04`, `Depicts`)**: Look up `(Person#04, Depicts)` in the incoming [[index]]. It returns `[Photo#91, Photo#92]` directly, without touching `Trip#12` or scanning unrelated `Contains` edges.\n> 3. **Two-hop join**: Intersecting the two [[posting-list]] results immediately yields `[Photo#91]`—the photos from `Trip#12` that depict `Person#04`.\n\n## Invariants\n\n- **Atomic dual maintenance**: Every insert, update, or delete of an [[item-relationship]] must update both the outgoing and incoming entries in the same transaction; otherwise forward and reverse traversals disagree.\n- **Type-prefixed locality**: Placing `RelType` immediately after the item [[key]] groups all edges of the same type contiguously on disk, keeping typed traversals sequential.\n- **Index-free adjacency vs. lookup indirection**: Unlike in-memory pointer graphs, an on-disk adjacency index uses [[pointer-indirection]] via `ItemId` keys, trading a single B-tree probe for safe relocation and persistence.\n- **Degree skew**: High-degree hub items (e.g., a tag linked to 100,000 items) produce long posting lists; paginating or chunking those lists prevents memory spikes during traversal.\n\n## Quick Check\n\n::widget[adjacency-quiz]\n",
+	"widgets": {
+		"adjacency-diagram": {
+			"type": "diagram",
+			"title": "Bidirectional Adjacency Index Structure",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "rel",
+					"title": "Item Relationship",
+					"subtitle": "Photo#91 --Depicts--> Person#04",
+					"tone": "primary"
+				},
+				{
+					"id": "out",
+					"title": "Outgoing Index",
+					"subtitle": "(Photo#91, Depicts) -> [Person#04]",
+					"tone": "blue"
+				},
+				{
+					"id": "in",
+					"title": "Incoming Index",
+					"subtitle": "(Person#04, Depicts) -> [Photo#91, Photo#92]",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "rel",
+					"to": "out",
+					"label": "indexed by source"
+				},
+				{
+					"from": "rel",
+					"to": "in",
+					"label": "indexed by target"
+				}
+			]
+		},
+		"adjacency-walkthrough": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Two-Hop Query Using Outgoing and Incoming Probes",
+			"steps": [
+				{
+					"label": "Probe outgoing index",
+					"action": "Lookup (Trip#12, Contains) in Outgoing Index",
+					"state": {
+						"outgoing_hits": "[Photo#91]",
+						"incoming_hits": "[]",
+						"intersection": "[]"
+					},
+					"changed": ["outgoing_hits"],
+					"note": "Returns all items contained in Trip#12 without scanning the relationship table."
+				},
+				{
+					"label": "Probe incoming index",
+					"action": "Lookup (Person#04, Depicts) in Incoming Index",
+					"state": {
+						"outgoing_hits": "[Photo#91]",
+						"incoming_hits": "[Photo#91, Photo#92]",
+						"intersection": "[]"
+					},
+					"changed": ["incoming_hits"],
+					"note": "Returns all photos depicting Person#04 in a single range probe."
+				},
+				{
+					"label": "Intersect posting lists",
+					"action": "Intersect outgoing_hits and incoming_hits",
+					"state": {
+						"outgoing_hits": "[Photo#91]",
+						"incoming_hits": "[Photo#91, Photo#92]",
+						"intersection": "[Photo#91]"
+					},
+					"changed": ["intersection"],
+					"note": "Photo#91 is the only photo in Trip#12 that depicts Person#04."
+				}
+			]
+		},
+		"adjacency-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why does an adjacency index maintain both an outgoing index and an incoming index?",
+					"options": [
+						{
+							"label": "So traversals can start from either the source or the target item without a full table scan.",
+							"explain": "Correct. Outgoing handles source-to-target queries; incoming handles target-to-source queries."
+						},
+						{
+							"label": "Because each index can only store one relationship per item.",
+							"explain": "Each key maps to a posting list of arbitrarily many relationships."
+						},
+						{
+							"label": "To avoid needing a relationship type tag.",
+							"explain": "The relationship type tag is typically part of the composite key in both indexes."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

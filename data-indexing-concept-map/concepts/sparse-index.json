@@ -1,0 +1,209 @@
+{
+	"id": "sparse-index",
+	"title": "Sparse Index",
+	"domain": "data-indexing",
+	"description": "Index storing one anchor entry per block or stride, requiring a short local scan within the target block.",
+	"role": "representation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["index-density", "storage-layout", "checkpointing"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"comparison"
+	],
+	"prerequisites": ["index", "index-entry", "key", "offset", "total-order"],
+	"composed_of": [],
+	"related": ["dense-index", "jump-table", "sstable", "clustered-index"],
+	"lesson": "## Indexing Every 4 KB Instead of Every Record\n\nIf a sorted data file holds 100 million records, storing an [[index-entry]] for every single [[key]] can consume gigabytes of RAM. Yet if the records are already stored in [[total-order]] on disk, you do not need a pointer to every record.\n\nA **sparse index** stores only one anchor `(key, offset)` per fixed block or stride (for example, the first key of every 4 KB block). To find any key, the reader binary-searches the tiny in-memory sparse index to land on the right block, then runs a short sequential scan inside that single block.\n\n## Block Anchors in Action\n\n::widget[sparse-layout]\n\nBecause the data file is sorted, knowing that Block 0 starts at `\"ant\"` and Block 1 starts at `\"dog\"` guarantees that `\"cat\"`—if it exists—must live inside Block 0.\n\n## Worked Trace: Looking Up `\"cat\"` in a Sparse Index\n\n> [!WALKTHROUGH] Two-Stage Lookup: Anchor Search + Local Scan\n> Search the sparse anchors `[(\"ant\", 0), (\"dog\", 3), (\"fox\", 6)]` for `\"cat\"`, then scan the target block.\n\n::widget[sparse-lookup-stepper]\n\nThe sparse index shrinks by a factor of the block size (often 100x–1000x), letting the entire index stay in RAM while paying at most one bounded block read per lookup. This is the core trick behind an [[sstable]] and a [[clustered-index]].\n\n## Sparse Index vs. Dense Index\n\n| Dimension | Sparse Index | [[dense-index|Dense Index]] |\n| :--- | :--- | :--- |\n| **Entries stored** | One anchor per block or stride | One entry per record |\n| **Data order requirement** | Data file must be sorted by the indexed key | Works on unsorted or differently sorted data |\n| **Memory footprint** | Tiny ($O(N / B)$ entries for block size $B$) | Large ($O(N)$ entries) |\n| **Lookup work** | Binary search anchors + scan 1 block | Direct lookup to exact record [[offset]] |\n| **Existence check** | Must read target block to confirm absence | Can confirm absence from the index alone |\n\n> [!NOTE] When Sparse Indexes Cannot Be Used\n> A sparse index relies on the underlying records being physically ordered by the key. A secondary index over an unsorted column must be a [[dense-index]], because records with nearby secondary keys are scattered across unrelated blocks.\n\n## Check Your Understanding\n\n::widget[sparse-quiz]",
+	"widgets": {
+		"sparse-layout": {
+			"type": "diagram",
+			"title": "Sparse Index Anchors Pointing to Sorted Data Blocks",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "a0",
+					"title": "Anchor: \"ant\" -> off 0",
+					"subtitle": "Block 0 start",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "a1",
+					"title": "Anchor: \"dog\" -> off 3",
+					"subtitle": "Block 1 start",
+					"tone": "primary",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "a2",
+					"title": "Anchor: \"fox\" -> off 6",
+					"subtitle": "Block 2 start",
+					"tone": "primary",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "b0",
+					"title": "Block 0: [ant, bat, cat]",
+					"subtitle": "offsets 0..2",
+					"tone": "highlight",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "b1",
+					"title": "Block 1: [dog, elk, emu]",
+					"subtitle": "offsets 3..5",
+					"tone": "default",
+					"row": 1,
+					"col": 1
+				},
+				{
+					"id": "b2",
+					"title": "Block 2: [fox, gnu, hen]",
+					"subtitle": "offsets 6..8",
+					"tone": "default",
+					"row": 2,
+					"col": 1
+				}
+			],
+			"edges": [
+				{
+					"from": "a0",
+					"to": "b0"
+				},
+				{
+					"from": "a1",
+					"to": "b1"
+				},
+				{
+					"from": "a2",
+					"to": "b2"
+				}
+			]
+		},
+		"sparse-lookup-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"title": "Lookup \"cat\" via Sparse Anchors -> Block 0 Local Scan",
+			"index_labels": ["0", "1", "2", "3", "4", "5"],
+			"steps": [
+				{
+					"label": "Find floor anchor",
+					"items": ["ant", "bat", "cat", "dog", "elk", "emu"],
+					"states": {
+						"0": "active",
+						"3": "compare"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "anchor 0",
+							"position": "top",
+							"tone": "primary"
+						},
+						{
+							"index": 3,
+							"label": "anchor 1",
+							"position": "top",
+							"tone": "muted"
+						}
+					],
+					"note": "\"ant\" <= \"cat\" < \"dog\", so the sparse index selects Block 0 (starting at offset 0)."
+				},
+				{
+					"label": "Scan offset 0 (ant)",
+					"items": ["ant", "bat", "cat", "dog", "elk", "emu"],
+					"states": {
+						"0": "compare",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "scan",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "\"ant\" < \"cat\"; continue scanning within Block 0."
+				},
+				{
+					"label": "Scan offset 1 (bat)",
+					"items": ["ant", "bat", "cat", "dog", "elk", "emu"],
+					"states": {
+						"0": "muted",
+						"1": "compare",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "scan",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "\"bat\" < \"cat\"; advance to offset 2."
+				},
+				{
+					"label": "Found at offset 2 (cat)",
+					"items": ["ant", "bat", "cat", "dog", "elk", "emu"],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "found",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "HIT",
+							"position": "top",
+							"tone": "highlight"
+						}
+					],
+					"note": "\"cat\" == \"cat\"! Found after reading only Block 0."
+				}
+			]
+		},
+		"sparse-quiz": {
+			"type": "quiz",
+			"title": "Sparse Index Check",
+			"questions": [
+				{
+					"prompt": "Why does a sparse index require the underlying data file to be sorted by the indexed key?",
+					"options": [
+						{
+							"label": "So every key between two consecutive anchors is guaranteed to live inside the first anchor's block",
+							"explain": "Correct. Without sorted data, a key could sit in any block, making anchor-based jumps invalid."
+						},
+						{
+							"label": "Because sparse indexes cannot store string keys otherwise",
+							"explain": "Sparse indexes work on any key type with a total order, including strings and integers."
+						},
+						{
+							"label": "To allow the index to answer existence checks without touching the data file",
+							"explain": "Sparse indexes still must read the target block to confirm whether a non-anchor key exists."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

@@ -1,0 +1,41 @@
+{
+  "id": "sstable",
+  "title": "Sorted String Table",
+  "domain": "data-indexing",
+  "description": "Immutable on-disk file of sorted key-value pairs paired with a sparse footer index and optional Bloom filter.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "lsm-storage",
+    "immutable-file",
+    "disk-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index-segment",
+    "key",
+    "total-order",
+    "sparse-index",
+    "offset"
+  ],
+  "composed_of": [
+    "index-segment",
+    "sparse-index",
+    "total-order"
+  ],
+  "related": [
+    "lsm-tree-index",
+    "memtable",
+    "compaction",
+    "bloom-filter"
+  ],
+  "lesson": ""
+}

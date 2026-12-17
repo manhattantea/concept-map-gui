@@ -1,0 +1,40 @@
+{
+  "id": "multi-level-index",
+  "title": "Multi-Level Index",
+  "domain": "data-indexing",
+  "description": "Hierarchical index where upper levels index blocks of lower index levels to achieve logarithmic lookup depth.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "tree-structure",
+    "index-hierarchy",
+    "logarithmic-search"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "math-formula",
+    "worked-example"
+  ],
+  "prerequisites": [
+    "index",
+    "sparse-index",
+    "fanout",
+    "offset",
+    "total-order"
+  ],
+  "composed_of": [
+    "index",
+    "sparse-index"
+  ],
+  "related": [
+    "b-tree-index",
+    "b-plus-tree-index",
+    "read-amplification",
+    "fanout"
+  ],
+  "lesson": ""
+}

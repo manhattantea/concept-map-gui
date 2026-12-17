@@ -1,0 +1,36 @@
+{
+  "id": "index-only-scan",
+  "title": "Index-Only Scan",
+  "domain": "data-indexing",
+  "description": "Query execution path satisfying a query entirely from a covering index without reading base records.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-execution",
+    "access-path",
+    "read-optimization"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "covering-index",
+    "index-scan",
+    "index-entry",
+    "key"
+  ],
+  "composed_of": [],
+  "related": [
+    "covering-index",
+    "index-scan",
+    "read-amplification",
+    "materialized-view"
+  ],
+  "lesson": ""
+}

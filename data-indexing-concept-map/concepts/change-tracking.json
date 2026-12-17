@@ -1,0 +1,39 @@
+{
+  "id": "change-tracking",
+  "title": "Change Tracking",
+  "domain": "data-indexing",
+  "description": "Monotonically versioned log recording item inserts, property updates, and tombstones for incremental indexing and sync.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "sync",
+    "index-maintenance"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "tombstone",
+    "integer",
+    "metadata"
+  ],
+  "composed_of": [
+    "typed-item",
+    "tombstone"
+  ],
+  "related": [
+    "sync-anchor",
+    "write-ahead-log",
+    "incremental-index-maintenance",
+    "notification-subscription"
+  ],
+  "lesson": ""
+}

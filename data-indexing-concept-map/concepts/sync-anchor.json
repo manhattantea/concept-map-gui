@@ -1,0 +1,34 @@
+{
+  "id": "sync-anchor",
+  "title": "Sync Anchor",
+  "domain": "data-indexing",
+  "description": "Opaque monotonic version watermark recording the last change-tracking position processed by an indexer or replica.",
+  "role": "primitive",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "sync",
+    "checkpointing"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "change-tracking",
+    "integer",
+    "total-order"
+  ],
+  "composed_of": [],
+  "related": [
+    "change-tracking",
+    "conflict-resolution",
+    "lazy-reindexing",
+    "cache-invalidation"
+  ],
+  "lesson": ""
+}

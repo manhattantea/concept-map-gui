@@ -1,0 +1,36 @@
+{
+  "id": "incremental-index-maintenance",
+  "title": "Incremental Index Maintenance",
+  "domain": "data-indexing",
+  "description": "Updating affected index entries synchronously on each record write or delete to keep queries continuously current.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "index-maintenance",
+    "write-path",
+    "consistency"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index-insertion",
+    "key-extraction",
+    "tombstone",
+    "write-amplification"
+  ],
+  "composed_of": [],
+  "related": [
+    "lazy-reindexing",
+    "reindexing",
+    "cache-invalidation",
+    "materialized-view"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "struct-of-arrays",
+  "title": "Struct of Arrays",
+  "domain": "data-indexing",
+  "description": "Columnar memory layout storing each field across separate contiguous typed arrays to maximize scan locality.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "memory-layout",
+    "data-locality"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "array",
+    "byte-alignment",
+    "offset",
+    "data-locality"
+  ],
+  "composed_of": [],
+  "related": [
+    "array-of-structs",
+    "strided-access",
+    "zone-map",
+    "data-locality"
+  ],
+  "lesson": ""
+}

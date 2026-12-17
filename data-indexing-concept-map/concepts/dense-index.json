@@ -1,0 +1,37 @@
+{
+  "id": "dense-index",
+  "title": "Dense Index",
+  "domain": "data-indexing",
+  "description": "Index containing an explicit entry and record locator for every individual record key in the dataset.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "index-density",
+    "storage-layout",
+    "space-tradeoff"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "key",
+    "record-locator",
+    "record"
+  ],
+  "composed_of": [],
+  "related": [
+    "sparse-index",
+    "unclustered-index",
+    "space-amplification",
+    "point-lookup"
+  ],
+  "lesson": ""
+}

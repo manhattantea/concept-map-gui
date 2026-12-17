@@ -1,0 +1,41 @@
+{
+  "id": "cuckoo-filter",
+  "title": "Cuckoo Filter",
+  "domain": "data-indexing",
+  "description": "Compact probabilistic membership filter storing short key fingerprints in two candidate buckets with deletion support.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "probabilistic-index",
+    "pruning",
+    "membership-test"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "hashing",
+    "hash-bucket",
+    "false-positive-rate",
+    "bitwise-xor",
+    "array"
+  ],
+  "composed_of": [
+    "hashing",
+    "hash-bucket"
+  ],
+  "related": [
+    "bloom-filter",
+    "chunk-skipping",
+    "space-amplification",
+    "point-lookup"
+  ],
+  "lesson": ""
+}

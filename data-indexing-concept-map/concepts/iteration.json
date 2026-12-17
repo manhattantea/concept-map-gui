@@ -1,0 +1,66 @@
+{
+	"id": "iteration",
+	"title": "Iteration",
+	"domain": "programming-basics",
+	"description": "Repeated execution of a block of steps across elements or until a stopping condition holds.",
+	"role": "operation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["control-flow", "loops", "traversal"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": ["array", "list", "linked-list", "index-scan", "range-scan"],
+	"lesson": "Iteration repeats a sequence of steps over a collection or state variable until a stopping condition becomes true.\n\n## Why Loops Replace Copy-Pasted Steps\n\nSuppose you need the total byte size of `4` records (`12`, `8`, `15`, `5`). Writing four separate additions works only while the count is fixed at `4`. Once a file holds `10,000` records, you need a single rule that advances one step at a time until no records remain.\n\nEvery loop has three moving parts:\n\n- **Initial state**: where the cursor and accumulator start (`total = 0`, `i = 0`).\n- **Step**: what each pass computes and how it advances (`total += sizes[i]`, `i += 1`).\n- **Termination condition**: when to stop (`i == len(sizes)`).\n\n```python\nsizes = [12, 8, 15, 5]\ntotal = 0\nfor size in sizes:\n    total += size\n# total == 40\n```\n\n::widget[iteration-stepper]\n\n> [!WALKTHROUGH] Tracing a Sum Loop by Hand\n> Start with `total = 0`.\n>\n> Pass 1 reads `12` -> `total = 12`. Pass 2 reads `8` -> `total = 20`.\n>\n> Pass 3 reads `15` -> `total = 35`. Pass 4 reads `5` -> `total = 40`. The sequence ends, so the loop exits with `40`.\n\n## Termination Invariant\n\n> [!WARNING] Loops Without Progress Never Terminate\n> Every iteration must move closer to the stopping condition (for example, advancing an index or shrinking a remaining count). Forgetting to advance the cursor inside a `while` loop creates an infinite loop.\n",
+	"widgets": {
+		"iteration-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"title": "Iterating Over Record Sizes to Accumulate Total Bytes",
+			"style": "boxes",
+			"index_labels": ["0", "1", "2", "3"],
+			"steps": [
+				{
+					"label": "Pass 1: index 0",
+					"items": ["12", "8", "15", "5"],
+					"states": { "0": "active" },
+					"pointers": [{ "index": 0, "label": "i", "position": "top" }],
+					"note": "Read sizes[0] = 12; total becomes 0 + 12 = 12."
+				},
+				{
+					"label": "Pass 2: index 1",
+					"items": ["12", "8", "15", "5"],
+					"states": { "0": "sorted", "1": "active" },
+					"pointers": [{ "index": 1, "label": "i", "position": "top" }],
+					"note": "Read sizes[1] = 8; total becomes 12 + 8 = 20."
+				},
+				{
+					"label": "Pass 3: index 2",
+					"items": ["12", "8", "15", "5"],
+					"states": { "0": "sorted", "1": "sorted", "2": "active" },
+					"pointers": [{ "index": 2, "label": "i", "position": "top" }],
+					"note": "Read sizes[2] = 15; total becomes 20 + 15 = 35."
+				},
+				{
+					"label": "Pass 4: index 3 (done)",
+					"items": ["12", "8", "15", "5"],
+					"states": {
+						"0": "sorted",
+						"1": "sorted",
+						"2": "sorted",
+						"3": "found"
+					},
+					"pointers": [{ "index": 3, "label": "i", "position": "top" }],
+					"note": "Read sizes[3] = 5; total becomes 35 + 5 = 40. No elements remain."
+				}
+			]
+		}
+	}
+}

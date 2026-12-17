@@ -1,0 +1,36 @@
+{
+  "id": "page-merge",
+  "title": "Page Merge",
+  "domain": "data-indexing",
+  "description": "Operation coalescing an underfull index page with a sibling and removing the obsolete parent separator key.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "tree-maintenance",
+    "index-mutation",
+    "b-tree"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "b-tree-index",
+    "key",
+    "total-order",
+    "fanout"
+  ],
+  "composed_of": [],
+  "related": [
+    "page-split",
+    "tombstone",
+    "compaction",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

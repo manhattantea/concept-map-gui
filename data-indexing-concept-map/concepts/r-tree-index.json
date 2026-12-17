@@ -1,0 +1,40 @@
+{
+  "id": "r-tree-index",
+  "title": "R-Tree Index",
+  "domain": "data-indexing",
+  "description": "Balanced spatial index grouping multidimensional objects inside nested minimum bounding rectangles for overlap queries.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "spatial-index",
+    "tree-structure",
+    "multidimensional"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index",
+    "tree",
+    "fanout",
+    "comparison",
+    "bounding-box"
+  ],
+  "composed_of": [
+    "index",
+    "tree"
+  ],
+  "related": [
+    "interval-index",
+    "b-tree-index",
+    "zone-map",
+    "range-scan"
+  ],
+  "lesson": ""
+}

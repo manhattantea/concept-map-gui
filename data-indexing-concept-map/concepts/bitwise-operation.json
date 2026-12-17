@@ -1,0 +1,66 @@
+{
+	"id": "bitwise-operation",
+	"title": "Bitwise Operation",
+	"domain": "programming-basics",
+	"description": "Low-level operation manipulating individual binary bits of integers via AND, OR, XOR, NOT, or shifts.",
+	"role": "operation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["binary", "bit-manipulation", "low-level"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": ["bitmap", "bitmap-index", "byte", "hashing", "roaring-bitmap"],
+	"lesson": "A bitwise operation applies a logical rule or shift directly to every matching bit position of one or two binary integers in a single CPU instruction.\n\n## Why Operate on Individual Bits\n\nSuppose a file record carries four yes/no flags: `READABLE`, `WRITABLE`, `COMPRESSED`, and `DELETED`. Storing four separate booleans wastes `4` bytes when `4` bits inside one [[byte]] can hold all four flags at once.\n\nBitwise operations let you test, set, clear, or toggle any single flag without disturbing its neighbors:\n\n- **AND (`&`)** keeps a bit `1` only where both inputs are `1` (used for masking and testing).\n- **OR (`|`)** sets a bit to `1` where either input is `1` (used for turning flags on).\n- **XOR (`^`)** outputs `1` where inputs differ (used for toggling flags and checksums).\n- **NOT (`~`)** flips every `0` to `1` and every `1` to `0`.\n- **Left/Right Shift (`<<`, `>>`)** slides all bits left or right, multiplying or dividing unsigned values by powers of `2`.\n\n## Testing and Setting Flags in Code\n\n```python\nREADABLE   = 1 << 0  # 0b0001\nWRITABLE   = 1 << 1  # 0b0010\nCOMPRESSED = 1 << 2  # 0b0100\n\nflags = READABLE | COMPRESSED          # 0b0101\nis_compressed = (flags & COMPRESSED) != 0  # True\nflags = flags & ~COMPRESSED            # 0b0001 (clear COMPRESSED)\n```\n\n::widget[bitwise-stepper]\n\n> [!WALKTHROUGH] Masking a Single Flag Bit\n> Start with `flags = 0b0101` (`READABLE` and `COMPRESSED` set) and mask `COMPRESSED = 0b0100`.\n>\n> Compare each column from left to right with `&`: `0&0=0`, `1&1=1`, `0&0=0`, `1&0=0`.\n>\n> The result `0b0100` is nonzero, proving `COMPRESSED` is set while ignoring every other bit.\n\n## Key Identities\n\n- `x & 0 == 0` and `x | 0 == x`.\n- `x ^ x == 0` and `x ^ 0 == x`.\n- `(x & ~mask)` clears every bit set in `mask`.\n\n> [!NOTE] Bitwise Operators in Data Indexing\n> Engines use bitwise `&` and `|` across packed 64-bit words to intersect [[bitmap]] filters and [[bitmap-index]] posting lists at hardware speed.\n",
+	"widgets": {
+		"bitwise-stepper": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Tracing Bitwise Flag Operations on a 4-Bit Field",
+			"steps": [
+				{
+					"label": "Initial state",
+					"action": "flags = READABLE | COMPRESSED",
+					"state": {
+						"flags (bin)": "0101",
+						"READABLE (bit 0)": "1",
+						"WRITABLE (bit 1)": "0",
+						"COMPRESSED (bit 2)": "1"
+					},
+					"changed": ["flags (bin)", "READABLE (bit 0)", "COMPRESSED (bit 2)"],
+					"note": "OR combines 0001 and 0100 into 0101."
+				},
+				{
+					"label": "Test COMPRESSED",
+					"action": "flags & 0100",
+					"state": {
+						"flags (bin)": "0101",
+						"mask": "0100",
+						"result": "0100 (nonzero -> True)"
+					},
+					"changed": ["mask", "result"],
+					"note": "AND isolates bit 2; a nonzero result confirms the flag is set."
+				},
+				{
+					"label": "Clear COMPRESSED",
+					"action": "flags = flags & ~0100",
+					"state": {
+						"flags (bin)": "0001",
+						"READABLE (bit 0)": "1",
+						"WRITABLE (bit 1)": "0",
+						"COMPRESSED (bit 2)": "0"
+					},
+					"changed": ["flags (bin)", "COMPRESSED (bit 2)"],
+					"note": "AND with the inverted mask 1011 clears bit 2 while preserving bit 0."
+				}
+			]
+		}
+	}
+}

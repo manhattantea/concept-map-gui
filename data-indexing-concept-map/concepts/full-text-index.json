@@ -1,0 +1,41 @@
+{
+  "id": "full-text-index",
+  "title": "Full-Text Index",
+  "domain": "data-indexing",
+  "description": "Tokenized inverted index storing term frequencies and positions for phrase, keyword, and relevance search.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "text-search",
+    "inverted-index",
+    "tokenization"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "inverted-index",
+    "posting-list",
+    "string",
+    "key-extraction",
+    "boolean-query-evaluation"
+  ],
+  "composed_of": [
+    "inverted-index",
+    "posting-list",
+    "key-extraction"
+  ],
+  "related": [
+    "n-gram-index",
+    "full-text-filter",
+    "inverted-index",
+    "faceted-index"
+  ],
+  "lesson": ""
+}

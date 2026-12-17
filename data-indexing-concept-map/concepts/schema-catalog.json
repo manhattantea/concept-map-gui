@@ -1,0 +1,39 @@
+{
+  "id": "schema-catalog",
+  "title": "Schema Catalog",
+  "domain": "data-indexing",
+  "description": "Runtime metadata store enumerating all registered item types, extensions, relationships, and declared secondary indexes.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "schema-registry",
+    "metadata"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "type-registry",
+    "metadata",
+    "self-description",
+    "key-uniqueness"
+  ],
+  "composed_of": [
+    "type-registry",
+    "metadata"
+  ],
+  "related": [
+    "type-registry",
+    "type-hierarchy-index",
+    "unified-metadata-store",
+    "schema-evolution"
+  ],
+  "lesson": ""
+}

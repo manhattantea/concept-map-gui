@@ -1,0 +1,41 @@
+{
+  "id": "unclustered-index",
+  "title": "Unclustered Index",
+  "domain": "data-indexing",
+  "description": "Separate index structure storing sorted keys and record locators independently of physical record placement.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "ordered-index",
+    "storage-layout",
+    "indirection"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "key",
+    "record-locator",
+    "heap-file"
+  ],
+  "composed_of": [
+    "index",
+    "index-entry",
+    "record-locator"
+  ],
+  "related": [
+    "clustered-index",
+    "secondary-index",
+    "covering-index",
+    "read-amplification"
+  ],
+  "lesson": ""
+}

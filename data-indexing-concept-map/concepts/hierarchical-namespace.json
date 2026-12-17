@@ -1,0 +1,39 @@
+{
+  "id": "hierarchical-namespace",
+  "title": "Hierarchical Namespace",
+  "domain": "data-indexing",
+  "description": "Tree of folder paths projected over a flat ID-addressed item store using holding relationships and path indexes.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "relational-fs",
+    "path-indexing"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "holding-relationship",
+    "prefix-scan",
+    "key-uniqueness"
+  ],
+  "composed_of": [
+    "typed-item",
+    "holding-relationship"
+  ],
+  "related": [
+    "virtual-folder",
+    "radix-tree-index",
+    "unified-metadata-store",
+    "adjacency-index"
+  ],
+  "lesson": ""
+}

@@ -1,0 +1,156 @@
+{
+	"id": "header-signature",
+	"title": "Header Signature",
+	"domain": "data-indexing",
+	"description": "Deterministic digest computed over all schema block definitions to verify structural compatibility in constant time.",
+	"role": "property",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "schema-validation", "hashing"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": [
+		"hashing",
+		"hash-determinism",
+		"type-registry",
+		"self-description"
+	],
+	"composed_of": [],
+	"related": [
+		"cache-invalidation",
+		"schema-evolution",
+		"forward-compatibility",
+		"type-registry"
+	],
+	"lesson": "## Checking a Whole Schema in One Comparison\n\nWhen a storage engine opens a binary data file or loads a cached index, it must confirm that the file's layout matches what the reader expects. Comparing every field name, type, and offset across a full [[type-registry]] on every open is slow and error-prone.\n\nA **header signature** solves this by [[hashing]] the canonical schema block definitions into a single fixed-width digest stored in the file header. Two schemas match if and only if their header signatures match—an $O(1)$ integer comparison.\n\n## How the Signature Works\n\nA file with [[self-description]] embeds its schema metadata in the header. At write time, the engine serializes every schema block in canonical order and computes a deterministic digest (relying on [[hash-determinism]]).\n\n::widget[header-sig-diagram]\n\nAt read time, the reader compares its expected signature against the header's stored signature. A match unlocks fast-path decoding; a mismatch triggers [[cache-invalidation]] or a [[schema-evolution]] fallback.\n\n```python\nimport hashlib\n\ndef compute_header_signature(schema_blocks: list[bytes]) -> bytes:\n    h = hashlib.blake2b(digest_size=16)\n    for block in sorted(schema_blocks):\n        h.update(len(block).to_bytes(4, \"little\"))\n        h.update(block)\n    return h.digest()\n```\n\nNotice the 4-byte length prefix before each block: it prevents boundary ambiguity where `[\"ab\", \"c\"]` and `[\"a\", \"bc\"]` would otherwise hash to the same bytes.\n\n## Worked Trace: Detecting a Silent Field Type Change\n\n> [!WALKTHROUGH] Reader Opening a File After a Schema Change\n> Compare the header signature before and after changing `user.age` from `uint16` to `uint32`.\n\n::widget[header-sig-trace]\n\nBecause the signature flips immediately, the reader rejects the stale fast path instead of misreading 2-byte integers as 4-byte integers.\n\n## Invariants\n\n- **Canonical serialization**: Schema blocks must be ordered and encoded canonically before hashing so semantically identical schemas never produce different signatures.\n- **Deterministic algorithm**: The hash algorithm and digest width must be pinned across versions (see [[hash-determinism]]).\n- **Length-delimited framing**: Variable-length fields inside the schema must be length-prefixed when fed to the hash to avoid concatenation collisions.\n- **Exact equality gate**: A signature match guarantees structural compatibility for fast-path reads; a mismatch does not mean the file is corrupt, only that the reader must inspect the full schema or invoke [[forward-compatibility]] rules.\n\n## Check Your Understanding\n\n::widget[header-sig-quiz]",
+	"widgets": {
+		"header-sig-diagram": {
+			"type": "diagram",
+			"title": "Header Signature Generation and Verification",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "reg",
+					"title": "Type Registry",
+					"subtitle": "canonical schema blocks",
+					"tone": "default",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "hash",
+					"title": "Deterministic Hash",
+					"subtitle": "length-prefixed stream",
+					"tone": "primary",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "sig",
+					"title": "Header Signature",
+					"subtitle": "16-byte digest",
+					"tone": "highlight",
+					"row": 0,
+					"col": 2
+				},
+				{
+					"id": "check",
+					"title": "O(1) Match Check",
+					"subtitle": "file_sig == expected_sig",
+					"tone": "blue",
+					"row": 0,
+					"col": 3
+				}
+			],
+			"edges": [
+				{
+					"from": "reg",
+					"to": "hash"
+				},
+				{
+					"from": "hash",
+					"to": "sig",
+					"label": "write"
+				},
+				{
+					"from": "sig",
+					"to": "check",
+					"label": "on open"
+				}
+			]
+		},
+		"header-sig-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Schema Change Detection via Header Signature",
+			"steps": [
+				{
+					"label": "v1 schema written",
+					"action": "Hash [id:u64, age:u16]",
+					"state": {
+						"schema": "id:u64, age:u16",
+						"file_sig": "0x91A4...E2",
+						"reader_sig": "0x91A4...E2",
+						"action": "Fast-path read"
+					},
+					"changed": ["file_sig", "reader_sig", "action"],
+					"note": "Signatures match in a single 16-byte comparison; reader decodes records directly."
+				},
+				{
+					"label": "v2 widens age to u32",
+					"action": "Hash [id:u64, age:u32]",
+					"state": {
+						"schema": "id:u64, age:u32",
+						"file_sig": "0x3F08...7B",
+						"reader_sig": "0x91A4...E2",
+						"action": "MISMATCH detected"
+					},
+					"changed": ["schema", "file_sig", "action"],
+					"note": "Changing one field width alters the digest completely, preventing silent binary corruption."
+				},
+				{
+					"label": "Fallback path",
+					"action": "Invalidate cache and parse header schema",
+					"state": {
+						"schema": "id:u64, age:u32",
+						"file_sig": "0x3F08...7B",
+						"reader_sig": "0x3F08...7B (reloaded)",
+						"action": "Safe decode"
+					},
+					"changed": ["reader_sig", "action"],
+					"note": "The reader invalidates its cached layout, loads the v2 schema from the header, and proceeds safely."
+				}
+			]
+		},
+		"header-sig-quiz": {
+			"type": "quiz",
+			"title": "Header Signature Check",
+			"questions": [
+				{
+					"prompt": "Why should each schema block be length-prefixed before feeding it into the header signature hash?",
+					"options": [
+						{
+							"label": "To prevent different block boundaries from concatenating into the same byte stream",
+							"explain": "Correct. Without length prefixes, [\"ab\", \"c\"] and [\"a\", \"bc\"] produce identical bytes and the same signature."
+						},
+						{
+							"label": "To compress the schema blocks before hashing",
+							"explain": "Length prefixes add framing bytes rather than compressing data."
+						},
+						{
+							"label": "To make the hash function reversible",
+							"explain": "Cryptographic and non-cryptographic digests are not meant to be reversed."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

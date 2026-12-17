@@ -1,0 +1,40 @@
+{
+  "id": "partial-index",
+  "title": "Partial Index",
+  "domain": "data-indexing",
+  "description": "Index storing entries only for records matching a fixed filter predicate to reduce space and write cost.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "filtered-index",
+    "space-tradeoff",
+    "query-optimization"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "record",
+    "key-extraction",
+    "boolean-query-evaluation",
+    "selectivity"
+  ],
+  "composed_of": [
+    "index",
+    "key-extraction"
+  ],
+  "related": [
+    "secondary-index",
+    "expression-index",
+    "space-amplification",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

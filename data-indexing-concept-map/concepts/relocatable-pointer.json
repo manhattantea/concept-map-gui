@@ -1,0 +1,158 @@
+{
+	"id": "relocatable-pointer",
+	"title": "Relocatable Pointer",
+	"domain": "data-indexing",
+	"description": "Self-relative or section-relative offset replacing raw memory addresses so serialized indexes remain valid after relocation.",
+	"role": "representation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "zero-copy", "binary-layout"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": ["relative-offset", "offset", "byte", "arithmetic"],
+	"composed_of": [],
+	"related": [
+		"relative-offset",
+		"memory-mapped-io",
+		"zero-copy-access",
+		"pointer-indirection"
+	],
+	"lesson": "## Why a Relocatable Pointer Exists\n\nA raw memory pointer stores an absolute virtual address such as `0x7f10_0040`. If you write that struct to disk and later load it via [[memory-mapped-io]] at `0x7f80_0000`, every raw pointer inside the buffer points into unmapped or unrelated memory.\n\nA **relocatable pointer** replaces the absolute address with a signed [[relative-offset]]: either *self-relative* (measured from the pointer field's own address) or *section-relative* (measured from a known base address). Because both the pointer and its target move together by the same shift, their difference never changes.\n\n::widget[relocatable-pointer-diagram]\n\nResolving a self-relative pointer requires one integer addition: `target_addr = field_addr + delta`. This enables [[zero-copy-access]] to serialized trees, graphs, and indexes straight from disk or shared memory with zero pointer fixups.\n\n## Self-Relative vs. Section-Relative\n\n- **Self-relative (`field_addr + delta`):** Completely self-contained. Any function with a pointer to the field can dereference it without carrying a separate base pointer. A stored `delta = 0` is conventionally reserved for `NULL` (since a pointer rarely points to itself).\n- **Section-relative (`base_addr + offset`):** Measured from the start of a file or arena. It allows unsigned offsets and simple bounds checks (`offset < buffer_len`), but callers must pass `base_addr` alongside every reference.\n\n> [!WALKTHROUGH] Dereferencing across two load addresses\n> Suppose a node header sits at file offset `16` (`0x10`) and its child sits at file offset `80` (`0x50`). The self-relative pointer field at `0x10` stores `delta = 0x50 - 0x10 = +64`.\n> 1. **Mapped at `0x1000`:** The field is at `0x1010`. Dereferencing computes `0x1010 + 64 = 0x1050`, which is the child's exact address.\n> 2. **Mapped at `0x9000`:** The field is at `0x9010`. Dereferencing computes `0x9010 + 64 = 0x9050`, again landing on the child with zero rewriting.\n\n::widget[relocatable-pointer-trace]\n\n## Minimal Reference Implementation\n\n```python\nimport struct\n\ndef write_self_relative_ptr(buf: bytearray, field_pos: int, target_pos: int | None) -> None:\n    \"\"\"Encode a 32-bit signed self-relative offset (0 encodes NULL).\"\"\"\n    delta = 0 if target_pos is None else target_pos - field_pos\n    struct.pack_into(\"<i\", buf, field_pos, delta)\n\ndef resolve_self_relative_ptr(buf: bytes, field_pos: int) -> int | None:\n    \"\"\"Return target offset inside buf, or None if NULL.\"\"\"\n    (delta,) = struct.unpack_from(\"<i\", buf, field_pos)\n    if delta == 0:\n        return None\n    return field_pos + delta\n```\n\n## Invariants and Safety Constraints\n\n- **Translation invariance:** If the entire buffer moves by any constant shift $B$, then $(a + B) + (t - a) = t + B$; the resolved target moves by the exact same $B$.\n- **Range bound:** A 32-bit signed self-relative offset reaches $\\pm 2\\text{ GiB}$ from the field's location. Larger buffers require 64-bit deltas.\n- **No cross-buffer pointing:** A relocatable pointer is valid only while source and target reside in the same contiguous region. Pointing outside the mapped buffer breaks translation invariance.\n- **Bounds validation on untrusted input:** Before dereferencing a relocatable pointer loaded from disk, verify that `0 <= target_pos < len(buf)` and that the target satisfies alignment rules.\n\n> [!WARNING] Copying a single struct breaks self-relative pointers\n> Copying a struct containing a self-relative pointer onto the stack changes `field_addr` without moving the target, corrupting `field_addr + delta`. Always access self-relative structs by reference in place.\n\n::widget[relocatable-pointer-quiz]",
+	"widgets": {
+		"relocatable-pointer-diagram": {
+			"type": "diagram",
+			"title": "Self-Relative Pointer Resolution",
+			"caption": "The stored delta (+64) is invariant under any base-address shift.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "base",
+					"title": "Mapped Base",
+					"subtitle": "base = 0x9000",
+					"tone": "blue",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "field",
+					"title": "Pointer Field",
+					"subtitle": "addr = 0x9010, delta = +64",
+					"tone": "primary",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "target",
+					"title": "Target Node",
+					"subtitle": "0x9010 + 64 = 0x9050",
+					"tone": "highlight",
+					"row": 0,
+					"col": 2
+				}
+			],
+			"edges": [
+				{
+					"from": "base",
+					"to": "field",
+					"label": "+0x10"
+				},
+				{
+					"from": "field",
+					"to": "target",
+					"label": "+delta (+64)"
+				}
+			]
+		},
+		"relocatable-pointer-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"steps": [
+				{
+					"label": "Serialize on disk",
+					"action": "Store delta = target_off - field_off",
+					"state": {
+						"base_addr": "0x0000 (file)",
+						"field_addr": "0x0010",
+						"stored_delta": "+64 (0x40)",
+						"resolved_target": "0x0050"
+					},
+					"changed": ["stored_delta", "resolved_target"],
+					"note": "Only the signed difference +64 is written into the serialized bytes."
+				},
+				{
+					"label": "Map at 0x1000",
+					"action": "Resolve field_addr + stored_delta",
+					"state": {
+						"base_addr": "0x1000",
+						"field_addr": "0x1010",
+						"stored_delta": "+64 (0x40)",
+						"resolved_target": "0x1050"
+					},
+					"changed": ["base_addr", "field_addr", "resolved_target"],
+					"note": "The buffer shifted by +0x1000, and the resolved address shifted by +0x1000 automatically."
+				},
+				{
+					"label": "Map at 0x9000",
+					"action": "Resolve same bytes at new address",
+					"state": {
+						"base_addr": "0x9000",
+						"field_addr": "0x9010",
+						"stored_delta": "+64 (0x40)",
+						"resolved_target": "0x9050"
+					},
+					"changed": ["base_addr", "field_addr", "resolved_target"],
+					"note": "Zero pointer fixups are needed even when two processes map the same file at different addresses."
+				}
+			]
+		},
+		"relocatable-pointer-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why does copying a struct with a self-relative pointer to a stack variable corrupt the pointer?",
+					"options": [
+						{
+							"label": "The stack cannot store signed integers.",
+							"explain": "Signed integers work identically on the stack."
+						},
+						{
+							"label": "The field's address changes to the stack address while the target stays in the original buffer, so field_addr + delta points to the wrong place.",
+							"explain": "Correct. Self-relative pointers remain valid only when the pointer and target move together."
+						},
+						{
+							"label": "Copying automatically resets delta to 0.",
+							"explain": "A raw copy preserves the bytes of delta, which is why the offset becomes invalid at the new address."
+						}
+					],
+					"answer": 1
+				},
+				{
+					"prompt": "What value is conventionally used to represent NULL in a self-relative pointer?",
+					"options": [
+						{
+							"label": "delta = 0",
+							"explain": "Correct. A pointer field almost never points to itself, so 0 serves cleanly as a NULL sentinel."
+						},
+						{
+							"label": "delta = +1",
+							"explain": "+1 points to the second byte of the pointer field itself, which is not the standard sentinel."
+						},
+						{
+							"label": "The absolute address 0x00000000",
+							"explain": "Self-relative pointers store offsets, not absolute addresses."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

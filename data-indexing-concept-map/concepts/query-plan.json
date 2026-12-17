@@ -1,0 +1,35 @@
+{
+  "id": "query-plan",
+  "title": "Query Plan",
+  "domain": "data-indexing",
+  "description": "Ordered tree of access and filter operators specifying which indexes, scans, and joins evaluate a query.",
+  "role": "representation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-planning",
+    "query-execution",
+    "cost-model"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "index-scan",
+    "index-selectivity-estimation",
+    "boolean-query-evaluation"
+  ],
+  "composed_of": [],
+  "related": [
+    "index-scan",
+    "index-only-scan",
+    "index-intersection",
+    "virtual-folder"
+  ],
+  "lesson": ""
+}

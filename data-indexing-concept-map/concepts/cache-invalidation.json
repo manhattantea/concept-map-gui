@@ -1,0 +1,130 @@
+{
+	"id": "cache-invalidation",
+	"title": "Cache Invalidation",
+	"domain": "data-indexing",
+	"description": "Detecting when derived sidecar indexes or cached offsets become stale using dirty flags, epochs, or signatures.",
+	"role": "operation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "consistency", "index-maintenance"],
+	"lesson_tags": [
+		"mental-model",
+		"worked-example",
+		"code-snippet",
+		"invariants"
+	],
+	"prerequisites": ["metadata", "equality", "header-signature"],
+	"composed_of": [],
+	"related": [
+		"header-signature",
+		"lazy-reindexing",
+		"incremental-index-maintenance",
+		"change-tracking"
+	],
+	"lesson": "## Why Derived Indexes Go Stale\n\nA sidecar index or cached offset table speeds up reads by recording where fields live inside a primary file. The moment another writer edits the primary file—shifting byte offsets, deleting a record, or changing a header—those cached offsets point to garbage.\n\n**Cache invalidation** is the check that catches that drift before a reader trusts stale [[metadata]]. Rather than assuming the sidecar is fresh, the reader compares a compact stamp stored in the cache against the current state of the source file.\n\n## Three Staleness Signals\n\nSystems detect drift using three common stamps, often combined for defense in depth:\n\n- **Dirty flag**: A boolean bit set to `true` when a write begins and cleared only after the sidecar finishes rebuilding. Fast, but misses external edits made by tools that do not touch the flag.\n- **Monotonic epoch**: An integer counter incremented on every committed mutation. If `cache.epoch != source.epoch`, the cache is stale.\n- **Content or [[header-signature]]**: A hash, size-and-mtime tuple, or structural digest computed from the source file's header or bytes. Catches out-of-band edits without requiring cooperation from external writers.\n\n> [!NOTE] Detection vs. Repair\n> Cache invalidation only answers one question: *is this derived structure still valid?* What happens next—rebuilding immediately, deferring via [[lazy-reindexing]], or patching deltas via [[incremental-index-maintenance]]—is a separate policy.\n\n## Step-by-Step Validation Trace\n\nSuppose a log reader maintains a sidecar offset table for `events.bin`. Each open compares the sidecar's recorded epoch and [[header-signature]] against the live file header using strict [[equality]].\n\n::widget[invalidation-trace]\n\n> [!WALKTHROUGH] Checking Freshness on Open\n> 1. **Read source header**: Load `(epoch = 14, sig = 0x8F2A)` from `events.bin`.\n> 2. **Read sidecar stamp**: Load `(dirty = false, epoch = 14, sig = 0x8F2A)` from `events.idx`.\n> 3. **Evaluate freshness**: `dirty` is false, `epoch` matches, and `sig` matches. The cached offsets are safe to use.\n> 4. **External append occurs**: Another process appends 4 KB to `events.bin`, updating the header to `(epoch = 15, sig = 0x3C91)` without touching `events.idx`.\n> 5. **Next open detects drift**: Even though `dirty` is still `false`, `14 != 15` and `0x8F2A != 0x3C91`. The reader marks the sidecar invalid and falls back to rebuilding.\n\n## Minimal Validation Check\n\nThe validation gate runs before any lookup touches cached offsets:\n\n```python\ndef is_cache_valid(source_header, sidecar_header) -> bool:\n    if sidecar_header.dirty:\n        return False\n    if sidecar_header.epoch != source_header.epoch:\n        return False\n    if sidecar_header.signature != source_header.signature:\n        return False\n    return True\n```\n\nNotice the order of checks: the cheapest in-memory flag fails first, followed by the integer epoch, followed by the [[header-signature]] comparison.\n\n## Invariants and Edge Cases\n\n- **False positives are safe; false negatives corrupt reads.** Invalidating a fresh cache costs a rebuild, whereas trusting a stale offset returns wrong bytes or crashes the parser.\n- **Set dirty before mutating, clear after committing.** If a crash occurs mid-write, the persisted `dirty = true` flag guarantees the next startup detects the incomplete update.\n- **Timestamps alone are fragile.** Filesystem modification times can have coarse resolution (e.g., 1 second) or move backward on clock skew; pair them with file size, an epoch, or a content digest.\n- **External writers bypass cooperative flags.** Any file that outside tools may edit requires a self-verifying stamp like a [[header-signature]] or [[change-tracking]] digest.\n\n> [!WARNING] TOCTOU Races\n> Checking freshness at `open()` does not protect against a concurrent writer modifying the file mid-read. Pair invalidation checks with file locks, immutable snapshots, or generation-verified reads.\n\n## Quick Check\n\n::widget[invalidation-quiz]\n",
+	"widgets": {
+		"invalidation-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Sidecar Cache Validation Across an External Write",
+			"steps": [
+				{
+					"label": "Initial clean open",
+					"action": "Compare sidecar stamp against events.bin header",
+					"state": {
+						"source_epoch": "14",
+						"source_sig": "0x8F2A",
+						"cache_dirty": "false",
+						"cache_epoch": "14",
+						"cache_sig": "0x8F2A",
+						"verdict": "VALID"
+					},
+					"changed": ["verdict"],
+					"note": "Dirty flag is clear, epochs match, and header signatures match. Reader uses cached offsets."
+				},
+				{
+					"label": "External writer modifies source",
+					"action": "Another tool appends records to events.bin",
+					"state": {
+						"source_epoch": "15",
+						"source_sig": "0x3C91",
+						"cache_dirty": "false",
+						"cache_epoch": "14",
+						"cache_sig": "0x8F2A",
+						"verdict": "UNCHECKED"
+					},
+					"changed": ["source_epoch", "source_sig", "verdict"],
+					"note": "The external writer does not know about events.idx, so cache_dirty stays false."
+				},
+				{
+					"label": "Next open checks stamp",
+					"action": "Run is_cache_valid(source_header, sidecar_header)",
+					"state": {
+						"source_epoch": "15",
+						"source_sig": "0x3C91",
+						"cache_dirty": "false",
+						"cache_epoch": "14",
+						"cache_sig": "0x8F2A",
+						"verdict": "STALE"
+					},
+					"changed": ["verdict"],
+					"note": "Epoch mismatch (14 != 15) and signature mismatch catch the drift despite dirty=false."
+				},
+				{
+					"label": "Rebuild and re-stamp",
+					"action": "Rebuild offset table and persist new stamp",
+					"state": {
+						"source_epoch": "15",
+						"source_sig": "0x3C91",
+						"cache_dirty": "false",
+						"cache_epoch": "15",
+						"cache_sig": "0x3C91",
+						"verdict": "VALID"
+					},
+					"changed": ["cache_epoch", "cache_sig", "verdict"],
+					"note": "After rebuilding, the sidecar records the new epoch and signature, restoring validity."
+				}
+			]
+		},
+		"invalidation-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "Why is a dirty flag alone insufficient when external tools can edit the primary file?",
+					"options": [
+						{
+							"label": "External tools do not update the sidecar's dirty flag, causing a false-negative freshness check.",
+							"explain": "Correct. A cooperative dirty flag only works when every writer honors the protocol; out-of-band edits leave it false."
+						},
+						{
+							"label": "Dirty flags take too much disk space to store in a sidecar header.",
+							"explain": "A dirty flag is a single bit; space is not the issue—uncooperative writers are."
+						},
+						{
+							"label": "Dirty flags cannot be cleared after a rebuild completes.",
+							"explain": "The owning writer can clear the dirty flag after committing a rebuild."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Which failure mode is safer for a cache invalidation check?",
+					"options": [
+						{
+							"label": "False negative: treating a stale cache as valid.",
+							"explain": "A false negative lets readers follow broken offsets, returning corrupt data or crashing."
+						},
+						{
+							"label": "False positive: treating a fresh cache as stale.",
+							"explain": "Correct. A false positive only triggers an unnecessary rebuild; correctness is preserved."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
+}

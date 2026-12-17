@@ -1,0 +1,173 @@
+{
+	"id": "interval-index",
+	"title": "Interval Index",
+	"domain": "data-indexing",
+	"description": "Ordered index over start-end numeric ranges answering point containment and range overlap queries efficiently.",
+	"role": "composite",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": [
+		"range-query",
+		"interval-overlap",
+		"ordered-index"
+	],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"invariants"
+	],
+	"prerequisites": [
+		"index",
+		"key",
+		"total-order",
+		"comparison",
+		"offset"
+	],
+	"composed_of": [
+		"index",
+		"total-order"
+	],
+	"related": [
+		"r-tree-index",
+		"piece-table",
+		"zone-map",
+		"range-scan"
+	],
+	"lesson": "## Why Sorting by Start Time Alone Fails\n\nSuppose you store calendar bookings as `[start, end]` intervals and ask: *which bookings are active at `t = 15`?* If you build a standard ordered [[index]] on `start` alone, a booking `[1, 100]` starts far to the left of `15`—so a [[range-scan]] near `15` misses it unless you scan all the way back to the beginning.\n\nAn **interval index** (commonly implemented as an **augmented interval tree**) combines an ordered [[index]] over interval `start` [[key|keys]] (using a [[total-order]]) with one extra piece of metadata per node: `max_end`, the largest `end` value in that node's entire subtree. That single number lets the search prune whole subtrees in $O(\log N + k)$ time.\n\n## Structure of an Augmented Interval Tree\n\n::widget[interval-tree-diagram]\n\nAt every node, if the query point `q` is strictly greater than `left.max_end`, no interval in the left subtree can possibly reach `q`, so the search skips the entire left subtree immediately.\n\n## Worked Trace: Finding Intervals Overlapping `[14, 16]`\n\n> [!WALKTHROUGH] Overlap Query `[14, 16]`\n> Two closed intervals $[a, b]$ and $[c, d]$ overlap if and only if $a \le d$ and $c \le b$. Trace how `max_end` guides the search for `[14, 16]`.\n\n::widget[interval-query-trace]\n\n## Invariants\n\n- **Valid interval bounds**: Every indexed interval $[s, e]$ must satisfy $s \le e$ under [[comparison]] on the underlying [[total-order]].\n- **Overlap predicate**: $[a, b]$ overlaps $[c, d]$ if and only if $a \le d \land c \le b$. Point containment at $q$ is the special case $[q, q]$: $a \le q \le b$.\n- **Subtree `max_end` invariant**: Every node maintains\n\n$$\n\\text{node.max\\_end} = \\max(\\text{node.end},\\ \\text{left.max\\_end},\\ \\text{right.max\\_end})\n$$\n\n- **Query complexity**: Reporting all $k$ overlapping intervals among $N$ stored intervals runs in $O(\log N + k)$ time (with balanced trees), compared to $O(N)$ for a naive scan.\n\n> [!NOTE] Higher Dimensions\n> An interval index handles 1D numeric ranges (time windows, byte [[offset]] spans, genomic coordinates). For 2D or higher-dimensional bounding boxes, engines generalize this idea into an [[r-tree-index]].\n\n## Check Your Understanding\n\n::widget[interval-quiz]",
+	"widgets": {
+		"interval-tree-diagram": {
+			"type": "diagram",
+			"title": "Augmented Interval Tree (Ordered by start, Augmented with max_end)",
+			"direction": "TD",
+			"nodes": [
+				{
+					"id": "root",
+					"title": "[15, 20]",
+					"subtitle": "max_end = 30",
+					"tone": "primary",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "left",
+					"title": "[10, 30]",
+					"subtitle": "max_end = 30",
+					"tone": "highlight",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "right",
+					"title": "[17, 19]",
+					"subtitle": "max_end = 25",
+					"tone": "default",
+					"row": 1,
+					"col": 2
+				},
+				{
+					"id": "ll",
+					"title": "[5, 12]",
+					"subtitle": "max_end = 12",
+					"tone": "muted",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "rr",
+					"title": "[21, 25]",
+					"subtitle": "max_end = 25",
+					"tone": "muted",
+					"row": 2,
+					"col": 2
+				}
+			],
+			"edges": [
+				{
+					"from": "root",
+					"to": "left",
+					"label": "start < 15"
+				},
+				{
+					"from": "root",
+					"to": "right",
+					"label": "start >= 15"
+				},
+				{
+					"from": "left",
+					"to": "ll"
+				},
+				{
+					"from": "right",
+					"to": "rr"
+				}
+			]
+		},
+		"interval-query-trace": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Overlap Search for Query [14, 16]",
+			"steps": [
+				{
+					"label": "Visit root [15, 20]",
+					"action": "Check overlap([15, 20], [14, 16]): 15 <= 16 and 14 <= 20",
+					"state": {
+						"node": "[15, 20] (max_end=30)",
+						"matches": "[15, 20]",
+						"decision": "Recurse left (left.max_end=30 >= 14)"
+					},
+					"changed": ["node", "matches", "decision"],
+					"note": "Root overlaps [14, 16]. Left subtree has max_end=30 >= 14, so it may contain matches."
+				},
+				{
+					"label": "Visit left [10, 30]",
+					"action": "Check overlap([10, 30], [14, 16]): 10 <= 16 and 14 <= 30",
+					"state": {
+						"node": "[10, 30] (max_end=30)",
+						"matches": "[15, 20], [10, 30]",
+						"decision": "Prune [5, 12] (max_end=12 < 14)"
+					},
+					"changed": ["node", "matches", "decision"],
+					"note": "[10, 30] overlaps! Its left child [5, 12] has max_end=12 < 14, so that entire branch is skipped."
+				},
+				{
+					"label": "Check right subtree [17, 19]",
+					"action": "Compare root.right.start (17) > query.end (16)",
+					"state": {
+						"node": "[17, 19] (max_end=25)",
+						"matches": "[15, 20], [10, 30]",
+						"decision": "Prune right subtree"
+					},
+					"changed": ["node", "decision"],
+					"note": "Every interval in the right subtree starts at >= 17 > 16, so none can overlap [14, 16]. Done!"
+				}
+			]
+		},
+		"interval-quiz": {
+			"type": "quiz",
+			"title": "Interval Index Check",
+			"questions": [
+				{
+					"prompt": "What does storing max_end at every node of an interval tree allow the search algorithm to do?",
+					"options": [
+						{
+							"label": "Skip an entire left subtree whenever its max_end is less than the query's start",
+							"explain": "Correct. If no interval in the subtree reaches the query's start, none of them can overlap the query."
+						},
+						{
+							"label": "Guarantee that all intervals in the index have the same length",
+							"explain": "Interval trees support arbitrary variable-length intervals."
+						},
+						{
+							"label": "Eliminate the need to sort intervals by their start key",
+							"explain": "The tree is still ordered by start key; max_end augments that ordering to enable pruning."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

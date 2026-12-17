@@ -1,0 +1,36 @@
+{
+  "id": "sort-merge-join",
+  "title": "Sort-Merge Join",
+  "domain": "data-indexing",
+  "description": "Linear-pass merge advancing two cursors over sorted key streams or posting lists to emit matching pairs.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-execution",
+    "ordered-merge",
+    "posting-list"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "total-order",
+    "comparison",
+    "equality",
+    "posting-list"
+  ],
+  "composed_of": [],
+  "related": [
+    "index-intersection",
+    "compaction",
+    "sstable",
+    "boolean-query-evaluation"
+  ],
+  "lesson": ""
+}

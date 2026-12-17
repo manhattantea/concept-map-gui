@@ -1,0 +1,37 @@
+{
+  "id": "prefix-compression",
+  "title": "Prefix Compression",
+  "domain": "data-indexing",
+  "description": "Key compression omitting leading bytes shared with a prior sorted key and storing only the prefix length.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "compression",
+    "ordered-index",
+    "string-keys"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "code-snippet",
+    "invariants"
+  ],
+  "prerequisites": [
+    "key-compression",
+    "key",
+    "byte",
+    "total-order",
+    "offset"
+  ],
+  "composed_of": [],
+  "related": [
+    "key-compression",
+    "delta-encoding",
+    "b-plus-tree-index",
+    "sstable"
+  ],
+  "lesson": ""
+}

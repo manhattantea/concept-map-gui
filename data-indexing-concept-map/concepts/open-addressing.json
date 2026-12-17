@@ -1,0 +1,214 @@
+{
+	"id": "open-addressing",
+	"title": "Open Addressing",
+	"domain": "data-indexing",
+	"description": "Flat contiguous hash table storing entries directly in slots and resolving collisions via deterministic probe sequences.",
+	"role": "representation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["hash-index", "flat-memory", "collision-resolution"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet",
+		"comparison"
+	],
+	"prerequisites": [
+		"hashing",
+		"collision-resolution",
+		"key",
+		"array",
+		"offset"
+	],
+	"composed_of": [],
+	"related": [
+		"separate-chaining",
+		"robin-hood-hashing",
+		"hash-index",
+		"fixed-size-arena"
+	],
+	"lesson": "## Why Open Addressing Exists\n\nPointer-based hash tables allocate a separate linked-list node for every colliding entry. Each lookup chases pointers across heap memory, triggering CPU cache misses and allocator overhead.\n\n**Open addressing** stores every `(key, value)` pair directly inside a single contiguous [[array]] (often backed by a [[fixed-size-arena]]). When [[hashing]] maps two [[key|keys]] to the same home slot, [[collision-resolution]] walks a deterministic *probe sequence*—such as linear probing `(h + i) mod m`—until it finds an empty slot or the matching key.\n\n::widget[open-addressing-diagram]\n\nBecause adjacent slots live on the same CPU cache line, probing 2–4 neighboring slots is often faster than following a single pointer.\n\n## Probing, Load Factor, and Tombstones\n\nEvery slot is in one of three states: `EMPTY`, `OCCUPIED`, or `TOMBSTONE`.\n\n- **Insert:** Start at `h(k) mod m` and advance along the probe sequence. Place the entry in the first `EMPTY` or `TOMBSTONE` slot (or overwrite if `k` already exists).\n- **Lookup:** Start at `h(k) mod m` and advance until you hit `k` (found) or `EMPTY` (not found). You must **skip over** `TOMBSTONE` slots.\n- **Delete:** Never reset a deleted slot directly to `EMPTY`—doing so would cut the probe chain for keys that collided past it. Mark the slot `TOMBSTONE` instead, or backward-shift subsequent entries.\n\n> [!WALKTHROUGH] Linear probing in a 6-slot table\n> Use `h(k) = k mod 6` and linear probing `(h + i) mod 6`.\n> 1. Insert `12` (`12 mod 6 = 0`): slot 0 is `EMPTY`, so place `12` at slot 0.\n> 2. Insert `18` (`18 mod 6 = 0`): slot 0 holds `12`, so probe slot 1 (`EMPTY`) and place `18` at slot 1.\n> 3. Delete `12`: mark slot 0 as `TOMBSTONE`. Looking up `18` starts at slot 0, sees `TOMBSTONE`, continues to slot 1, and finds `18`.\n\n::widget[open-addressing-stepper]\n\n## Minimal Reference Implementation\n\n```python\nEMPTY = object()\nTOMBSTONE = object()\n\nclass LinearProbingTable:\n    def __init__(self, capacity: int = 8):\n        self.keys = [EMPTY] * capacity\n        self.values = [None] * capacity\n\n    def put(self, key: int, value: int) -> None:\n        m = len(self.keys)\n        first_tombstone = -1\n        idx = hash(key) % m\n        for _ in range(m):\n            slot = self.keys[idx]\n            if slot is EMPTY:\n                target = first_tombstone if first_tombstone != -1 else idx\n                self.keys[target] = key\n                self.values[target] = value\n                return\n            if slot is TOMBSTONE and first_tombstone == -1:\n                first_tombstone = idx\n            elif slot == key:\n                self.values[idx] = value\n                return\n            idx = (idx + 1) % m\n        raise OverflowError(\"table full\")\n\n    def get(self, key: int):\n        m = len(self.keys)\n        idx = hash(key) % m\n        for _ in range(m):\n            slot = self.keys[idx]\n            if slot is EMPTY:\n                return None\n            if slot is not TOMBSTONE and slot == key:\n                return self.values[idx]\n            idx = (idx + 1) % m\n        return None\n```\n\n## Comparison with Related Hash Designs\n\n| Dimension | Open Addressing (Linear) | [[separate-chaining|Separate Chaining]] | [[robin-hood-hashing|Robin Hood Hashing]] |\n| --- | --- | --- | --- |\n| **Storage layout** | Single flat array | Bucket array + linked nodes | Single flat array |\n| **Cache locality** | High (sequential cache lines) | Low (pointer chasing) | High (bounded probe distance) |\n| **Max load factor** | Must stay $< 1$ (typically $\\le 0.7$) | Can exceed $1.0$ | Tolerates higher load ($\\le 0.85$) |\n| **Deletion** | Needs tombstones or backward shift | Unlink node directly | Backward-shift deletion |\n\n> [!WARNING] Primary clustering\n> As the load factor $\\alpha = n / m$ approaches 1, linear probing forms long contiguous runs of occupied slots, pushing average probe length toward $O(n)$. Resize and rehash before $\\alpha$ exceeds ~0.7.\n\n::widget[open-addressing-quiz]",
+	"widgets": {
+		"open-addressing-diagram": {
+			"type": "diagram",
+			"title": "Contiguous Open-Addressing Probe",
+			"caption": "Collisions advance to neighboring slots in the same flat array rather than allocating external nodes.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "k",
+					"title": "Key 18",
+					"subtitle": "h(18) = 0",
+					"tone": "blue",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "s0",
+					"title": "Slot 0",
+					"subtitle": "12 (occupied)",
+					"tone": "warning",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "s1",
+					"title": "Slot 1",
+					"subtitle": "18 (placed)",
+					"tone": "highlight",
+					"row": 0,
+					"col": 2
+				},
+				{
+					"id": "s2",
+					"title": "Slot 2",
+					"subtitle": "EMPTY",
+					"tone": "muted",
+					"row": 0,
+					"col": 3
+				}
+			],
+			"edges": [
+				{
+					"from": "k",
+					"to": "s0",
+					"label": "home slot"
+				},
+				{
+					"from": "s0",
+					"to": "s1",
+					"label": "probe +1",
+					"style": "dashed"
+				}
+			]
+		},
+		"open-addressing-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["0", "1", "2", "3", "4", "5"],
+			"steps": [
+				{
+					"label": "Insert 12 (h=0)",
+					"items": ["12", "·", "·", "·", "·", "·"],
+					"states": {
+						"0": "found",
+						"1": "muted",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "h(12)",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "Slot 0 is EMPTY, so key 12 lands in its home slot."
+				},
+				{
+					"label": "Insert 18 (h=0)",
+					"items": ["12", "18", "·", "·", "·", "·"],
+					"states": {
+						"0": "compare",
+						"1": "found",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "collide",
+							"position": "top",
+							"tone": "warning"
+						},
+						{
+							"index": 1,
+							"label": "+1",
+							"position": "bottom",
+							"tone": "primary"
+						}
+					],
+					"note": "Slot 0 is occupied by 12; linear probing steps to slot 1 and stores 18."
+				},
+				{
+					"label": "Delete 12 -> TOMBSTONE",
+					"items": ["TOMB", "18", "·", "·", "·", "·"],
+					"states": {
+						"0": "warning",
+						"1": "sorted",
+						"2": "muted",
+						"3": "muted",
+						"4": "muted",
+						"5": "muted"
+					},
+					"pointers": [
+						{
+							"index": 0,
+							"label": "skip",
+							"position": "top",
+							"tone": "warning"
+						},
+						{
+							"index": 1,
+							"label": "reachable",
+							"position": "bottom",
+							"tone": "primary"
+						}
+					],
+					"note": "Marking slot 0 as TOMBSTONE preserves the probe chain so lookup(18) still reaches slot 1."
+				}
+			]
+		},
+		"open-addressing-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "What breaks if you reset a deleted slot directly to EMPTY in a linear-probing table?",
+					"options": [
+						{
+							"label": "Future lookups for keys that probed past that slot will stop early and falsely return not-found.",
+							"explain": "Correct. Lookup terminates on EMPTY, so clearing a slot breaks any probe chain passing through it."
+						},
+						{
+							"label": "The hash function will return negative indices.",
+							"explain": "Slot state does not affect the hash function."
+						},
+						{
+							"label": "The array capacity will shrink automatically.",
+							"explain": "Clearing a slot does not resize the backing array."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why does open addressing often outperform separate chaining at moderate load factors?",
+					"options": [
+						{
+							"label": "It allows load factors greater than 1.0.",
+							"explain": "Open addressing requires load factor strictly less than 1.0 because every entry occupies a slot in the main array."
+						},
+						{
+							"label": "Probing contiguous slots stays within CPU cache lines and avoids per-node heap allocations.",
+							"explain": "Correct. Flat memory layout gives strong spatial locality and zero pointer chasing."
+						},
+						{
+							"label": "It eliminates hash collisions completely.",
+							"explain": "Collisions still occur; open addressing resolves them in-place via probing."
+						}
+					],
+					"answer": 1
+				}
+			]
+		}
+	}
+}

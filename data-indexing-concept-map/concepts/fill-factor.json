@@ -1,0 +1,36 @@
+{
+  "id": "fill-factor",
+  "title": "Fill Factor",
+  "domain": "data-indexing",
+  "description": "Target percentage of each index page populated during builds or splits to reserve headroom for future inserts.",
+  "role": "property",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "storage-tuning",
+    "tree-maintenance",
+    "space-tradeoff"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "b-tree-index",
+    "page-split",
+    "space-amplification",
+    "write-amplification"
+  ],
+  "composed_of": [],
+  "related": [
+    "bulk-loading",
+    "page-split",
+    "space-amplification",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

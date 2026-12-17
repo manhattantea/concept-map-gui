@@ -1,0 +1,36 @@
+{
+  "id": "index-selectivity-estimation",
+  "title": "Index Selectivity Estimation",
+  "domain": "data-indexing",
+  "description": "Predicting the fraction of records matching a predicate to decide between an index scan and a sequential scan.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "query-planning",
+    "cost-model",
+    "statistics"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "math-formula",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "selectivity",
+    "cardinality",
+    "histogram",
+    "read-amplification"
+  ],
+  "composed_of": [],
+  "related": [
+    "histogram",
+    "query-plan",
+    "selectivity",
+    "strided-access"
+  ],
+  "lesson": ""
+}

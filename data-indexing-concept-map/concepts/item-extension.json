@@ -1,0 +1,39 @@
+{
+  "id": "item-extension",
+  "title": "Item Extension",
+  "domain": "data-indexing",
+  "description": "Strongly typed auxiliary property schema attached to an existing typed item without modifying its base type definition.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "extensible-schema",
+    "data-model"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "type-registry",
+    "metadata",
+    "schema-evolution"
+  ],
+  "composed_of": [
+    "typed-item",
+    "metadata"
+  ],
+  "related": [
+    "property-bag",
+    "schema-evolution",
+    "type-hierarchy-index",
+    "secondary-index"
+  ],
+  "lesson": ""
+}

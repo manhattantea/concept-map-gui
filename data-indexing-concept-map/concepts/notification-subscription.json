@@ -1,0 +1,39 @@
+{
+  "id": "notification-subscription",
+  "title": "Notification Subscription",
+  "domain": "data-indexing",
+  "description": "Registered query filter delivering live delta events whenever indexed items enter, leave, or change within its match set.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "reactive-queries",
+    "change-tracking"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "invariants"
+  ],
+  "prerequisites": [
+    "change-tracking",
+    "query-plan",
+    "typed-item",
+    "boolean-query-evaluation"
+  ],
+  "composed_of": [
+    "change-tracking",
+    "query-plan"
+  ],
+  "related": [
+    "virtual-folder",
+    "materialized-view",
+    "change-tracking",
+    "cache-invalidation"
+  ],
+  "lesson": ""
+}

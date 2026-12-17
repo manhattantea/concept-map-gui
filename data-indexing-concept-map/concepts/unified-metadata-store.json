@@ -1,0 +1,42 @@
+{
+  "id": "unified-metadata-store",
+  "title": "Unified Metadata Store",
+  "domain": "data-indexing",
+  "description": "Single transactional catalog storing and indexing structured item properties, relationships, and file payloads under one query engine.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "storage-architecture",
+    "relational-fs"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "typed-item",
+    "item-relationship",
+    "secondary-index",
+    "schema-catalog",
+    "file"
+  ],
+  "composed_of": [
+    "typed-item",
+    "item-relationship",
+    "secondary-index",
+    "schema-catalog"
+  ],
+  "related": [
+    "virtual-folder",
+    "property-promotion",
+    "hierarchical-namespace",
+    "full-text-index"
+  ],
+  "lesson": ""
+}

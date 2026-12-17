@@ -1,0 +1,37 @@
+{
+  "id": "memory-mapped-io",
+  "title": "Memory-Mapped I/O",
+  "domain": "data-indexing",
+  "description": "Mapping serialized file regions directly into process address space so indexes read persisted bytes without explicit deserialization.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "marshal-engine",
+    "zero-copy",
+    "disk-storage"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "file",
+    "byte",
+    "offset",
+    "zero-copy-access",
+    "byte-alignment"
+  ],
+  "composed_of": [],
+  "related": [
+    "zero-copy-access",
+    "relocatable-pointer",
+    "delta-overlay",
+    "endianness-consistency"
+  ],
+  "lesson": ""
+}

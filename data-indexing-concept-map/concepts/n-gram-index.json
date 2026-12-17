@@ -1,0 +1,40 @@
+{
+  "id": "n-gram-index",
+  "title": "N-Gram Index",
+  "domain": "data-indexing",
+  "description": "Inverted index mapping fixed-length contiguous character or byte slices to records for substring search.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "text-search",
+    "substring-index",
+    "inverted-index"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "inverted-index",
+    "posting-list",
+    "string",
+    "key-extraction",
+    "integer"
+  ],
+  "composed_of": [
+    "inverted-index",
+    "posting-list"
+  ],
+  "related": [
+    "full-text-index",
+    "trie",
+    "prefix-scan",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

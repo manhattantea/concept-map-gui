@@ -1,0 +1,37 @@
+{
+  "id": "key-compression",
+  "title": "Key Compression",
+  "domain": "data-indexing",
+  "description": "Techniques shrinking stored index keys within pages to increase tree fanout and reduce memory footprint.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "compression",
+    "index-storage",
+    "fanout"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "key",
+    "index-entry",
+    "byte",
+    "fanout",
+    "total-order"
+  ],
+  "composed_of": [],
+  "related": [
+    "prefix-compression",
+    "delta-encoding",
+    "varint-encoding",
+    "space-amplification"
+  ],
+  "lesson": ""
+}

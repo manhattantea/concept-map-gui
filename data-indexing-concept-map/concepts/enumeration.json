@@ -1,0 +1,64 @@
+{
+	"id": "enumeration",
+	"title": "Enumeration",
+	"domain": "programming-basics",
+	"description": "Named type restricting a value to a fixed, finite set of symbolic constants.",
+	"role": "representation",
+	"depth_tier": "primer",
+	"in_scope": false,
+	"foundational": true,
+	"status": "generated",
+	"tags": ["type-system", "constants", "symbolic-values"],
+	"lesson_tags": ["mental-model", "code-snippet", "comparison", "invariants"],
+	"prerequisites": [],
+	"composed_of": [],
+	"related": ["type-tag", "integer", "cardinality", "tlv-encoding"],
+	"lesson": "An enumeration (enum) defines a closed type whose value can only be one of a fixed list of named constants.\n\n## Why Named Variants Beat Raw Numbers\n\nSuppose a storage engine tracks each record's lifecycle state: `ACTIVE`, `TOMBSTONE`, or `ARCHIVED`. Storing raw integers (`0`, `1`, `2`) leaves readers guessing what `2` means and allows accidental invalid values like `7`.\n\nAn enumeration gives each valid state a readable name while still letting the compiler or serializer store it compactly as a small [[integer]] or [[type-tag]].\n\n```python\nfrom enum import IntEnum\n\nclass RecordState(IntEnum):\n    ACTIVE = 0\n    TOMBSTONE = 1\n    ARCHIVED = 2\n\nstate = RecordState.TOMBSTONE\nif state == RecordState.TOMBSTONE:\n    skip_record()\n```\n\n## Enumerations vs. Freeform Strings\n\n| Property | Enumeration | Freeform String |\n| --- | --- | --- |\n| Allowed values | Closed, fixed set | Unbounded |\n| Typo detection | Caught at compile or parse time | Silent mismatch (`\"archieved\"`) |\n| Storage size | Small fixed integer (`1` byte) | Variable-length text |\n| Low [[cardinality]] | Guaranteed by definition | Not enforced |\n\n::widget[enum-diagram]\n\n## Stability Invariant on Disk\n\n> [!WARNING] Never Renumber Persisted Enum Values\n> Once `TOMBSTONE = 1` is written into data files or [[tlv-encoding]] headers, changing `TOMBSTONE` to `2` silently misinterprets every existing file. Always append new variants with unused numbers and retire old numbers without reusing them.\n",
+	"widgets": {
+		"enum-diagram": {
+			"type": "diagram",
+			"title": "Symbolic Enum Names Map to Compact Integer Codes",
+			"caption": "Code reads clear names while storage writes a 1-byte discriminant.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "active",
+					"title": "RecordState.ACTIVE",
+					"subtitle": "code = 0",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "tomb",
+					"title": "RecordState.TOMBSTONE",
+					"subtitle": "code = 1",
+					"tone": "warning",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "arch",
+					"title": "RecordState.ARCHIVED",
+					"subtitle": "code = 2",
+					"tone": "muted",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "disk",
+					"title": "1-Byte Disk Tag",
+					"subtitle": "0x00 | 0x01 | 0x02",
+					"tone": "blue",
+					"row": 1,
+					"col": 1
+				}
+			],
+			"edges": [
+				{ "from": "active", "to": "disk", "label": "0" },
+				{ "from": "tomb", "to": "disk", "label": "1" },
+				{ "from": "arch", "to": "disk", "label": "2" }
+			]
+		}
+	}
+}

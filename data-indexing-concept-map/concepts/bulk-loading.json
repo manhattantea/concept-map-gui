@@ -1,0 +1,37 @@
+{
+  "id": "bulk-loading",
+  "title": "Bulk Loading",
+  "domain": "data-indexing",
+  "description": "Constructing a sorted index bottom-up from pre-sorted keys to eliminate repeated splits and random I/O.",
+  "role": "operation",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "index-construction",
+    "batch-processing",
+    "write-optimization"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "index",
+    "index-entry",
+    "total-order",
+    "sorting",
+    "fill-factor"
+  ],
+  "composed_of": [],
+  "related": [
+    "reindexing",
+    "fill-factor",
+    "sstable",
+    "write-amplification"
+  ],
+  "lesson": ""
+}

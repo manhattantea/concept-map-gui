@@ -1,0 +1,36 @@
+{
+  "id": "leftmost-prefix-rule",
+  "title": "Leftmost Prefix Rule",
+  "domain": "data-indexing",
+  "description": "Ordering constraint requiring queries on a composite index to constrain leading key columns for range pruning.",
+  "role": "constraint",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "composite-index",
+    "query-planning",
+    "ordering-invariant"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "invariants",
+    "comparison"
+  ],
+  "prerequisites": [
+    "composite-index",
+    "key",
+    "total-order",
+    "prefix-scan"
+  ],
+  "composed_of": [],
+  "related": [
+    "composite-index",
+    "prefix-scan",
+    "index-intersection",
+    "selectivity"
+  ],
+  "lesson": ""
+}

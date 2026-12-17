@@ -1,0 +1,39 @@
+{
+  "id": "materialized-view",
+  "title": "Materialized View",
+  "domain": "data-indexing",
+  "description": "Persisted precomputed query result stored as an indexable table and refreshed incrementally on base item mutations.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "winfs",
+    "query-view",
+    "read-optimization"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "worked-example",
+    "comparison",
+    "invariants"
+  ],
+  "prerequisites": [
+    "query-plan",
+    "index",
+    "incremental-index-maintenance",
+    "record"
+  ],
+  "composed_of": [
+    "query-plan",
+    "index"
+  ],
+  "related": [
+    "virtual-folder",
+    "covering-index",
+    "write-amplification",
+    "cache-invalidation"
+  ],
+  "lesson": ""
+}

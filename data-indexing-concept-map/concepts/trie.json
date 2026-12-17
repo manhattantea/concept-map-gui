@@ -1,0 +1,40 @@
+{
+  "id": "trie",
+  "title": "Trie",
+  "domain": "data-indexing",
+  "description": "Ordered prefix tree branching on successive key symbols so shared prefixes are stored once.",
+  "role": "composite",
+  "depth_tier": "comprehensive",
+  "in_scope": true,
+  "foundational": false,
+  "status": "skeleton",
+  "tags": [
+    "prefix-index",
+    "tree-structure",
+    "string-keys"
+  ],
+  "lesson_tags": [
+    "mental-model",
+    "visual-diagram",
+    "worked-example",
+    "comparison"
+  ],
+  "prerequisites": [
+    "tree",
+    "key",
+    "string",
+    "prefix-scan",
+    "equality"
+  ],
+  "composed_of": [
+    "tree",
+    "key"
+  ],
+  "related": [
+    "radix-tree-index",
+    "prefix-scan",
+    "key-compression",
+    "inverted-index"
+  ],
+  "lesson": ""
+}

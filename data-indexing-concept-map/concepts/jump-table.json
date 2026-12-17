@@ -1,0 +1,215 @@
+{
+	"id": "jump-table",
+	"title": "Jump Table",
+	"domain": "data-indexing",
+	"description": "Compact periodic checkpoint array storing (id, offset) anchors so sequential block scans skip directly near targets.",
+	"role": "representation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["marshal-engine", "sparse-index", "binary-scanning"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"code-snippet"
+	],
+	"prerequisites": [
+		"sparse-index",
+		"offset",
+		"integer",
+		"binary-chunk",
+		"chunk-skipping"
+	],
+	"composed_of": [],
+	"related": [
+		"sparse-index",
+		"indirection-table",
+		"chunk-skipping",
+		"space-amplification"
+	],
+	"lesson": "## Why a Jump Table Exists\n\nA sequential stream of variable-length [[binary-chunk|binary chunks]] cannot be indexed by simple multiplication like `id * record_size`. Scanning from byte 0 to find chunk 9,420 touches thousands of unrelated headers, while storing a full [[indirection-table]] for every chunk increases [[space-amplification]].\n\nA **jump table** splits the difference. It is a compact [[sparse-index]] that records an `(id, offset)` anchor every $S$ chunks (the *stride*). To locate any target ID, you binary-search the tiny jump table for the largest anchor $\\le \\text{target}$, seek directly to its byte [[offset]], and perform [[chunk-skipping]] across at most $S - 1$ chunks.\n\n::widget[jump-table-diagram]\n\n## Choosing the Stride\n\nThe stride $S$ trades index size against scan work:\n\n- **Index entries:** $\\lceil N / S \\rceil$ anchors for $N$ chunks.\n- **Lookup cost:** $O(\\log(N / S))$ binary search in the jump table, plus at most $S - 1$ sequential chunk skips.\n\nFor example, with $N = 100{,}000$ chunks and stride $S = 64$, the jump table holds only 1,563 entries—small enough to sit in L1/L2 cache—while bounding every scan to at most 63 chunk headers.\n\n> [!WALKTHROUGH] Finding chunk ID 11 with stride S = 4\n> Suppose the jump table stores anchors `[(0, 0), (4, 128), (8, 260), (12, 410)]`.\n> 1. Binary-search for the largest anchor ID $\\le 11$: this selects `(8, 260)`.\n> 2. Seek the stream cursor directly to byte offset `260` (chunk 8).\n> 3. Skip chunks 8, 9, and 10 using their length headers, landing directly on chunk 11.\n\n::widget[jump-table-stepper]\n\n## Minimal Reference Implementation\n\nBuilding the table records every $S$-th chunk during a single write pass; lookup uses `bisect_right` to find the floor anchor.\n\n```python\nfrom bisect import bisect_right\n\ndef build_jump_table(chunks: list[tuple[int, int]], stride: int) -> list[tuple[int, int]]:\n    \"\"\"chunks: sorted list of (chunk_id, byte_offset).\"\"\"\n    return [chunks[i] for i in range(0, len(chunks), stride)]\n\ndef find_anchor_offset(jump_table: list[tuple[int, int]], target_id: int) -> int:\n    ids = [entry[0] for entry in jump_table]\n    idx = bisect_right(ids, target_id) - 1\n    if idx < 0:\n        raise KeyError(f\"target {target_id} precedes first anchor\")\n    return jump_table[idx][1]\n```\n\n> [!TIP] Block-aligned anchors\n> In compressed or paged formats, align jump-table anchors to decompression block boundaries so seeking to an anchor never requires decompressing preceding blocks.\n\n::widget[jump-table-quiz]",
+	"widgets": {
+		"jump-table-diagram": {
+			"type": "diagram",
+			"title": "Periodic Jump Table Anchors",
+			"caption": "Each anchor (id, offset) jumps past an entire stride of variable-length chunks.",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "a0",
+					"title": "Anchor 0",
+					"subtitle": "(id=0, off=0)",
+					"tone": "primary",
+					"row": 0,
+					"col": 0
+				},
+				{
+					"id": "a1",
+					"title": "Anchor 1",
+					"subtitle": "(id=4, off=128)",
+					"tone": "primary",
+					"row": 1,
+					"col": 0
+				},
+				{
+					"id": "a2",
+					"title": "Anchor 2",
+					"subtitle": "(id=8, off=260)",
+					"tone": "highlight",
+					"row": 2,
+					"col": 0
+				},
+				{
+					"id": "c0",
+					"title": "Chunks 0..3",
+					"subtitle": "bytes 0..127",
+					"tone": "default",
+					"row": 0,
+					"col": 1
+				},
+				{
+					"id": "c4",
+					"title": "Chunks 4..7",
+					"subtitle": "bytes 128..259",
+					"tone": "default",
+					"row": 1,
+					"col": 1
+				},
+				{
+					"id": "c8",
+					"title": "Chunks 8..11",
+					"subtitle": "bytes 260..409 (scan 8->11)",
+					"tone": "blue",
+					"row": 2,
+					"col": 1
+				}
+			],
+			"edges": [
+				{
+					"from": "a0",
+					"to": "c0",
+					"label": "0"
+				},
+				{
+					"from": "a1",
+					"to": "c4",
+					"label": "128"
+				},
+				{
+					"from": "a2",
+					"to": "c8",
+					"label": "260"
+				}
+			]
+		},
+		"jump-table-stepper": {
+			"type": "stepper",
+			"mode": "cells",
+			"style": "boxes",
+			"index_labels": ["Anchor 0", "Anchor 1", "Anchor 2", "Anchor 3"],
+			"steps": [
+				{
+					"label": "Query ID 11",
+					"items": ["id:0 @0", "id:4 @128", "id:8 @260", "id:12 @410"],
+					"states": {
+						"0": "default",
+						"1": "compare",
+						"2": "default",
+						"3": "default"
+					},
+					"pointers": [
+						{
+							"index": 1,
+							"label": "mid",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "Binary search checks midpoint id=4 <= 11, so the target lies in the right half."
+				},
+				{
+					"label": "Select floor anchor",
+					"items": ["id:0 @0", "id:4 @128", "id:8 @260", "id:12 @410"],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "found",
+						"3": "compare"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "floor",
+							"position": "top",
+							"tone": "primary"
+						}
+					],
+					"note": "id=12 > 11, so Anchor 2 (id=8, offset=260) is the closest anchor at or before ID 11."
+				},
+				{
+					"label": "Seek and skip",
+					"items": ["id:0 @0", "id:4 @128", "SEEK 260", "id:12 @410"],
+					"states": {
+						"0": "muted",
+						"1": "muted",
+						"2": "active",
+						"3": "muted"
+					},
+					"pointers": [
+						{
+							"index": 2,
+							"label": "scan 8->11",
+							"position": "bottom",
+							"tone": "warning"
+						}
+					],
+					"note": "Seek directly to byte 260 and skip only chunks 8, 9, and 10 to reach chunk 11."
+				}
+			]
+		},
+		"jump-table-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "With N = 1,000 chunks and a jump-table stride of S = 20, what is the maximum number of chunks skipped sequentially after seeking to the floor anchor?",
+					"options": [
+						{
+							"label": "19 chunks",
+							"explain": "Correct. An anchor exists every 20 chunks, so any target is at most S - 1 = 19 chunks past its floor anchor."
+						},
+						{
+							"label": "50 chunks",
+							"explain": "50 is the number of anchors in the jump table (N / S), not the sequential scan distance."
+						},
+						{
+							"label": "1,000 chunks",
+							"explain": "The jump table eliminates full-stream scans."
+						}
+					],
+					"answer": 0
+				},
+				{
+					"prompt": "Why does a jump table require chunks to be ordered by ID?",
+					"options": [
+						{
+							"label": "So binary search on the anchor IDs can find the unique floor anchor preceding the target.",
+							"explain": "Correct. Without monotonic IDs, an anchor's ID would not bound the IDs of the chunks following its offset."
+						},
+						{
+							"label": "So every chunk has the exact same byte length.",
+							"explain": "Jump tables specifically handle variable-length chunks by storing explicit byte offsets."
+						},
+						{
+							"label": "So deleted chunks are automatically compacted.",
+							"explain": "Ordering enables binary search; compaction is a separate operation."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}

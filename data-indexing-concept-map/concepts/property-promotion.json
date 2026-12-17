@@ -1,0 +1,147 @@
+{
+	"id": "property-promotion",
+	"title": "Property Promotion",
+	"domain": "data-indexing",
+	"description": "Extracting structured metadata fields from opaque binary file payloads into indexed store properties during ingestion or save.",
+	"role": "operation",
+	"depth_tier": "comprehensive",
+	"in_scope": true,
+	"foundational": false,
+	"status": "generated",
+	"tags": ["winfs", "ingestion", "key-extraction"],
+	"lesson_tags": [
+		"mental-model",
+		"visual-diagram",
+		"worked-example",
+		"invariants"
+	],
+	"prerequisites": ["key-extraction", "typed-item", "metadata", "binary-chunk"],
+	"composed_of": [],
+	"related": [
+		"property-demotion",
+		"full-text-filter",
+		"unified-metadata-store",
+		"expression-index"
+	],
+	"lesson": "## Lifting Hidden Metadata into the Index\n\nA JPEG photograph carries its camera model, capture timestamp, and GPS coordinates inside an EXIF [[binary-chunk]]. An MP3 file hides artist, album, and duration inside ID3 tags. As long as those fields stay buried inside the binary payload, the store cannot sort or filter on them without opening every file.\n\n**Property promotion** is the ingestion-time operation that parses a format-specific [[binary-chunk]], runs [[key-extraction]], and copies the resulting structured [[metadata]] into the [[typed-item]]'s indexed properties.\n\n## The Promotion Pipeline\n\nWhen a file is ingested or saved into a [[unified-metadata-store]], a format-specific handler inspects the payload and populates the item's schema fields before indexes update:\n\n::widget[promotion-diagram]\n\n> [!NOTE] Promotion vs. Demotion and Full-Text Filtering\n> Promotion moves fields *out* of a binary payload into structured store properties. Its inverse, [[property-demotion]], writes edited store properties back into the binary file header. A [[full-text-filter]] runs alongside promotion when the store also needs tokenized body text.\n\n## Worked Example: Ingesting a JPEG Photograph\n\nSuppose a user drops `IMG_4021.jpg` into the store. The JPEG promotion handler reads only the EXIF header chunk rather than decoding the full compressed pixel array.\n\n::widget[promotion-walkthrough]\n\n> [!WALKTHROUGH] Promoting EXIF Fields on Save\n> 1. **Identify format**: Match the file's magic bytes (`FF D8 FF`) to the `Media.Photo` schema and JPEG promoter.\n> 2. **Parse header chunk**: Locate the `APP1` EXIF [[binary-chunk]] and extract `DateTimeOriginal = 2026-04-10T14:22:00Z`, `CameraModel = X100VI`, and `Width = 6240`.\n> 3. **Populate typed item**: Write those values into the [[typed-item]]'s structured property columns.\n> 4. **Update indexes**: Secondary indexes and any [[expression-index]] over `TakenYear` now include `IMG_4021.jpg` with zero query-time file parsing.\n\n## Invariants\n\n- **Idempotence**: Re-running promotion on an unchanged binary payload must produce the exact same structured property values.\n- **Failure isolation**: A malformed or truncated [[binary-chunk]] must not abort saving the raw file; the promoter records a partial or failed status and leaves unparseable properties null.\n- **Single source of truth policy**: The store must define whether the binary payload or the promoted property wins when an external editor modifies the file, coordinating with [[property-demotion]] to prevent silent divergence.\n- **Bounded work**: Promoters should read only metadata headers—never decode full media frames—so save latency stays predictable.\n\n## Quick Check\n\n::widget[promotion-quiz]\n",
+	"widgets": {
+		"promotion-diagram": {
+			"type": "diagram",
+			"title": "Property Promotion Pipeline",
+			"direction": "LR",
+			"nodes": [
+				{
+					"id": "blob",
+					"title": "Binary Payload",
+					"subtitle": "IMG_4021.jpg (EXIF chunk)",
+					"tone": "muted"
+				},
+				{
+					"id": "handler",
+					"title": "Format Promoter",
+					"subtitle": "Parses APP1 header",
+					"tone": "blue"
+				},
+				{
+					"id": "item",
+					"title": "Typed Item Properties",
+					"subtitle": "TakenAt, CameraModel, Width",
+					"tone": "primary"
+				},
+				{
+					"id": "idx",
+					"title": "Store Indexes",
+					"subtitle": "B-tree / Expression Index",
+					"tone": "highlight"
+				}
+			],
+			"edges": [
+				{
+					"from": "blob",
+					"to": "handler",
+					"label": "read metadata chunk"
+				},
+				{
+					"from": "handler",
+					"to": "item",
+					"label": "populate fields"
+				},
+				{
+					"from": "item",
+					"to": "idx",
+					"label": "index on commit"
+				}
+			]
+		},
+		"promotion-walkthrough": {
+			"type": "stepper",
+			"mode": "trace",
+			"title": "Promoting EXIF Metadata During File Ingestion",
+			"steps": [
+				{
+					"label": "Receive raw file",
+					"action": "Ingest IMG_4021.jpg into store",
+					"state": {
+						"schema": "unassigned",
+						"exif_chunk": "unread",
+						"TakenAt": "null",
+						"CameraModel": "null",
+						"indexed": "false"
+					},
+					"changed": ["schema", "exif_chunk"],
+					"note": "The file arrives as an opaque byte stream."
+				},
+				{
+					"label": "Dispatch format promoter",
+					"action": "Match JPEG magic bytes and parse APP1 EXIF chunk",
+					"state": {
+						"schema": "Media.Photo",
+						"exif_chunk": "parsed (2.1 KB)",
+						"TakenAt": "2026-04-10T14:22Z",
+						"CameraModel": "X100VI",
+						"indexed": "false"
+					},
+					"changed": ["schema", "exif_chunk", "TakenAt", "CameraModel"],
+					"note": "Only the EXIF header chunk is read; the compressed pixel payload is skipped."
+				},
+				{
+					"label": "Commit item and indexes",
+					"action": "Persist Typed Item and update secondary indexes",
+					"state": {
+						"schema": "Media.Photo",
+						"exif_chunk": "parsed (2.1 KB)",
+						"TakenAt": "2026-04-10T14:22Z",
+						"CameraModel": "X100VI",
+						"indexed": "true"
+					},
+					"changed": ["indexed"],
+					"note": "Queries filtering by CameraModel or TakenAt now hit the index directly."
+				}
+			]
+		},
+		"promotion-quiz": {
+			"type": "quiz",
+			"title": "Check Your Understanding",
+			"questions": [
+				{
+					"prompt": "What should happen if a file's embedded metadata chunk is corrupted during property promotion?",
+					"options": [
+						{
+							"label": "Store the raw file anyway, leave unparseable properties null, and record the promotion error.",
+							"explain": "Correct. Failure isolation ensures a bad header never causes data loss for the underlying file."
+						},
+						{
+							"label": "Reject and delete the uploaded file immediately.",
+							"explain": "Deleting or rejecting user data over a malformed metadata tag violates failure isolation."
+						},
+						{
+							"label": "Guess random values so every schema field is non-null.",
+							"explain": "Fabricated metadata corrupts search results and violates idempotence."
+						}
+					],
+					"answer": 0
+				}
+			]
+		}
+	}
+}
