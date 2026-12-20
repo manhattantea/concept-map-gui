@@ -189,11 +189,11 @@ export function createDiagramWidget(spec, highlight = null) {
 
 const STEP_KINDS = new Set(["normal", "attempt", "failure", "patch"]);
 
-// <~>
-// Maps non-normal step kinds to compact 3-letter inline status tags shown beside
-// the step headline in createStepperWidget instead of heavy alert banners.
-// <~>
-// map attempt -> "TRY", failure -> "BUG", patch -> "FIX" in STEP_KIND_LABELS
+const STEP_KIND_LABELS = {
+	attempt: "TRY",
+	failure: "BUG",
+	patch: "FIX",
+};
 
 function normalizeStepKind(rawKind) {
 	const k = String(rawKind ?? "normal").toLowerCase();
@@ -516,35 +516,68 @@ export function createStepperWidget(widgetKey, spec) {
 		const step = steps[idx];
 		const stepKind = normalizeStepKind(step.kind);
 
-		// <~>
-		// Renders the top half of the stepper in a single top-to-bottom reading flow:
-		// quiet title + counter header, step headline with optional inline status tag,
-		// explanatory note, and optional 1-line monospace expression strip right above
-		// the visual stage. Replaces the old toolbar, pill cloud, and colored alert banner.
-		// <~>
-		// build quiet header bar pinned to top of card (title on left, muted "Step X of N" counter on right)
-		// set title text to spec.title or fallback "Interactive Stepper"
-		// set counter text to "Step {idx + 1} of {steps.length}" with tabular numerals
-		// append header to card
+		const header = document.createElement("div");
+		header.className = "stepper-header";
 
-		// build narrative block directly beneath header when step.label, step.note, or non-normal stepKind is present
-		// if step.label or non-normal stepKind is present
-			// render single-row headline flex container directly under header
-			// if step.label is present
-				// append headline text element with step.label
-			// if STEP_KIND_LABELS has stepKind (failure -> BUG, patch -> FIX, attempt -> TRY)
-				// append small inline status tag beside headline containing a 6px colored dot and uppercase 3-letter text
-			// append headline row to narrative block
-		// if step.note is present
-			// render step.note directly under headline using renderInlineMarkdown(step.note)
-			// append note to narrative block
-		// append narrative block to card if non-empty
+		const titleEl = document.createElement("div");
+		titleEl.className = "stepper-title";
+		titleEl.textContent = spec.title || "Interactive Stepper";
 
-		// build optional 1-line monospace expression strip immediately above the visual stage
-		// if step.expr is a non-empty string after trimming
-			// render single-line monospace strip with subtle surface background and horizontal scroll on overflow
-			// set text content to trimmed step.expr
-			// append expression strip to card
+		const counterEl = document.createElement("div");
+		counterEl.className = "stepper-counter";
+		counterEl.textContent = `Step ${idx + 1} of ${steps.length}`;
+
+		header.append(titleEl, counterEl);
+		card.appendChild(header);
+
+		const kindLabel = STEP_KIND_LABELS[stepKind] || "";
+		const narrative = document.createElement("div");
+		narrative.className = "stepper-narrative";
+
+		if (step.label || kindLabel) {
+			const headlineRow = document.createElement("div");
+			headlineRow.className = "stepper-headline-row";
+
+			if (step.label) {
+				const headlineEl = document.createElement("div");
+				headlineEl.className = "stepper-headline";
+				headlineEl.textContent = step.label;
+				headlineRow.appendChild(headlineEl);
+			}
+
+			if (kindLabel) {
+				const tagEl = document.createElement("span");
+				tagEl.className = `stepper-kind-tag kind-${stepKind}`;
+
+				const dotEl = document.createElement("span");
+				dotEl.className = "stepper-kind-dot";
+				dotEl.setAttribute("aria-hidden", "true");
+
+				tagEl.append(dotEl, document.createTextNode(kindLabel));
+				headlineRow.appendChild(tagEl);
+			}
+
+			narrative.appendChild(headlineRow);
+		}
+
+		if (step.note) {
+			const noteEl = document.createElement("div");
+			noteEl.className = "stepper-note";
+			noteEl.innerHTML = renderInlineMarkdown(step.note);
+			narrative.appendChild(noteEl);
+		}
+
+		if (narrative.childNodes.length > 0) {
+			card.appendChild(narrative);
+		}
+
+		const exprText = typeof step.expr === "string" ? step.expr.trim() : "";
+		if (exprText) {
+			const exprEl = document.createElement("div");
+			exprEl.className = "stepper-expr";
+			exprEl.textContent = exprText;
+			card.appendChild(exprEl);
+		}
 
 		const mode = spec.mode || "cells";
 
@@ -691,50 +724,91 @@ export function createStepperWidget(widgetKey, spec) {
 			card.appendChild(row);
 		}
 
-		// <~>
-		// Renders the 3-part bottom navigation footer below the visual stage: named
-		// Previous lookahead button on the left, quiet clickable progress rail in the
-		// center, and named Next lookahead button on the right. Restores focus cleanly
-		// after re-render so keyboard arrow navigation never drops focus to document.body.
-		// <~>
-		// build 3-column footer bar separated from visual stage by subtle top divider
-		// left slot: Previous button
-			// if idx is greater than 0
-				// read previous step label (fallback "Step {idx}")
-				// label button "← {prevLabel}" with single-line ellipsis truncation and native title tooltip
-				// on click, decrement state.stepperIndex[widgetKey] and re-render with focusTarget "prev"
-			// else
-				// disable Previous button with muted label "← Prev"
+		const footer = document.createElement("div");
+		footer.className = "stepper-footer";
 
-		// center slot: quiet clickable progress rail (role "tablist", aria-label "Step progress")
-		for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
-			// normalize step kind for steps[stepIdx]
-			// create rail segment button (role "tab", aria-selected, aria-current "step" when stepIdx === idx)
-			// set native title tooltip to "Step {stepIdx + 1}: {label}" (or "Step {stepIdx + 1}" if unlabeled)
-			// append thin horizontal inner bar span tinted only when active or kind is failure/patch/attempt
-			// track active segment reference when stepIdx === idx
-			// on click, set state.stepperIndex[widgetKey] to stepIdx and re-render with focusTarget "rail"
+		const prevBtn = document.createElement("button");
+		prevBtn.type = "button";
+		prevBtn.className = "stepper-nav-btn stepper-nav-prev";
+		if (idx > 0) {
+			const prevLabel = steps[idx - 1]?.label || `Step ${idx}`;
+			prevBtn.textContent = `← ${prevLabel}`;
+			prevBtn.title = `← ${prevLabel}`;
+			prevBtn.addEventListener("click", () => {
+				state.stepperIndex[widgetKey] = idx - 1;
+				renderIntoCard({ focusTarget: "prev" });
+			});
+		} else {
+			prevBtn.disabled = true;
+			prevBtn.textContent = "← Prev";
 		}
 
-		// right slot: Next lookahead button
-			// if idx is less than steps.length - 1
-				// read next step label (fallback "Step {idx + 2}")
-				// label button "Next: {nextLabel} →" with single-line ellipsis truncation and native title tooltip
-				// on click, increment state.stepperIndex[widgetKey] and re-render with focusTarget "next"
-			// else
-				// disable Next button with muted label "Done"
+		const rail = document.createElement("div");
+		rail.className = "stepper-rail";
+		rail.setAttribute("role", "tablist");
+		rail.setAttribute("aria-label", "Step progress");
 
-		// append Previous button, progress rail, and Next button to footer, then append footer to card
+		let activeRailSeg = null;
+		for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
+			const segStep = steps[stepIdx];
+			const segKind = normalizeStepKind(segStep?.kind);
+			const isActive = stepIdx === idx;
+			const segBtn = document.createElement("button");
+			segBtn.type = "button";
+			segBtn.className = `stepper-rail-seg${isActive ? " active" : ""}${segKind !== "normal" ? ` kind-${segKind}` : ""}`;
+			segBtn.setAttribute("role", "tab");
+			segBtn.setAttribute("aria-selected", isActive ? "true" : "false");
+			if (isActive) {
+				segBtn.setAttribute("aria-current", "step");
+				activeRailSeg = segBtn;
+			}
+			const segTitle = segStep?.label
+				? `Step ${stepIdx + 1}: ${segStep.label}`
+				: `Step ${stepIdx + 1}`;
+			segBtn.title = segTitle;
+			segBtn.setAttribute("aria-label", segTitle);
 
-		// restore keyboard focus without scrolling viewport after innerHTML rebuild
-		// if options.focusTarget is "rail" and active rail segment exists
-			// focus active rail segment with preventScroll true
-		// else if options.focusTarget is "prev"
-			// focus Previous button if enabled, otherwise focus card
-		// else if options.focusTarget is "next"
-			// focus Next button if enabled, otherwise focus card
-		// else if options.focusTarget is "card"
-			// focus card with preventScroll true
+			const bar = document.createElement("span");
+			bar.className = "stepper-rail-bar";
+			bar.setAttribute("aria-hidden", "true");
+			segBtn.appendChild(bar);
+
+			segBtn.addEventListener("click", () => {
+				state.stepperIndex[widgetKey] = stepIdx;
+				renderIntoCard({ focusTarget: "rail" });
+			});
+			rail.appendChild(segBtn);
+		}
+
+		const nextBtn = document.createElement("button");
+		nextBtn.type = "button";
+		nextBtn.className = "stepper-nav-btn stepper-nav-next";
+		if (idx < steps.length - 1) {
+			const nextLabel = steps[idx + 1]?.label || `Step ${idx + 2}`;
+			nextBtn.textContent = `Next: ${nextLabel} →`;
+			nextBtn.title = `Next: ${nextLabel} →`;
+			nextBtn.addEventListener("click", () => {
+				state.stepperIndex[widgetKey] = idx + 1;
+				renderIntoCard({ focusTarget: "next" });
+			});
+		} else {
+			nextBtn.disabled = true;
+			nextBtn.textContent = "Done";
+		}
+
+		footer.append(prevBtn, rail, nextBtn);
+		card.appendChild(footer);
+
+		// Restore focus after innerHTML rebuild so keyboard navigation never drops to document.body.
+		if (options.focusTarget === "rail" && activeRailSeg) {
+			activeRailSeg.focus({ preventScroll: true });
+		} else if (options.focusTarget === "prev") {
+			(prevBtn.disabled ? card : prevBtn).focus({ preventScroll: true });
+		} else if (options.focusTarget === "next") {
+			(nextBtn.disabled ? card : nextBtn).focus({ preventScroll: true });
+		} else if (options.focusTarget === "card") {
+			card.focus({ preventScroll: true });
+		}
 	};
 
 	card.addEventListener("keydown", (ev) => {
@@ -749,7 +823,7 @@ export function createStepperWidget(widgetKey, spec) {
 		ev.preventDefault();
 		if (nextIdx !== curIdx) {
 			state.stepperIndex[widgetKey] = nextIdx;
-			// re-render keeping focus on card so consecutive ArrowLeft/ArrowRight presses keep working
+			renderIntoCard({ focusTarget: "card" });
 		}
 	});
 

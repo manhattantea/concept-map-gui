@@ -1170,37 +1170,224 @@ body.focus-mode .reader-scroll {
   height: auto;
 }
 
-/* <~>
- * Editorial stepper layout styles for the redesigned top-to-bottom flow: quiet
- * header bar, narrative headline + inline status tag + note, 1-line monospace
- * expression strip, and 3-part bottom navigation footer with progress rail.
- * Replaces the retired .stepper-toolbar, .stepper-timeline pill cloud, and
- * heavy colored .stepper-step-label banner rules.
- * <~> */
+.stepper-widget {
+  container-type: inline-size;
+}
 
-/* quiet header bar (.stepper-header): flex row, space-between, baseline aligned, subtle bottom rule, 10px bottom margin */
-/* header title (.stepper-title): inherits widget-title weight and heading color, zero bottom margin */
-/* header counter (.stepper-counter): muted text color, 0.82em UI font, tabular numerals, nowrap */
+.stepper-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
 
-/* narrative block (.stepper-narrative): sits directly below header and above expression strip / stage, 10px bottom margin */
-/* headline row (.stepper-headline-row): flex row, wrap, center aligned, 8px gap, 4px bottom margin */
-/* step headline (.stepper-headline): 1.02em semibold heading color, 1.35 line-height, no background fill or left border */
-/* inline status tag (.stepper-kind-tag): inline-flex, center aligned, 5px gap, 0.72em uppercase 600 weight, 0.05em tracking, no heavy pill fill */
-/* inline status dot (.stepper-kind-dot): 6px x 6px circle, flex-shrink 0 */
-/* status tints: kind-failure uses --accent, kind-patch uses --green, kind-attempt uses --amber for both dot and muted/tinted tag text */
-/* step note (.stepper-note): sits directly below headline, secondary text color, 1.5 line-height, no card box or left accent bar */
+.stepper-title {
+  font-weight: 700;
+  color: var(--text-heading);
+  margin: 0;
+  min-width: 0;
+}
 
-/* optional expression strip (.stepper-expr): 1-line monospace strip directly above visual stage */
-/* style .stepper-expr with --code-bg surface, 1px solid --border-subtle, 5px radius, 6px 10px padding, 8px bottom margin, nowrap with horizontal scroll */
+.stepper-counter {
+  font-family: var(--ui-font);
+  font-size: 0.82em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
-/* bottom navigation footer (.stepper-footer): 3-column grid (1fr auto 1fr) aligned center, 10px gap, 12px top margin, 10px top padding, 1px solid --border-subtle top border */
-/* lookahead buttons (.stepper-nav-btn): restrained editorial button using --paper-bg and --border, 1-line ellipsis truncation, max-width 100%, min-width 0 */
-/* align .stepper-nav-prev to start and .stepper-nav-next to end; hover highlights border with --accent; disabled lowers opacity to 0.4 */
-/* progress rail (.stepper-rail): centered flex row of clickable segment buttons, 4px gap, min-width 80px */
-/* rail segment button (.stepper-rail-seg): transparent button with 20px height hit target, 18px..28px flex width, centered inner bar */
-/* rail inner bar (.stepper-rail-bar): 4px tall full-width rounded bar, default --border fill; hover darkens to --text-muted */
-/* active normal segment fills with --text-heading; failure/patch/attempt segments tint softly when inactive (color-mix ~40% with --border) and fill solidly (--accent / --green / --amber) when active */
-/* narrow-width responsive fallback: below 520px stack progress rail above a 2-column Prev/Next row so lookahead labels stay legible */
+.stepper-narrative {
+  margin-bottom: 10px;
+}
+
+.stepper-headline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.stepper-headline {
+  font-size: 1.02em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-heading);
+}
+
+.stepper-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+.stepper-kind-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.stepper-kind-tag.kind-failure {
+  color: var(--accent);
+}
+
+.stepper-kind-tag.kind-patch {
+  color: var(--green);
+}
+
+.stepper-kind-tag.kind-attempt {
+  color: var(--amber);
+}
+
+.stepper-note {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.stepper-expr {
+  font-family: var(--mono-font);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-heading);
+  background: var(--code-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.stepper-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stepper-nav-btn {
+  background: var(--paper-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 0.88em;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
+  transition: background var(--dur-micro), border-color var(--dur-micro), color var(--dur-micro);
+}
+
+.stepper-nav-prev {
+  justify-self: start;
+}
+
+.stepper-nav-next {
+  justify-self: end;
+}
+
+.stepper-nav-btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  border-color: var(--accent);
+}
+
+.stepper-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stepper-rail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 80px;
+}
+
+.stepper-rail-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  height: 20px;
+  flex: 1 1 22px;
+  min-width: 18px;
+  max-width: 28px;
+  cursor: pointer;
+}
+
+.stepper-rail-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background var(--dur-micro);
+}
+
+.stepper-rail-seg:hover .stepper-rail-bar {
+  background: var(--text-muted);
+}
+
+.stepper-rail-seg.active .stepper-rail-bar {
+  background: var(--text-heading);
+}
+
+.stepper-rail-seg.kind-failure .stepper-rail-bar {
+  background: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.stepper-rail-seg.kind-patch .stepper-rail-bar {
+  background: color-mix(in srgb, var(--green) 40%, var(--border));
+}
+
+.stepper-rail-seg.kind-attempt .stepper-rail-bar {
+  background: color-mix(in srgb, var(--amber) 40%, var(--border));
+}
+
+.stepper-rail-seg.active.kind-failure .stepper-rail-bar {
+  background: var(--accent);
+}
+
+.stepper-rail-seg.active.kind-patch .stepper-rail-bar {
+  background: var(--green);
+}
+
+.stepper-rail-seg.active.kind-attempt .stepper-rail-bar {
+  background: var(--amber);
+}
+
+@container (max-width: 520px) {
+  .stepper-footer {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .stepper-rail {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
 
 .stepper-cells {
   display: flex;
@@ -1588,8 +1775,6 @@ body.focus-mode .reader-scroll {
   font-size: 0.75em;
   color: var(--text-muted);
 }
-
-/* retired bottom .stepper-note* rules moved into editorial narrative block above */
 
 .quiz-question {
   font-weight: 600;
