@@ -187,9 +187,318 @@ export function createDiagramWidget(spec, highlight = null) {
 	return card;
 }
 
+const STEP_KINDS = new Set(["normal", "attempt", "failure", "patch"]);
+
+// <~>
+// Maps non-normal step kinds to compact 3-letter inline status tags shown beside
+// the step headline in createStepperWidget instead of heavy alert banners.
+// <~>
+// map attempt -> "TRY", failure -> "BUG", patch -> "FIX" in STEP_KIND_LABELS
+
+function normalizeStepKind(rawKind) {
+	const k = String(rawKind ?? "normal").toLowerCase();
+	return STEP_KINDS.has(k) ? k : "normal";
+}
+
+function normalizeHexTone(rawTone) {
+	const t = String(rawTone ?? "active").toLowerCase();
+	if (
+		t === "active" ||
+		t === "found" ||
+		t === "warning" ||
+		t === "compare" ||
+		t === "muted"
+	) {
+		return t;
+	}
+	if (t === "green") return "found";
+	if (t === "accent" || t === "error" || t === "red") return "warning";
+	if (t === "highlight" || t === "amber") return "compare";
+	if (t === "blue" || t === "primary") return "active";
+	return "active";
+}
+
+function formatHexAddress(addr) {
+	const safe = Math.max(0, Math.floor(Number(addr) || 0));
+	return `0x${safe.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+function parseHexByte(rawByte) {
+	const cleaned = String(rawByte ?? "")
+		.trim()
+		.replace(/^0x/i, "");
+	const value = Number.parseInt(cleaned, 16);
+	if (!Number.isFinite(value) || value < 0 || value > 255) {
+		return {
+			display: String(rawByte ?? "--").toUpperCase(),
+			valid: false,
+			value: null,
+			binary: null,
+			ascii: null,
+		};
+	}
+	const display = value.toString(16).toUpperCase().padStart(2, "0");
+	const binary = value.toString(2).padStart(8, "0");
+	const ascii = value >= 32 && value <= 126 ? String.fromCharCode(value) : null;
+	return { display, valid: true, value, binary, ascii };
+}
+
+function buildHexInspector(byteIndex, rawByte, baseAddress) {
+	const bar = document.createElement("div");
+	bar.className = "hex-inspector";
+	bar.setAttribute("aria-live", "polite");
+
+	if (byteIndex === null || byteIndex === undefined || rawByte === undefined) {
+		bar.classList.add("empty");
+		bar.textContent =
+			"Click any byte cell to inspect its 8-bit binary breakdown.";
+		return bar;
+	}
+
+	const parsed = parseHexByte(rawByte);
+	const addrStr = formatHexAddress(baseAddress + byteIndex);
+
+	const addrBadge = document.createElement("span");
+	addrBadge.className = "hex-inspector-addr";
+	addrBadge.textContent = addrStr;
+	bar.appendChild(addrBadge);
+
+	const breakdown = document.createElement("span");
+	breakdown.className = "hex-inspector-formula";
+	if (parsed.valid) {
+		const asciiPart = parsed.ascii ? ` · '${parsed.ascii}'` : "";
+		breakdown.textContent = `0x${parsed.display} = ${parsed.binary} = ${parsed.value}${asciiPart}`;
+	} else {
+		breakdown.textContent = parsed.display;
+	}
+	bar.appendChild(breakdown);
+
+	return bar;
+}
+
+function createHexGridView(widgetKey, spec, step) {
+	const container = document.createElement("div");
+	container.className = "hex-grid-block";
+
+	const bytesPerRow = Number(spec.bytes_per_row) === 16 ? 16 : 8;
+	const baseAddress = Number.isFinite(Number(spec.base_address))
+		? Number(spec.base_address)
+		: 0;
+	const bytes = Array.isArray(step.bytes) ? step.bytes : [];
+	const highlights =
+		step.highlights && typeof step.highlights === "object"
+			? step.highlights
+			: {};
+	const spans = Array.isArray(step.spans) ? step.spans : [];
+	const pointers = Array.isArray(step.pointers) ? step.pointers : [];
+
+	// Map span styling onto byte indices (explicit highlights take precedence)
+	const spanInfoByIdx = new Map();
+	for (const span of spans) {
+		if (!span) continue;
+		const start = Number(span.start);
+		const length = Number(span.length);
+		if (!Number.isFinite(start) || !Number.isFinite(length) || length <= 0) {
+			continue;
+		}
+		const tone = normalizeHexTone(span.tone);
+		const end = start + length - 1;
+		for (let i = start; i <= end; i += 1) {
+			if (!spanInfoByIdx.has(i)) {
+				spanInfoByIdx.set(i, {
+					tone,
+					isStart: i === start,
+					isEnd: i === end,
+					label: span.label || "",
+				});
+			}
+		}
+	}
+
+	const pointersByIdx = new Map();
+	for (const ptr of pointers) {
+		if (!ptr || !Number.isFinite(Number(ptr.index))) continue;
+		const idx = Number(ptr.index);
+		if (!pointersByIdx.has(idx)) pointersByIdx.set(idx, []);
+		pointersByIdx.get(idx).push({
+			label: String(ptr.label ?? ""),
+			tone: ptr.tone ? normalizeHexTone(ptr.tone) : "",
+			rawTone: String(ptr.tone ?? ""),
+		});
+	}
+
+	let selectedIdx = state.hexSelectedIndex[widgetKey];
+	if (
+		!Number.isInteger(selectedIdx) ||
+		selectedIdx < 0 ||
+		selectedIdx >= bytes.length
+	) {
+		selectedIdx = null;
+	}
+
+	const scrollWrap = document.createElement("div");
+	scrollWrap.className = "hex-grid-scroll";
+
+	const grid = document.createElement("div");
+	grid.className = `hex-grid cols-${bytesPerRow}`;
+	grid.style.setProperty("--hex-cols", String(bytesPerRow));
+
+	// Column header row
+	const headerRow = document.createElement("div");
+	headerRow.className = "hex-grid-row hex-grid-header";
+	const corner = document.createElement("div");
+	corner.className = "hex-addr-gutter";
+	corner.textContent = "Addr";
+	headerRow.appendChild(corner);
+
+	for (let c = 0; c < bytesPerRow; c += 1) {
+		const colEl = document.createElement("div");
+		colEl.className = "hex-col-hdr";
+		colEl.textContent = `+${c.toString(16).toUpperCase()}`;
+		headerRow.appendChild(colEl);
+	}
+	grid.appendChild(headerRow);
+
+	const inspectorMount = document.createElement("div");
+	inspectorMount.className = "hex-inspector-mount";
+	const renderInspector = () => {
+		inspectorMount.innerHTML = "";
+		inspectorMount.appendChild(
+			buildHexInspector(
+				selectedIdx,
+				selectedIdx !== null ? bytes[selectedIdx] : undefined,
+				baseAddress,
+			),
+		);
+	};
+
+	const cellButtons = new Map();
+	const rowCount = Math.max(1, Math.ceil(bytes.length / bytesPerRow));
+
+	for (let r = 0; r < rowCount; r += 1) {
+		const rowEl = document.createElement("div");
+		rowEl.className = "hex-grid-row";
+
+		const rowStart = r * bytesPerRow;
+		const addrEl = document.createElement("div");
+		addrEl.className = "hex-addr-gutter";
+		addrEl.textContent = formatHexAddress(baseAddress + rowStart);
+		rowEl.appendChild(addrEl);
+
+		for (let c = 0; c < bytesPerRow; c += 1) {
+			const byteIdx = rowStart + c;
+			const slot = document.createElement("div");
+			slot.className = "hex-byte-slot";
+
+			if (byteIdx >= bytes.length) {
+				slot.classList.add("empty");
+				rowEl.appendChild(slot);
+				continue;
+			}
+
+			const ptrs = pointersByIdx.get(byteIdx) || [];
+			if (ptrs.length) {
+				const ptrWrap = document.createElement("div");
+				ptrWrap.className = "hex-ptr-stack";
+				for (const ptr of ptrs) {
+					const pill = document.createElement("span");
+					const toneClass = ptr.rawTone ? ` tone-${ptr.rawTone}` : "";
+					pill.className = `stepper-ptr${toneClass}`;
+					pill.textContent = ptr.label;
+					ptrWrap.appendChild(pill);
+				}
+				slot.appendChild(ptrWrap);
+			}
+
+			const parsed = parseHexByte(bytes[byteIdx]);
+			const explicitState = highlights[String(byteIdx)];
+			const spanInfo = spanInfoByIdx.get(byteIdx);
+			const cellTone = explicitState
+				? normalizeHexTone(explicitState)
+				: spanInfo
+					? spanInfo.tone
+					: "";
+
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.className = `hex-byte-cell${cellTone ? ` state-${cellTone}` : ""}`;
+			if (spanInfo) {
+				btn.classList.add("in-span");
+				if (spanInfo.isStart) btn.classList.add("span-start");
+				if (spanInfo.isEnd) btn.classList.add("span-end");
+			}
+			if (selectedIdx === byteIdx) {
+				btn.classList.add("selected");
+				btn.setAttribute("aria-pressed", "true");
+			} else {
+				btn.setAttribute("aria-pressed", "false");
+			}
+			btn.textContent = parsed.display;
+			const byteAddr = formatHexAddress(baseAddress + byteIdx);
+			const spanSuffix = spanInfo?.label ? ` (${spanInfo.label})` : "";
+			btn.title = `${byteAddr}: 0x${parsed.display}${spanSuffix} — click for binary breakdown`;
+			btn.addEventListener("click", () => {
+				if (selectedIdx !== null && cellButtons.has(selectedIdx)) {
+					const prevBtn = cellButtons.get(selectedIdx);
+					prevBtn.classList.remove("selected");
+					prevBtn.setAttribute("aria-pressed", "false");
+				}
+				selectedIdx = byteIdx;
+				state.hexSelectedIndex[widgetKey] = byteIdx;
+				btn.classList.add("selected");
+				btn.setAttribute("aria-pressed", "true");
+				renderInspector();
+			});
+
+			cellButtons.set(byteIdx, btn);
+			slot.appendChild(btn);
+			rowEl.appendChild(slot);
+		}
+
+		grid.appendChild(rowEl);
+	}
+
+	scrollWrap.appendChild(grid);
+	container.appendChild(scrollWrap);
+
+	const labeledSpans = spans.filter(
+		(sp) =>
+			sp &&
+			Number.isFinite(Number(sp.start)) &&
+			Number.isFinite(Number(sp.length)) &&
+			Number(sp.length) > 0 &&
+			sp.label,
+	);
+	if (labeledSpans.length) {
+		const legend = document.createElement("div");
+		legend.className = "hex-span-legend";
+		for (const sp of labeledSpans) {
+			const start = Number(sp.start);
+			const end = start + Number(sp.length) - 1;
+			const tone = normalizeHexTone(sp.tone);
+			const chip = document.createElement("span");
+			chip.className = `hex-span-chip state-${tone}`;
+			const rangeText =
+				start === end
+					? formatHexAddress(baseAddress + start)
+					: `${formatHexAddress(baseAddress + start)}..${formatHexAddress(baseAddress + end)}`;
+			chip.textContent = `${rangeText}: ${sp.label}`;
+			legend.appendChild(chip);
+		}
+		container.appendChild(legend);
+	}
+
+	renderInspector();
+	container.appendChild(inspectorMount);
+	return container;
+}
+
 export function createStepperWidget(widgetKey, spec) {
 	const card = document.createElement("div");
-	card.className = "widget-card";
+	card.className = "widget-card stepper-widget";
+	card.tabIndex = 0;
+	card.setAttribute("role", "region");
+	card.setAttribute("aria-label", spec.title || "Interactive Stepper");
 
 	const steps = Array.isArray(spec.steps) ? spec.steps : [];
 	if (!steps.length) {
@@ -197,7 +506,7 @@ export function createStepperWidget(widgetKey, spec) {
 		return card;
 	}
 
-	const renderIntoCard = () => {
+	const renderIntoCard = (options = {}) => {
 		card.innerHTML = "";
 		const idx = Math.max(
 			0,
@@ -205,57 +514,43 @@ export function createStepperWidget(widgetKey, spec) {
 		);
 		state.stepperIndex[widgetKey] = idx;
 		const step = steps[idx];
+		const stepKind = normalizeStepKind(step.kind);
 
-		const toolbar = document.createElement("div");
-		toolbar.className = "stepper-toolbar";
+		// <~>
+		// Renders the top half of the stepper in a single top-to-bottom reading flow:
+		// quiet title + counter header, step headline with optional inline status tag,
+		// explanatory note, and optional 1-line monospace expression strip right above
+		// the visual stage. Replaces the old toolbar, pill cloud, and colored alert banner.
+		// <~>
+		// build quiet header bar pinned to top of card (title on left, muted "Step X of N" counter on right)
+		// set title text to spec.title or fallback "Interactive Stepper"
+		// set counter text to "Step {idx + 1} of {steps.length}" with tabular numerals
+		// append header to card
 
-		const title = document.createElement("div");
-		title.className = "widget-title";
-		title.style.marginBottom = "0";
-		title.textContent = spec.title || "Interactive Stepper";
+		// build narrative block directly beneath header when step.label, step.note, or non-normal stepKind is present
+		// if step.label or non-normal stepKind is present
+			// render single-row headline flex container directly under header
+			// if step.label is present
+				// append headline text element with step.label
+			// if STEP_KIND_LABELS has stepKind (failure -> BUG, patch -> FIX, attempt -> TRY)
+				// append small inline status tag beside headline containing a 6px colored dot and uppercase 3-letter text
+			// append headline row to narrative block
+		// if step.note is present
+			// render step.note directly under headline using renderInlineMarkdown(step.note)
+			// append note to narrative block
+		// append narrative block to card if non-empty
 
-		const controls = document.createElement("div");
-		controls.className = "reader-nav-group";
-
-		const prevBtn = document.createElement("button");
-		prevBtn.type = "button";
-		prevBtn.className = "tool-btn";
-		prevBtn.textContent = "Prev";
-		prevBtn.disabled = idx <= 0;
-		prevBtn.addEventListener("click", () => {
-			state.stepperIndex[widgetKey] = Math.max(0, idx - 1);
-			renderIntoCard();
-		});
-
-		const counter = document.createElement("span");
-		counter.className = "tree-stats";
-		counter.style.alignSelf = "center";
-		counter.textContent = `Step ${idx + 1} of ${steps.length}`;
-
-		const nextBtn = document.createElement("button");
-		nextBtn.type = "button";
-		nextBtn.className = "tool-btn";
-		nextBtn.textContent = "Next";
-		nextBtn.disabled = idx >= steps.length - 1;
-		nextBtn.addEventListener("click", () => {
-			state.stepperIndex[widgetKey] = Math.min(steps.length - 1, idx + 1);
-			renderIntoCard();
-		});
-
-		controls.append(prevBtn, counter, nextBtn);
-		toolbar.append(title, controls);
-		card.appendChild(toolbar);
-
-		if (step.label) {
-			const lbl = document.createElement("div");
-			lbl.className = "stepper-step-label";
-			lbl.textContent = step.label;
-			card.appendChild(lbl);
-		}
+		// build optional 1-line monospace expression strip immediately above the visual stage
+		// if step.expr is a non-empty string after trimming
+			// render single-line monospace strip with subtle surface background and horizontal scroll on overflow
+			// set text content to trimmed step.expr
+			// append expression strip to card
 
 		const mode = spec.mode || "cells";
 
-		if (mode === "trace") {
+		if (mode === "hex-grid") {
+			card.appendChild(createHexGridView(widgetKey, spec, step));
+		} else if (mode === "trace") {
 			if (step.action) {
 				const actionEl = document.createElement("div");
 				actionEl.className = "stepper-trace-action";
@@ -396,13 +691,67 @@ export function createStepperWidget(widgetKey, spec) {
 			card.appendChild(row);
 		}
 
-		if (step.note) {
-			const note = document.createElement("div");
-			note.className = "stepper-note";
-			note.innerHTML = renderInlineMarkdown(step.note);
-			card.appendChild(note);
+		// <~>
+		// Renders the 3-part bottom navigation footer below the visual stage: named
+		// Previous lookahead button on the left, quiet clickable progress rail in the
+		// center, and named Next lookahead button on the right. Restores focus cleanly
+		// after re-render so keyboard arrow navigation never drops focus to document.body.
+		// <~>
+		// build 3-column footer bar separated from visual stage by subtle top divider
+		// left slot: Previous button
+			// if idx is greater than 0
+				// read previous step label (fallback "Step {idx}")
+				// label button "← {prevLabel}" with single-line ellipsis truncation and native title tooltip
+				// on click, decrement state.stepperIndex[widgetKey] and re-render with focusTarget "prev"
+			// else
+				// disable Previous button with muted label "← Prev"
+
+		// center slot: quiet clickable progress rail (role "tablist", aria-label "Step progress")
+		for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
+			// normalize step kind for steps[stepIdx]
+			// create rail segment button (role "tab", aria-selected, aria-current "step" when stepIdx === idx)
+			// set native title tooltip to "Step {stepIdx + 1}: {label}" (or "Step {stepIdx + 1}" if unlabeled)
+			// append thin horizontal inner bar span tinted only when active or kind is failure/patch/attempt
+			// track active segment reference when stepIdx === idx
+			// on click, set state.stepperIndex[widgetKey] to stepIdx and re-render with focusTarget "rail"
 		}
+
+		// right slot: Next lookahead button
+			// if idx is less than steps.length - 1
+				// read next step label (fallback "Step {idx + 2}")
+				// label button "Next: {nextLabel} →" with single-line ellipsis truncation and native title tooltip
+				// on click, increment state.stepperIndex[widgetKey] and re-render with focusTarget "next"
+			// else
+				// disable Next button with muted label "Done"
+
+		// append Previous button, progress rail, and Next button to footer, then append footer to card
+
+		// restore keyboard focus without scrolling viewport after innerHTML rebuild
+		// if options.focusTarget is "rail" and active rail segment exists
+			// focus active rail segment with preventScroll true
+		// else if options.focusTarget is "prev"
+			// focus Previous button if enabled, otherwise focus card
+		// else if options.focusTarget is "next"
+			// focus Next button if enabled, otherwise focus card
+		// else if options.focusTarget is "card"
+			// focus card with preventScroll true
 	};
+
+	card.addEventListener("keydown", (ev) => {
+		if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+		if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+		const curIdx = Math.max(
+			0,
+			Math.min(steps.length - 1, Number(state.stepperIndex[widgetKey]) || 0),
+		);
+		const delta = ev.key === "ArrowLeft" ? -1 : 1;
+		const nextIdx = Math.max(0, Math.min(steps.length - 1, curIdx + delta));
+		ev.preventDefault();
+		if (nextIdx !== curIdx) {
+			state.stepperIndex[widgetKey] = nextIdx;
+			// re-render keeping focus on card so consecutive ArrowLeft/ArrowRight presses keep working
+		}
+	});
 
 	renderIntoCard();
 	return card;

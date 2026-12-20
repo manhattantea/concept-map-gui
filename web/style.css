@@ -52,15 +52,19 @@
   --band-fill-b: rgba(255, 255, 255, 0.036);
 
   --ui-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --lesson-font: "Charter", "Georgia", "Liberation Serif", "DejaVu Serif", serif;
+  --lesson-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --inline-code-bg: rgba(255, 255, 255, 0.065);
   --ui-size: 14px;
   --lesson-size: 17.5px;
+  --lesson-line-height: 1.58;
   --tree-size: 13px;
-  --lesson-max-width: 720px;
+  --lesson-max-width: 62ch;
 }
 
 [data-theme="paper"] {
+  --lesson-font: "Charter", "Georgia", "Liberation Serif", "DejaVu Serif", serif;
+  --inline-code-bg: rgba(28, 27, 24, 0.055);
   --paper-bg: #fffff8;
   --chrome-bg: #f5f2e8;
   --surface-bg: #f8f5ec;
@@ -208,6 +212,13 @@ select {
 .chrome-btn:active:not(:disabled),
 .tool-btn:active:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.chrome-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .chrome-btn:disabled,
@@ -679,13 +690,65 @@ select {
   padding: 24px 28px 64px;
 }
 
+body.focus-mode .reader-scroll {
+  padding: 36px clamp(28px, 8vw, 120px) 84px;
+}
+
+.reader-section-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--surface-bg);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.reader-section-bar[hidden] {
+  display: none;
+}
+
+.section-jump-pill {
+  flex: 0 0 auto;
+  background: var(--paper-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 3px 10px;
+  font-family: var(--ui-font);
+  font-size: 0.8em;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-micro), border-color var(--dur-micro), color var(--dur-micro);
+}
+
+.section-jump-pill:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.section-jump-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .reader-column {
-  max-width: var(--lesson-max-width);
+  max-width: min(100%, max(var(--lesson-max-width), 96ch));
   margin: 0 auto;
   font-family: var(--lesson-font);
   font-size: var(--lesson-size);
-  line-height: 1.68;
+  line-height: var(--lesson-line-height, 1.58);
   color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+
+.reader-column > :not(.lesson-code-block):not(.widget-card) {
+  max-width: var(--lesson-max-width);
+  margin-inline: auto;
 }
 
 .reader-empty {
@@ -787,7 +850,7 @@ select {
 }
 
 .reader-column h2 {
-  margin: 2em 0 0.65em;
+  margin: 2.3em 0 0.65em;
   font-size: 1.38em;
   line-height: 1.25;
   color: var(--text-heading);
@@ -796,6 +859,7 @@ select {
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
+  scroll-margin-top: 16px;
 }
 
 .reader-column h3 {
@@ -806,6 +870,7 @@ select {
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
+  scroll-margin-top: 16px;
 }
 
 .reader-column h4 {
@@ -816,10 +881,11 @@ select {
   overflow-wrap: break-word;
   min-width: 0;
   text-wrap: balance;
+  scroll-margin-top: 16px;
 }
 
 .reader-column p {
-  margin: 0 0 0.95em;
+  margin: 0 0 1.25em;
   text-wrap: pretty;
 }
 
@@ -831,16 +897,17 @@ select {
 
 .reader-column li {
   margin-bottom: 0.35em;
+  overflow-wrap: anywhere;
 }
 
 .reader-column code {
   font-family: var(--mono-font);
-  font-size: 0.86em;
+  font-size: 0.88em;
   font-variant-numeric: tabular-nums;
-  background: var(--code-bg);
+  background: var(--inline-code-bg);
   border: none;
   border-radius: 3px;
-  padding: 1px 5px;
+  padding: 0.06em 0.28em;
 }
 
 .table-scroll {
@@ -927,7 +994,10 @@ select {
   border-radius: 6px;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  margin: 16px 0;
+  margin: 16px auto;
+  width: fit-content;
+  min-width: min(100%, var(--lesson-max-width));
+  max-width: 100%;
   overflow: hidden;
   font-family: var(--ui-font);
 }
@@ -936,6 +1006,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 5px 10px;
   background: var(--code-header);
   border-bottom: 1px solid var(--border-subtle);
@@ -943,7 +1014,14 @@ select {
   color: var(--text-muted);
 }
 
-.code-copy-btn {
+.code-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code-copy-btn,
+.code-wrap-btn {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -953,9 +1031,17 @@ select {
   color: var(--text-secondary);
 }
 
-.code-copy-btn:hover {
+.code-copy-btn:hover,
+.code-wrap-btn:hover {
   border-color: var(--accent);
   color: var(--text-primary);
+}
+
+.code-wrap-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .lesson-code-block pre {
@@ -965,6 +1051,11 @@ select {
   font-family: var(--mono-font);
   font-size: 0.86em;
   line-height: 1.5;
+}
+
+.lesson-code-block.wrapped pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .lesson-code-block pre code {
@@ -1050,7 +1141,8 @@ select {
   background: var(--surface-bg);
   border: 1px solid var(--border);
   padding: 14px 16px;
-  margin: 18px 0;
+  margin: 18px auto;
+  max-width: min(100%, max(var(--lesson-max-width), 82ch));
   font-family: var(--ui-font);
   font-size: 0.88em;
 }
@@ -1078,26 +1170,48 @@ select {
   height: auto;
 }
 
-.stepper-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
-}
+/* <~>
+ * Editorial stepper layout styles for the redesigned top-to-bottom flow: quiet
+ * header bar, narrative headline + inline status tag + note, 1-line monospace
+ * expression strip, and 3-part bottom navigation footer with progress rail.
+ * Replaces the retired .stepper-toolbar, .stepper-timeline pill cloud, and
+ * heavy colored .stepper-step-label banner rules.
+ * <~> */
 
-.stepper-step-label {
-  font-weight: 600;
-  color: var(--text-heading);
-  margin-bottom: 10px;
-}
+/* quiet header bar (.stepper-header): flex row, space-between, baseline aligned, subtle bottom rule, 10px bottom margin */
+/* header title (.stepper-title): inherits widget-title weight and heading color, zero bottom margin */
+/* header counter (.stepper-counter): muted text color, 0.82em UI font, tabular numerals, nowrap */
+
+/* narrative block (.stepper-narrative): sits directly below header and above expression strip / stage, 10px bottom margin */
+/* headline row (.stepper-headline-row): flex row, wrap, center aligned, 8px gap, 4px bottom margin */
+/* step headline (.stepper-headline): 1.02em semibold heading color, 1.35 line-height, no background fill or left border */
+/* inline status tag (.stepper-kind-tag): inline-flex, center aligned, 5px gap, 0.72em uppercase 600 weight, 0.05em tracking, no heavy pill fill */
+/* inline status dot (.stepper-kind-dot): 6px x 6px circle, flex-shrink 0 */
+/* status tints: kind-failure uses --accent, kind-patch uses --green, kind-attempt uses --amber for both dot and muted/tinted tag text */
+/* step note (.stepper-note): sits directly below headline, secondary text color, 1.5 line-height, no card box or left accent bar */
+
+/* optional expression strip (.stepper-expr): 1-line monospace strip directly above visual stage */
+/* style .stepper-expr with --code-bg surface, 1px solid --border-subtle, 5px radius, 6px 10px padding, 8px bottom margin, nowrap with horizontal scroll */
+
+/* bottom navigation footer (.stepper-footer): 3-column grid (1fr auto 1fr) aligned center, 10px gap, 12px top margin, 10px top padding, 1px solid --border-subtle top border */
+/* lookahead buttons (.stepper-nav-btn): restrained editorial button using --paper-bg and --border, 1-line ellipsis truncation, max-width 100%, min-width 0 */
+/* align .stepper-nav-prev to start and .stepper-nav-next to end; hover highlights border with --accent; disabled lowers opacity to 0.4 */
+/* progress rail (.stepper-rail): centered flex row of clickable segment buttons, 4px gap, min-width 80px */
+/* rail segment button (.stepper-rail-seg): transparent button with 20px height hit target, 18px..28px flex width, centered inner bar */
+/* rail inner bar (.stepper-rail-bar): 4px tall full-width rounded bar, default --border fill; hover darkens to --text-muted */
+/* active normal segment fills with --text-heading; failure/patch/attempt segments tint softly when inactive (color-mix ~40% with --border) and fill solidly (--accent / --green / --amber) when active */
+/* narrow-width responsive fallback: below 520px stack progress rail above a 2-column Prev/Next row so lookahead labels stay legible */
 
 .stepper-cells {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
-  padding: 16px 4px;
+  padding: 14px 12px;
+  margin: 6px 0;
+  background: var(--paper-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
 }
 
 .stepper-cell-wrap {
@@ -1129,7 +1243,7 @@ select {
   text-align: center;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--paper-bg);
+  background: var(--surface-bg);
   font-family: var(--mono-font);
   font-weight: 600;
 }
@@ -1187,6 +1301,244 @@ select {
   color: var(--amber);
 }
 
+.stepper-ptr.tone-found,
+.stepper-ptr.tone-green {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+/* Hex-Grid Stepper Mode */
+.hex-grid-block {
+  margin: 6px 0;
+  padding: 12px;
+  background: var(--paper-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hex-grid-scroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.hex-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: max-content;
+  margin: 0 auto;
+}
+
+.hex-grid-row {
+  display: grid;
+  grid-template-columns: 6.4ch repeat(var(--hex-cols, 8), minmax(2.55em, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+
+.hex-grid-header {
+  align-items: center;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.hex-addr-gutter {
+  font-family: var(--mono-font);
+  font-size: 0.8em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  padding-right: 6px;
+  text-align: right;
+  align-self: end;
+  padding-bottom: 6px;
+  user-select: none;
+}
+
+.hex-grid-header .hex-addr-gutter {
+  padding-bottom: 0;
+  font-weight: 600;
+}
+
+.hex-col-hdr {
+  font-family: var(--mono-font);
+  font-size: 0.76em;
+  color: var(--text-muted);
+  text-align: center;
+  user-select: none;
+}
+
+.hex-byte-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.hex-ptr-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.hex-ptr-stack .stepper-ptr {
+  font-size: 0.72em;
+  min-height: auto;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.hex-byte-cell {
+  width: 100%;
+  min-width: 2.55em;
+  padding: 6px 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-bg);
+  color: var(--text-primary);
+  font-family: var(--mono-font);
+  font-size: 0.88em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--dur-micro), border-color var(--dur-micro), transform var(--dur-micro);
+}
+
+.hex-byte-cell:hover {
+  border-color: var(--accent);
+}
+
+.hex-byte-cell.state-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hex-byte-cell.state-found {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.hex-byte-cell.state-warning {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.hex-byte-cell.state-compare {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.hex-byte-cell.state-muted {
+  opacity: 0.45;
+}
+
+.hex-byte-cell.in-span {
+  border-radius: 2px;
+}
+
+.hex-byte-cell.span-start {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.hex-byte-cell.span-end {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.hex-byte-cell.selected {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.hex-span-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.hex-span-chip {
+  font-family: var(--mono-font);
+  font-size: 0.78em;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-bg);
+  color: var(--text-secondary);
+}
+
+.hex-span-chip.state-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hex-span-chip.state-found {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.hex-span-chip.state-warning {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.hex-span-chip.state-compare {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.hex-span-chip.state-muted {
+  opacity: 0.65;
+}
+
+.hex-inspector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  background: var(--surface-bg);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--mono-font);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-heading);
+}
+
+.hex-inspector.empty {
+  font-family: var(--ui-font);
+  font-size: 0.84em;
+  color: var(--text-muted);
+}
+
+.hex-inspector-addr {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.hex-inspector-formula {
+  font-weight: 600;
+}
+
 .stepper-trace-action {
   padding: 7px 10px;
   margin-bottom: 10px;
@@ -1237,12 +1589,7 @@ select {
   color: var(--text-muted);
 }
 
-.stepper-note {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
+/* retired bottom .stepper-note* rules moved into editorial narrative block above */
 
 .quiz-question {
   font-weight: 600;
@@ -1498,7 +1845,8 @@ select {
 @media (max-width: 900px) {
   .pane-splitter,
   .pane-close-btn,
-  .view-menu-wrap {
+  .view-menu-wrap,
+  #focus-mode-btn {
     display: none !important;
   }
 
