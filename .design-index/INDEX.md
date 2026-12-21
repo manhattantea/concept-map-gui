@@ -2,4 +2,4 @@
 - data-indexing-lessons | data indexing lessons, concept-map lessons, index branch, by-hand lessons, imgui_md markdown | data-indexing-concept-map/
 - openidea-div-inspector | OpenIDEA plugin, div inspector, split preview, sidepanel preview, shadow dom, caret highlight, element isolation, folder tree, element explorer, openidea-plugin, live host, cdp, framework detection, static backup, camera focus, debugging, debug_cli, telemetry, node inspection | openidea-div-inspector/
 - release-launcher | release workflow, downloadable exe, go launcher, concept-map-sample.zip, modular js, auto-load maps, drag-and-drop zip | .github/workflows/
-- web-viewer | web viewer, html prototype, fast launch, android portable, movable panes, web/build.py, run-web.sh | web/
+- web-viewer | web viewer, html prototype, fast launch, android portable, movable panes, web/build.py, run-web.sh, focus mode, section jump bar, hex-grid, ch reading width, latex renderer | web/

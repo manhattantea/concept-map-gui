@@ -16,9 +16,40 @@ export function syncMobileTabs() {
 }
 
 export function getVisiblePanesInOrder() {
+	if (state.focusMode) {
+		return ["reader"];
+	}
 	return state.prefs.paneOrder.filter(
 		(id) => state.prefs.paneVisible[id] !== false,
 	);
+}
+
+export function syncFocusModeUI() {
+	const active = Boolean(state.focusMode);
+	document.body.classList.toggle("focus-mode", active);
+	const focusBtn = $("focus-mode-btn");
+	if (focusBtn) {
+		focusBtn.classList.toggle("active", active);
+		focusBtn.setAttribute("aria-pressed", String(active));
+		focusBtn.textContent = active ? "Exit Focus" : "Focus";
+	}
+}
+
+export function toggleFocusMode(onTreeResize) {
+	if (!state.focusMode) {
+		state.focusSavedPaneVisible = { ...state.prefs.paneVisible };
+		state.focusMode = true;
+		state.mobileActivePane = "reader";
+		applyPaneLayout(onTreeResize);
+	} else {
+		state.focusMode = false;
+		if (state.focusSavedPaneVisible) {
+			state.prefs.paneVisible = { ...state.focusSavedPaneVisible };
+			state.focusSavedPaneVisible = null;
+		}
+		applyPaneLayout(onTreeResize);
+		onTreeResize?.(true);
+	}
 }
 
 export function applyPaneLayout(onTreeResize) {
@@ -50,7 +81,9 @@ export function applyPaneLayout(onTreeResize) {
 	for (const id of state.prefs.paneOrder) {
 		const paneEl = paneEls[id];
 		if (!paneEl) continue;
-		const isVisible = state.prefs.paneVisible[id] !== false;
+		const isVisible = state.focusMode
+			? id === "reader"
+			: state.prefs.paneVisible[id] !== false;
 		paneEl.hidden = !isVisible;
 		if (isVisible) {
 			const pct =
@@ -80,6 +113,7 @@ export function applyPaneLayout(onTreeResize) {
 	}
 
 	workspace.appendChild(fragment);
+	syncFocusModeUI();
 	syncMobileTabs();
 	renderViewMenu(onTreeResize);
 }
@@ -90,12 +124,28 @@ export function renderViewMenu(onLayoutChange) {
 	menu.innerHTML = "";
 
 	for (const id of ["browser", "reader", "tree"]) {
-		const visible = state.prefs.paneVisible[id] !== false;
+		const visible = state.focusMode
+			? id === "reader"
+			: state.prefs.paneVisible[id] !== false;
 		const btn = document.createElement("button");
 		btn.type = "button";
 		btn.className = "view-menu-item";
 		btn.textContent = `${visible ? "✓ " : "   "}${PANE_LABELS[id]}`;
 		btn.addEventListener("click", () => {
+			if (state.focusMode) {
+				if (id === "reader") return;
+				state.focusMode = false;
+				state.focusSavedPaneVisible = null;
+				state.prefs.paneVisible = {
+					browser: id === "browser",
+					reader: true,
+					tree: id === "tree",
+				};
+				applyPaneLayout(onLayoutChange);
+				savePrefs();
+				onLayoutChange?.(true);
+				return;
+			}
 			const currentlyVisible = getVisiblePanesInOrder();
 			if (visible && currentlyVisible.length <= 1) return;
 			state.prefs.paneVisible[id] = !visible;
@@ -115,6 +165,8 @@ export function renderViewMenu(onLayoutChange) {
 	resetBtn.className = "view-menu-item";
 	resetBtn.textContent = "Reset Layout";
 	resetBtn.addEventListener("click", () => {
+		state.focusMode = false;
+		state.focusSavedPaneVisible = null;
 		state.prefs.paneOrder = [...DEFAULT_PREFS.paneOrder];
 		state.prefs.paneVisible = { ...DEFAULT_PREFS.paneVisible };
 		state.prefs.paneWidths = { ...DEFAULT_PREFS.paneWidths };

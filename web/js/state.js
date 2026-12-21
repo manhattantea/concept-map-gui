@@ -14,19 +14,20 @@ export const UI_FONTS = {
 };
 
 export const LESSON_FONTS = {
+	sans: '"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
 	serif: '"Charter", "Georgia", "Liberation Serif", "DejaVu Serif", serif',
-	sans: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
 	georgia: '"Georgia", "Charter", "Times New Roman", serif',
 };
 
 export const DEFAULT_PREFS = {
 	theme: "dark",
 	uiFont: "system",
-	lessonFont: "serif",
+	lessonFont: "auto",
 	uiSize: 14,
 	lessonSize: 17.5,
+	lessonLineHeight: 1.58,
 	treeSize: 13,
-	lessonMaxWidth: 720,
+	lessonMaxWidth: 62,
 	paneOrder: ["browser", "reader", "tree"],
 	paneVisible: { browser: true, reader: true, tree: true },
 	paneWidths: { browser: 23, reader: 47, tree: 30 },
@@ -61,6 +62,9 @@ export const state = {
 	mobileActivePane: "reader",
 	quizSelections: {},
 	stepperIndex: {},
+	hexSelectedIndex: {},
+	focusMode: false,
+	focusSavedPaneVisible: null,
 	panX: 0,
 	panY: 0,
 	zoom: 1.0,
@@ -120,6 +124,30 @@ export function loadPrefs() {
 			merged.paneOrder = [...DEFAULT_PREFS.paneOrder];
 		}
 
+		// Migrate legacy px reading widths (e.g. 560..920) to ch bounds [50, 78].
+		const rawWidth = Number(merged.lessonMaxWidth);
+		if (!Number.isFinite(rawWidth) || rawWidth > 100) {
+			merged.lessonMaxWidth = DEFAULT_PREFS.lessonMaxWidth;
+		} else {
+			merged.lessonMaxWidth = Math.max(50, Math.min(78, Math.round(rawWidth)));
+		}
+
+		const rawLineHeight = Number(merged.lessonLineHeight);
+		if (!Number.isFinite(rawLineHeight)) {
+			merged.lessonLineHeight = DEFAULT_PREFS.lessonLineHeight;
+		} else {
+			merged.lessonLineHeight = Number(
+				Math.max(1.4, Math.min(1.85, rawLineHeight)).toFixed(2),
+			);
+		}
+
+		if (
+			merged.lessonFont !== "auto" &&
+			!Object.hasOwn(LESSON_FONTS, merged.lessonFont)
+		) {
+			merged.lessonFont = DEFAULT_PREFS.lessonFont;
+		}
+
 		state.prefs = merged;
 	} catch {
 		state.prefs = cloneDefaultPrefs();
@@ -143,14 +171,19 @@ export function applyThemeAndTypography() {
 		"--ui-font",
 		UI_FONTS[prefs.uiFont] || UI_FONTS.system,
 	);
-	root.style.setProperty(
-		"--lesson-font",
-		LESSON_FONTS[prefs.lessonFont] || LESSON_FONTS.serif,
-	);
+	if (prefs.lessonFont && prefs.lessonFont !== "auto" && LESSON_FONTS[prefs.lessonFont]) {
+		root.style.setProperty("--lesson-font", LESSON_FONTS[prefs.lessonFont]);
+	} else {
+		root.style.removeProperty("--lesson-font");
+	}
 	root.style.setProperty("--ui-size", `${prefs.uiSize}px`);
 	root.style.setProperty("--lesson-size", `${prefs.lessonSize}px`);
+	root.style.setProperty(
+		"--lesson-line-height",
+		String(prefs.lessonLineHeight ?? DEFAULT_PREFS.lessonLineHeight),
+	);
 	root.style.setProperty("--tree-size", `${prefs.treeSize}px`);
-	root.style.setProperty("--lesson-max-width", `${prefs.lessonMaxWidth}px`);
+	root.style.setProperty("--lesson-max-width", `${prefs.lessonMaxWidth}ch`);
 
 	const themeBtn = $("theme-toggle-btn");
 	if (themeBtn) {
@@ -161,22 +194,34 @@ export function applyThemeAndTypography() {
 	const lessonFontEl = $("pref-lesson-font");
 	const uiSizeEl = $("pref-ui-size");
 	const lessonSizeEl = $("pref-lesson-size");
+	const lineHeightEl = $("pref-lesson-line-height");
 	const treeSizeEl = $("pref-tree-size");
 	const widthEl = $("pref-lesson-width");
 
 	if (uiFontEl) uiFontEl.value = prefs.uiFont;
-	if (lessonFontEl) lessonFontEl.value = prefs.lessonFont;
+	if (lessonFontEl) lessonFontEl.value = prefs.lessonFont || "auto";
 	if (uiSizeEl) uiSizeEl.value = String(prefs.uiSize);
 	if (lessonSizeEl) lessonSizeEl.value = String(prefs.lessonSize);
+	if (lineHeightEl) {
+		lineHeightEl.value = String(
+			prefs.lessonLineHeight ?? DEFAULT_PREFS.lessonLineHeight,
+		);
+	}
 	if (treeSizeEl) treeSizeEl.value = String(prefs.treeSize);
 	if (widthEl) widthEl.value = String(prefs.lessonMaxWidth);
 
 	const valUi = $("val-ui-size");
 	const valLesson = $("val-lesson-size");
+	const valLineHeight = $("val-lesson-line-height");
 	const valTree = $("val-tree-size");
 	const valWidth = $("val-lesson-width");
 	if (valUi) valUi.textContent = `${prefs.uiSize}px`;
 	if (valLesson) valLesson.textContent = `${prefs.lessonSize}px`;
+	if (valLineHeight) {
+		valLineHeight.textContent = Number(
+			prefs.lessonLineHeight ?? DEFAULT_PREFS.lessonLineHeight,
+		).toFixed(2);
+	}
 	if (valTree) valTree.textContent = `${prefs.treeSize}px`;
-	if (valWidth) valWidth.textContent = `${prefs.lessonMaxWidth}px`;
+	if (valWidth) valWidth.textContent = `${prefs.lessonMaxWidth}ch`;
 }
