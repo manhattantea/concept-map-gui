@@ -29,14 +29,18 @@ jobs:
       - name: Run Go tests
         run: go test -v ./...
 
-      - name: Build Windows executable
-        env:
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "0"
+      # <~>
+      # Expands the release pipeline from Windows-only to cross-platform 1-click
+      # downloads (Windows .exe, macOS arm64/amd64 .zip with double-click .command,
+      # Linux amd64 .tar.gz, and sample map .zip) using the same packaging layout as
+      # `./run.sh build-all`.
+      # <~>
+      - name: Build release artifacts
         run: |
-          mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
+          # create dist/ directory
+          # build Windows amd64 single-file executable -> dist/concept-map-studio.exe (GOOS=windows GOARCH=amd64 CGO_ENABLED=0)
+          # build macOS arm64 + amd64 binaries (GOOS=darwin CGO_ENABLED=0) and wrap each with executable "Launch Concept Map Studio.command" into dist/concept-map-studio-macos-<arch>.zip
+          # build Linux amd64 binary (GOOS=linux GOARCH=amd64 CGO_ENABLED=0) and archive into dist/concept-map-studio-linux-amd64.tar.gz
 
       - name: Package sample concept map
         run: |
@@ -58,11 +62,10 @@ jobs:
           tag_name: ${{ steps.tag.outputs.name }}
           name: Concept Map Studio ${{ steps.tag.outputs.name }}
           body: |
-            ## Quick Start (Windows)
-
-            1. Download **`concept-map-studio.exe`** (and optionally **`concept-map-sample.zip`**).
-            2. Place `concept-map-sample.zip` in the same folder as `concept-map-studio.exe` — or simply double-click `concept-map-studio.exe` and drag-and-drop any concept map `.zip` onto the browser window.
-            3. Use **Open Map ▾** in the top bar to load a `.zip`, pick an unzipped concept map folder, or reload maps from disk.
+            # write Quick Start release notes covering Windows (download .exe & double-click), macOS (unzip & double-click Launch Concept Map Studio.command), Linux (extract & run ./concept-map-studio), and optional concept-map-sample.zip
           files: |
             dist/concept-map-studio.exe
+            dist/concept-map-studio-macos-arm64.zip
+            dist/concept-map-studio-macos-amd64.zip
+            dist/concept-map-studio-linux-amd64.tar.gz
             dist/concept-map-sample.zip

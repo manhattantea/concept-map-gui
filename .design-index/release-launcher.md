@@ -3,7 +3,7 @@ Aliases: release workflow, downloadable exe, go launcher, concept-map-sample.zip
 Map:
 - go.mod -> Go 1.22 module (`concept-map-studio`, zero external deps)
 - web_embed.go -> embedded web UI assets :: webassets.FS
-- cmd/studio/main.go -> HTTP server, disk-override resolver, browser launcher :: main, resolveWebFS, handleGetData, handleOpenLocal, handleUpload, handleReload, openBrowser
+- cmd/studio/main.go -> HTTP server, disk-override resolver, instance reuse, browser launcher :: main, resolveWebFS, handleHealth, probeExistingStudio, listenOrReuse, handleGetData, handleOpenLocal, handleUpload, handleReload, openBrowser
 - cmd/studio/picker.go -> native OS folder/zip picker :: pickLocalPath, pickLocalPathWindows, pickLocalPathDarwin, pickLocalPathLinux
 - internal/cmap/
   - JSON & wire models -> models.go :: RawConceptCard, CompiledCard, LessonBlock, PrereqTreeGraph, MapBundle, BundlePayload
@@ -13,7 +13,9 @@ Map:
 - web/js/
   - Entry & map loader -> main.js :: applyBundle, init; loader.js :: fetchInitialBundle, openLocalMap, uploadZipFile, uploadFolderFiles, wireMapLoaderControls
   - Split studio modules -> state.js, layout.js (closeTopBarMenus), browser.js, widgets.js, reader.js, tree.js
-- .github/workflows/release.yml -> GitHub Actions Windows .exe + sample zip publisher
+- .github/workflows/release.yml -> GitHub Actions cross-platform release + sample zip publisher
+- run.sh, run.ps1 -> unified dev & release entrypoints (run-web.sh / run-web.ps1 forward to them)
+- README.md -> 1-click latest-release download links and dev quick start
 
 Active:
 - Ship a minimal-click downloadable Windows executable (`concept-map-studio.exe`) alongside `concept-map-sample.zip` on GitHub Releases via GitHub Actions.
@@ -22,6 +24,11 @@ Active:
 - Auto-discover concept-map folders and `.zip` archives located next to the `.exe`, plus open local folders/`.zip` files via the Go server's native OS picker (`POST /api/open-local`, using Windows `IFileOpenDialog` with `FOS_PICKFOLDERS` for a wide Explorer folder dialog) and browser drag-and-drop for both `.zip` archives and regular folders (`webkitGetAsEntry`).
 - Top-bar dropdowns and popovers (`View`, `Open Map`, `Font Settings`) are mutually exclusive: opening one closes any other open menu.
 - Split monolithic `web/app.js` into native ES modules (`web/js/*.js`) with zero JS bundler.
+
+Tentative:
+- Default to stable port `8765` (with `/api/health` instance reuse and fallback `8766..8775` -> `:0`) so browser `localStorage` prefs persist across double-click launches and re-clicking focuses the running instance.
+- Expand GitHub Releases to publish Windows `.exe`, macOS `arm64`/`amd64` `.zip` (with `.command` double-click launcher), Linux `amd64` `.tar.gz`, and `concept-map-sample.zip`, linked directly via `releases/latest/download/` in `README.md`.
+- Standardize developer launch and release tagging on `./run.sh` (and Windows `.\run.ps1`), keeping `run-web.sh` / `run-web.ps1` as compatibility shims.
 
 Ruled Out:
 - Legacy WinForms `FolderBrowserDialog` on Windows — narrow Win95-style tree dialog without address bar or details view [USER]; replaced by `IFileOpenDialog` (`FOS_PICKFOLDERS`); re-open only if COM interop fails on a target Windows build.
