@@ -126,15 +126,11 @@
         </div>
         <div id="reader-breadcrumbs" class="reader-breadcrumbs"></div>
       </div>
-      <!-- <~>
-        Replaces the horizontal top section pill bar with a relative reader-body
-        wrapper so the vertical floating section rail stays pinned to the right
-        edge of the lesson viewport beside the scrollbar.
-      <~> -->
-      <!-- wrap #reader-scroll inside .reader-body (relative flex container) -->
-      <!-- place <nav id="reader-section-rail" class="reader-section-rail" aria-label="Lesson sections" hidden></nav> as sibling after #reader-scroll inside .reader-body -->
-      <div id="reader-scroll" class="reader-scroll">
-        <article id="reader-content" class="reader-column"></article>
+      <div class="reader-body">
+        <div id="reader-scroll" class="reader-scroll">
+          <article id="reader-content" class="reader-column"></article>
+        </div>
+        <nav id="reader-section-rail" class="reader-section-rail" aria-label="Lesson sections" hidden></nav>
       </div>
     </section>
 

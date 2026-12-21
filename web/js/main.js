@@ -49,9 +49,11 @@ function applyBundle(bundle, preferredMapName = null) {
 		renderFileBrowser(navigateToCard);
 		renderPrerequisiteTree(false, navigateToCard);
 
-		// <~> Clears and hides the floating section rail when no concept map is loaded. <~>
-		// query #reader-section-rail instead of retired #reader-section-bar
-		// if rail element exists, clear innerHTML and set hidden to true
+		const sectionRail = $("reader-section-rail");
+		if (sectionRail) {
+			sectionRail.innerHTML = "";
+			sectionRail.hidden = true;
+		}
 		const content = $("reader-content");
 		if (content) {
 			content.innerHTML = "";

@@ -390,13 +390,9 @@ export function renderMarkdownBlockHtml(markdown) {
 }
 
 let trackedSectionHeadings = [];
-// <~>
-// Tracks each h2 heading's tick button and hover-popover row together so scroll
-// spy and clicks keep the right-edge tick rail and popover list in sync.
-// <~>
-// store Map from heading id to { tick, item } in trackedSectionEntries
-// store hover-close timeout id in sectionRailCloseTimer (initially 0)
-// track one-time rail hover/focus listener attachment in sectionRailWired (initially false)
+const trackedSectionEntries = new Map();
+let sectionRailCloseTimer = 0;
+let sectionRailWired = false;
 let sectionScrollWired = false;
 let sectionScrollRaf = 0;
 let programmaticScrollLock = null;
@@ -418,16 +414,24 @@ function assignUniqueHeadingId(el, rawText, usedIds) {
 	return el.id;
 }
 
-// <~>
-// Updates the active highlight on both the vertical tick rail and the hover
-// popover list, keeping the active row visible inside the popover when open.
-// <~>
 function setActiveSection(activeId) {
-	// iterate over [id, entry] in trackedSectionEntries
-		// toggle "active" class on both entry.tick and entry.item when id === activeId
-		// set aria-current="true" on active tick and active item; remove on inactive ones
-		// if active and popover container is currently open
-			// scroll entry.item into view inside the popover list with block "nearest"
+	const rail = $("reader-section-rail");
+	const popoverOpen = Boolean(rail && rail.classList.contains("open"));
+	for (const [id, entry] of trackedSectionEntries) {
+		const isActive = id === activeId;
+		entry.tick.classList.toggle("active", isActive);
+		entry.item.classList.toggle("active", isActive);
+		if (isActive) {
+			entry.tick.setAttribute("aria-current", "true");
+			entry.item.setAttribute("aria-current", "true");
+			if (popoverOpen) {
+				entry.item.scrollIntoView({ block: "nearest" });
+			}
+		} else {
+			entry.tick.removeAttribute("aria-current");
+			entry.item.removeAttribute("aria-current");
+		}
+	}
 }
 
 function updateActiveSectionFromScroll() {
@@ -439,8 +443,10 @@ function updateActiveSectionFromScroll() {
 		programmaticScrollLock &&
 		performance.now() < programmaticScrollLock.expiresAt
 	) {
-		// if trackedSectionEntries has programmaticScrollLock.targetId
-			// call setActiveSection with programmaticScrollLock.targetId and return early
+		if (trackedSectionEntries.has(programmaticScrollLock.targetId)) {
+			setActiveSection(programmaticScrollLock.targetId);
+			return;
+		}
 	} else {
 		programmaticScrollLock = null;
 	}
@@ -450,20 +456,21 @@ function updateActiveSectionFromScroll() {
 		readerScroll.scrollHeight - 8;
 	if (atBottom) {
 		const last = trackedSectionHeadings[trackedSectionHeadings.length - 1];
-		// call setActiveSection with last.id and return early
+		setActiveSection(last.id);
+		return;
 	}
 
 	const scrollRect = readerScroll.getBoundingClientRect();
 	let activeId = trackedSectionHeadings[0].id;
 	for (const heading of trackedSectionHeadings) {
 		const relTop = heading.getBoundingClientRect().top - scrollRect.top;
-		// highlight section once its heading aligns at or passes the top of the reader viewport (threshold 36px)
-		// if relTop <= 36
-			// set activeId to heading.id
-		// else
-			// break loop
+		if (relTop <= 36) {
+			activeId = heading.id;
+		} else {
+			break;
+		}
 	}
-	// call setActiveSection with activeId
+	setActiveSection(activeId);
 }
 
 function ensureSectionScrollWired() {
@@ -532,51 +539,142 @@ export function scrollReaderToAnchor(anchorId, smooth = true) {
 		top: nextTop,
 		behavior: smooth && !reducedMotion ? "smooth" : "auto",
 	});
-	// if trackedSectionEntries has target.id
-		// set programmaticScrollLock to { targetId: target.id, expiresAt: performance.now() + 900 }
-		// call setActiveSection with target.id
+	if (trackedSectionEntries.has(target.id)) {
+		programmaticScrollLock = {
+			targetId: target.id,
+			expiresAt: performance.now() + 900,
+		};
+		setActiveSection(target.id);
+	}
 	return true;
 }
 
-// <~>
-// Builds the floating right-edge section tick rail and hover preview popover
-// inside #reader-section-rail, replacing the top horizontal pill bar. Connects
-// to the reader scroll listener and scrollReaderToAnchor for top-aligned jumps.
-// <~>
 function renderSectionRail(contentEl) {
-	// query #reader-section-rail; return early if missing
-	// reset programmaticScrollLock, clear any pending sectionRailCloseTimer, and reset trackedSectionEntries
-	// collect direct child h2 headings (:scope > h2) from contentEl into trackedSectionHeadings
-	// clear rail innerHTML and remove "open" class
+	const rail = $("reader-section-rail");
+	if (!rail) return;
 
-	// if trackedSectionHeadings has fewer than 2 items
-		// hide rail (hidden = true) and return early
+	programmaticScrollLock = null;
+	if (sectionRailCloseTimer) {
+		window.clearTimeout(sectionRailCloseTimer);
+		sectionRailCloseTimer = 0;
+	}
+	trackedSectionEntries.clear();
+	trackedSectionHeadings = Array.from(
+		contentEl.querySelectorAll(":scope > h2"),
+	).filter((h) => Boolean(h.id));
+	rail.innerHTML = "";
+	rail.classList.remove("open");
 
-	// build hover popover card (.section-rail-popover) positioned to the left of the tick rail
-	// render popover header bar with title "Sections" on left and heading count on right (tabular numerals)
-	// render scrollable popover list container (.section-rail-list)
-	// build vertical tick stack container (.section-rail-ticks) pinned to right edge of rail
-
-	for (let idx = 0; idx < trackedSectionHeadings.length; idx += 1) {
-		// read heading and trimmed label text
-		// build thin horizontal tick button (.section-rail-tick) with inner bar span, native title tooltip, and aria-label "#{idx + 1} {label}"
-		// on tick click, call scrollReaderToAnchor(heading.id, true)
-
-		// build popover row button (.section-rail-item) with muted "#{idx + 1}" index span and single-line truncated heading text (ellipsis at ~32ch, full label in native title)
-		// on popover row click, call scrollReaderToAnchor(heading.id, true) and close popover
-
-		// append tick to tick stack, append row to popover list, and store { tick, item } in trackedSectionEntries under heading.id
+	if (trackedSectionHeadings.length < 2) {
+		rail.hidden = true;
+		return;
 	}
 
-	// append popover and tick stack to rail, then unhide rail (hidden = false)
+	const popover = document.createElement("div");
+	popover.className = "section-rail-popover";
 
-	// hover and keyboard focus visibility for popover (wire once guarded by sectionRailWired)
-	// on pointerenter or focusin on rail, cancel pending sectionRailCloseTimer and add "open" class to rail
-	// on pointerleave on rail, schedule 120ms timeout to remove "open" class so cursor transit from ticks to popover never flickers
-	// on focusout when focus leaves rail completely, remove "open" class immediately
-	// on Escape keydown inside rail, remove "open" class
+	const header = document.createElement("div");
+	header.className = "section-rail-popover-header";
+	const headerTitle = document.createElement("span");
+	headerTitle.className = "section-rail-popover-title";
+	headerTitle.textContent = "Sections";
+	const headerCount = document.createElement("span");
+	headerCount.className = "section-rail-popover-count";
+	headerCount.textContent = String(trackedSectionHeadings.length);
+	header.append(headerTitle, headerCount);
 
-	// call ensureSectionScrollWired and setActiveSection(trackedSectionHeadings[0].id)
+	const list = document.createElement("div");
+	list.className = "section-rail-list";
+	popover.append(header, list);
+
+	const ticks = document.createElement("div");
+	ticks.className = "section-rail-ticks";
+
+	for (let idx = 0; idx < trackedSectionHeadings.length; idx += 1) {
+		const heading = trackedSectionHeadings[idx];
+		const label = (heading.textContent || "").trim();
+
+		const tick = document.createElement("button");
+		tick.type = "button";
+		tick.className = "section-rail-tick";
+		tick.title = label;
+		tick.setAttribute("aria-label", `#${idx + 1} ${label}`);
+		const bar = document.createElement("span");
+		bar.className = "section-rail-tick-bar";
+		bar.setAttribute("aria-hidden", "true");
+		tick.appendChild(bar);
+		tick.addEventListener("click", () => {
+			scrollReaderToAnchor(heading.id, true);
+		});
+
+		const item = document.createElement("button");
+		item.type = "button";
+		item.className = "section-rail-item";
+		item.title = label;
+		const indexSpan = document.createElement("span");
+		indexSpan.className = "section-rail-index";
+		indexSpan.textContent = `#${idx + 1}`;
+		const labelSpan = document.createElement("span");
+		labelSpan.className = "section-rail-label";
+		labelSpan.textContent = label;
+		item.append(indexSpan, labelSpan);
+		item.addEventListener("click", () => {
+			scrollReaderToAnchor(heading.id, true);
+			if (sectionRailCloseTimer) {
+				window.clearTimeout(sectionRailCloseTimer);
+				sectionRailCloseTimer = 0;
+			}
+			rail.classList.remove("open");
+		});
+
+		ticks.appendChild(tick);
+		list.appendChild(item);
+		trackedSectionEntries.set(heading.id, { tick, item });
+	}
+
+	rail.append(popover, ticks);
+	rail.hidden = false;
+
+	if (!sectionRailWired) {
+		sectionRailWired = true;
+		const openPopover = () => {
+			if (sectionRailCloseTimer) {
+				window.clearTimeout(sectionRailCloseTimer);
+				sectionRailCloseTimer = 0;
+			}
+			rail.classList.add("open");
+		};
+		const closePopoverNow = () => {
+			if (sectionRailCloseTimer) {
+				window.clearTimeout(sectionRailCloseTimer);
+				sectionRailCloseTimer = 0;
+			}
+			rail.classList.remove("open");
+		};
+		rail.addEventListener("pointerenter", openPopover);
+		rail.addEventListener("focusin", openPopover);
+		// delay close so cursor transit from ticks to popover never flickers
+		rail.addEventListener("pointerleave", () => {
+			if (sectionRailCloseTimer) window.clearTimeout(sectionRailCloseTimer);
+			sectionRailCloseTimer = window.setTimeout(() => {
+				sectionRailCloseTimer = 0;
+				rail.classList.remove("open");
+			}, 120);
+		});
+		rail.addEventListener("focusout", (ev) => {
+			if (!rail.contains(ev.relatedTarget)) {
+				closePopoverNow();
+			}
+		});
+		rail.addEventListener("keydown", (ev) => {
+			if (ev.key === "Escape") {
+				closePopoverNow();
+			}
+		});
+	}
+
+	ensureSectionScrollWired();
+	setActiveSection(trackedSectionHeadings[0].id);
 }
 
 export function renderLessonBlock(block, card, headingIds = null) {
@@ -796,7 +894,7 @@ export function renderLessonReader(onNavigate) {
 
 	contentEl.innerHTML = "";
 	if (!card) {
-		// call renderSectionRail(contentEl) to hide rail when no card is active
+		renderSectionRail(contentEl);
 		contentEl.innerHTML =
 			'<div class="reader-empty">Select a concept to begin reading.</div>';
 		return;
@@ -917,7 +1015,7 @@ export function renderLessonReader(onNavigate) {
 		}
 	}
 
-	// call renderSectionRail(contentEl) to populate the right-edge tick rail and hover popover
+	renderSectionRail(contentEl);
 
 	const footer = document.createElement("div");
 	footer.className = "reader-footer";
