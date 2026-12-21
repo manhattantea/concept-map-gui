@@ -28,6 +28,7 @@
       </div>
     </div>
     <div class="top-bar-right">
+      <button id="focus-mode-btn" class="chrome-btn" type="button" aria-pressed="false" title="Hide side panes and center the lesson">Focus</button>
       <button id="theme-toggle-btn" class="chrome-btn" type="button">Paper</button>
       <button id="font-settings-btn" class="chrome-btn" type="button" aria-label="Font Settings" aria-expanded="false">Font Settings</button>
     </div>
@@ -50,8 +51,9 @@
       <label class="pref-row">
         <span class="pref-label">Lesson Font</span>
         <select id="pref-lesson-font" class="pref-select">
+          <option value="auto">Theme Default (Sans Dark / Serif Paper)</option>
+          <option value="sans">Inter / System Sans</option>
           <option value="serif">Editorial Serif</option>
-          <option value="sans">System Sans</option>
           <option value="georgia">Georgia / Charter</option>
         </select>
       </label>
@@ -64,12 +66,16 @@
         <input id="pref-lesson-size" type="range" min="14" max="24" step="0.5" value="17.5">
       </label>
       <label class="pref-row">
+        <span class="pref-label-line"><span>Line Height</span><span id="val-lesson-line-height" class="pref-val">1.58</span></span>
+        <input id="pref-lesson-line-height" type="range" min="1.4" max="1.85" step="0.01" value="1.58">
+      </label>
+      <label class="pref-row">
         <span class="pref-label-line"><span>Tree Size</span><span id="val-tree-size" class="pref-val">13px</span></span>
         <input id="pref-tree-size" type="range" min="11" max="18" step="0.5" value="13">
       </label>
       <label class="pref-row">
-        <span class="pref-label-line"><span>Reading Width</span><span id="val-lesson-width" class="pref-val">720px</span></span>
-        <input id="pref-lesson-width" type="range" min="560" max="920" step="20" value="720">
+        <span class="pref-label-line"><span>Reading Width</span><span id="val-lesson-width" class="pref-val">62ch</span></span>
+        <input id="pref-lesson-width" type="range" min="50" max="78" step="1" value="62">
       </label>
     </div>
     <div class="popover-footer">
@@ -120,6 +126,13 @@
         </div>
         <div id="reader-breadcrumbs" class="reader-breadcrumbs"></div>
       </div>
+      <!-- <~>
+        Replaces the horizontal top section pill bar with a relative reader-body
+        wrapper so the vertical floating section rail stays pinned to the right
+        edge of the lesson viewport beside the scrollbar.
+      <~> -->
+      <!-- wrap #reader-scroll inside .reader-body (relative flex container) -->
+      <!-- place <nav id="reader-section-rail" class="reader-section-rail" aria-label="Lesson sections" hidden></nav> as sibling after #reader-scroll inside .reader-body -->
       <div id="reader-scroll" class="reader-scroll">
         <article id="reader-content" class="reader-column"></article>
       </div>

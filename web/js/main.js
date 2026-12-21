@@ -3,10 +3,11 @@ import {
 	applyPaneLayout,
 	closeTopBarMenus,
 	syncMobileTabs,
+	toggleFocusMode,
 	wirePaneDragAndResize,
 } from "./layout.js";
 import { fetchInitialBundle, wireMapLoaderControls } from "./loader.js";
-import { renderLessonReader } from "./reader.js";
+import { renderLessonReader, scrollReaderToAnchor } from "./reader.js";
 import {
 	$,
 	DEFAULT_PREFS,
@@ -48,6 +49,9 @@ function applyBundle(bundle, preferredMapName = null) {
 		renderFileBrowser(navigateToCard);
 		renderPrerequisiteTree(false, navigateToCard);
 
+		// <~> Clears and hides the floating section rail when no concept map is loaded. <~>
+		// query #reader-section-rail instead of retired #reader-section-bar
+		// if rail element exists, clear innerHTML and set hidden to true
 		const content = $("reader-content");
 		if (content) {
 			content.innerHTML = "";
@@ -178,6 +182,10 @@ function renderStatusBar(customMessage = null) {
 }
 
 function wireGlobalControls() {
+	$("focus-mode-btn")?.addEventListener("click", () => {
+		toggleFocusMode(handleTreeResize);
+	});
+
 	$("theme-toggle-btn")?.addEventListener("click", () => {
 		state.prefs.theme = state.prefs.theme === "dark" ? "paper" : "dark";
 		applyThemeAndTypography();
@@ -223,6 +231,7 @@ function wireGlobalControls() {
 	bindPrefInput("pref-lesson-font", "lessonFont", false);
 	bindPrefInput("pref-ui-size", "uiSize", true);
 	bindPrefInput("pref-lesson-size", "lessonSize", true);
+	bindPrefInput("pref-lesson-line-height", "lessonLineHeight", true);
 	bindPrefInput("pref-tree-size", "treeSize", true);
 	bindPrefInput("pref-lesson-width", "lessonMaxWidth", true);
 
@@ -231,6 +240,7 @@ function wireGlobalControls() {
 		state.prefs.lessonFont = DEFAULT_PREFS.lessonFont;
 		state.prefs.uiSize = DEFAULT_PREFS.uiSize;
 		state.prefs.lessonSize = DEFAULT_PREFS.lessonSize;
+		state.prefs.lessonLineHeight = DEFAULT_PREFS.lessonLineHeight;
 		state.prefs.treeSize = DEFAULT_PREFS.treeSize;
 		state.prefs.lessonMaxWidth = DEFAULT_PREFS.lessonMaxWidth;
 		applyThemeAndTypography();
@@ -302,11 +312,22 @@ function wireGlobalControls() {
 	});
 
 	$("reader-content")?.addEventListener("click", (ev) => {
-		const target = ev.target.closest("[data-concept-id]");
-		if (!target) return;
-		ev.preventDefault();
-		const conceptId = target.dataset.conceptId;
-		if (conceptId) navigateToCard(conceptId);
+		const conceptTarget = ev.target.closest("[data-concept-id]");
+		if (conceptTarget) {
+			ev.preventDefault();
+			const conceptId = conceptTarget.dataset.conceptId;
+			if (conceptId) navigateToCard(conceptId);
+			return;
+		}
+		const anchorTarget = ev.target.closest('a[data-anchor-id], a[href^="#"]');
+		if (anchorTarget) {
+			const anchorId =
+				anchorTarget.dataset.anchorId ||
+				(anchorTarget.getAttribute("href") || "").replace(/^#/, "");
+			if (anchorId && scrollReaderToAnchor(anchorId, true)) {
+				ev.preventDefault();
+			}
+		}
 	});
 
 	document.addEventListener("keydown", (ev) => {

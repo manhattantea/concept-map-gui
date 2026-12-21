@@ -27,6 +27,11 @@ const LATEX_SYMBOLS = {
 	approx: "≈",
 	pm: "±",
 	infty: "∞",
+	in: "∈",
+	notin: "∉",
+	dots: "…",
+	ldots: "…",
+	cdots: "⋯",
 	sum: "∑",
 	prod: "∏",
 	alpha: "α",
@@ -66,6 +71,14 @@ const LATEX_SYMBOLS = {
 
 const LATEX_OPERATORS = new Set(["log", "ln", "min", "max", "O"]);
 
+const LATEX_BLACKBOARD = {
+	R: "ℝ",
+	N: "ℕ",
+	Z: "ℤ",
+	Q: "ℚ",
+	C: "ℂ",
+};
+
 const ROLE_INFO = {
 	primitive: {
 		label: "Primitive",
@@ -101,6 +114,8 @@ const LESSON_TAG_LABELS = {
 	"code-snippet": "Code snippet",
 	comparison: "Comparison",
 	invariants: "Invariants",
+	"failure-driven": "Failure-driven",
+	"interactive-quiz": "Interactive quiz",
 };
 
 const STATUS_LABELS = {
@@ -128,22 +143,54 @@ export function renderLatexHtml(latex, displayMode = false) {
 	if (!raw) return "";
 
 	let s = escapeHtml(raw);
-	s = s.replace(/\\&amp;/g, "&amp;").replace(/\\([_%{}])/g, "$1");
+	const ttTokens = [];
+	const protectUnderscore = (str) => str.replace(/_/g, "\u0000USCORE\u0000");
 
-	s = s.replace(
-		/\\(?:text|mathrm)\{([^{}]*)\}/g,
-		'<span class="math-text">$1</span>',
-	);
-	s = s.replace(/\\mathbf\{([^{}]*)\}/g, "<strong>$1</strong>");
+	// Strip \left and \right sizing directives (including invisible \left. / \right.)
+	s = s.replace(/\\(?:left|right)\s*\./g, "");
+	s = s.replace(/\\(?:left|right)(?![A-Za-z])/g, "");
 
+	// Preserve escaped braces, underscores, ampersands, percent signs, and math spacing
+	s = s
+		.replace(/\\&amp;/g, "&amp;")
+		.replace(/\\\{/g, "\u0000LBRACE\u0000")
+		.replace(/\\\}/g, "\u0000RBRACE\u0000")
+		.replace(/\\_/g, "\u0000USCORE\u0000")
+		.replace(/\\%/g, "%")
+		.replace(/\\;/g, "\u2005")
+		.replace(/\\,/g, "\u2009")
+		.replace(/\\:/g, "\u2005");
+
+	// Blackboard bold (\mathbb{R|N|Z|Q|C} or unbraced \mathbb R)
+	const mapBlackboard = (chars) =>
+		Array.from(chars)
+			.map((ch) => LATEX_BLACKBOARD[ch] || ch)
+			.join("");
+	s = s.replace(/\\mathbb\{([A-Za-z]+)\}/g, (_, chars) => mapBlackboard(chars));
+	s = s.replace(/\\mathbb\s+([RNZQC])\b/g, (_, ch) => mapBlackboard(ch));
+
+	// Resolve nested brace constructs bottom-up so \text{...}, \texttt{...},
+	// superscripts, and subscripts inside \frac{...}{...} all render cleanly.
 	let prev;
 	do {
 		prev = s;
+		s = s.replace(/\\texttt\{([^{}]*)\}/g, (_, inner) => {
+			const idx = ttTokens.length;
+			ttTokens.push(`<code>${inner}</code>`);
+			return `\u0000TT${idx}\u0000`;
+		});
+		s = s.replace(
+			/\\(?:text|mathrm)\{([^{}]*)\}/g,
+			(_, inner) => `<span class="math-text">${protectUnderscore(inner)}</span>`,
+		);
+		s = s.replace(/\\mathbf\{([^{}]*)\}/g, "<strong>$1</strong>");
 		s = s.replace(
 			/\\frac\{([^{}]*)\}\{([^{}]*)\}/g,
 			'<span class="math-frac"><span class="math-num">$1</span><span class="math-den">$2</span></span>',
 		);
 		s = s.replace(/\\sqrt\{([^{}]*)\}/g, '√<span class="math-sqrt">$1</span>');
+		s = s.replace(/\^\{([^{}]*)\}/g, "<sup>$1</sup>");
+		s = s.replace(/_\{([^{}]*)\}/g, "<sub>$1</sub>");
 	} while (s !== prev);
 
 	s = s.replace(/\\(bmod|mod)\b/g, '<span class="math-text"> mod </span>');
@@ -155,12 +202,15 @@ export function renderLatexHtml(latex, displayMode = false) {
 		return match;
 	});
 
-	s = s.replace(/\^\{([^{}]*)\}/g, "<sup>$1</sup>");
 	s = s.replace(/\^([A-Za-z0-9])/g, "<sup>$1</sup>");
-	s = s.replace(/_\{([^{}]*)\}/g, "<sub>$1</sub>");
 	s = s.replace(/_([A-Za-z0-9])/g, "<sub>$1</sub>");
 
 	s = s.replace(/[{}]/g, "");
+	s = s.replace(/\u0000TT(\d+)\u0000/g, (_, idx) => ttTokens[Number(idx)]);
+	s = s
+		.replace(/\u0000LBRACE\u0000/g, "{")
+		.replace(/\u0000RBRACE\u0000/g, "}")
+		.replace(/\u0000USCORE\u0000/g, "_");
 
 	const cls = displayMode ? "math-display" : "lesson-math-inline";
 	return `<span class="${cls}">${s}</span>`;
@@ -215,6 +265,14 @@ export function renderInlineMarkdown(text) {
 		/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
 		(_, label, url) =>
 			`<a class="wikilink" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`,
+	);
+
+	html = html.replace(
+		/\[([^\]]+)\]\(#([A-Za-z0-9_-]+)\)/g,
+		(_, label, anchorId) => {
+			const cleanId = anchorId.toLowerCase();
+			return `<a class="wikilink anchor-link" href="#${cleanId}" data-anchor-id="${cleanId}">${label}</a>`;
+		},
 	);
 
 	html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -331,13 +389,206 @@ export function renderMarkdownBlockHtml(markdown) {
 	return out.join("");
 }
 
-export function renderLessonBlock(block, card) {
+let trackedSectionHeadings = [];
+// <~>
+// Tracks each h2 heading's tick button and hover-popover row together so scroll
+// spy and clicks keep the right-edge tick rail and popover list in sync.
+// <~>
+// store Map from heading id to { tick, item } in trackedSectionEntries
+// store hover-close timeout id in sectionRailCloseTimer (initially 0)
+// track one-time rail hover/focus listener attachment in sectionRailWired (initially false)
+let sectionScrollWired = false;
+let sectionScrollRaf = 0;
+let programmaticScrollLock = null;
+
+function slugifyHeading(text) {
+	const base = String(text ?? "")
+		.toLowerCase()
+		.replace(/[`*_~]/g, "")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return base || "section";
+}
+
+function assignUniqueHeadingId(el, rawText, usedIds) {
+	const base = slugifyHeading(rawText);
+	const count = usedIds.get(base) || 0;
+	usedIds.set(base, count + 1);
+	el.id = count === 0 ? base : `${base}-${count + 1}`;
+	return el.id;
+}
+
+// <~>
+// Updates the active highlight on both the vertical tick rail and the hover
+// popover list, keeping the active row visible inside the popover when open.
+// <~>
+function setActiveSection(activeId) {
+	// iterate over [id, entry] in trackedSectionEntries
+		// toggle "active" class on both entry.tick and entry.item when id === activeId
+		// set aria-current="true" on active tick and active item; remove on inactive ones
+		// if active and popover container is currently open
+			// scroll entry.item into view inside the popover list with block "nearest"
+}
+
+function updateActiveSectionFromScroll() {
+	if (!trackedSectionHeadings.length) return;
+	const readerScroll = $("reader-scroll");
+	if (!readerScroll) return;
+
+	if (
+		programmaticScrollLock &&
+		performance.now() < programmaticScrollLock.expiresAt
+	) {
+		// if trackedSectionEntries has programmaticScrollLock.targetId
+			// call setActiveSection with programmaticScrollLock.targetId and return early
+	} else {
+		programmaticScrollLock = null;
+	}
+
+	const atBottom =
+		readerScroll.scrollTop + readerScroll.clientHeight >=
+		readerScroll.scrollHeight - 8;
+	if (atBottom) {
+		const last = trackedSectionHeadings[trackedSectionHeadings.length - 1];
+		// call setActiveSection with last.id and return early
+	}
+
+	const scrollRect = readerScroll.getBoundingClientRect();
+	let activeId = trackedSectionHeadings[0].id;
+	for (const heading of trackedSectionHeadings) {
+		const relTop = heading.getBoundingClientRect().top - scrollRect.top;
+		// highlight section once its heading aligns at or passes the top of the reader viewport (threshold 36px)
+		// if relTop <= 36
+			// set activeId to heading.id
+		// else
+			// break loop
+	}
+	// call setActiveSection with activeId
+}
+
+function ensureSectionScrollWired() {
+	if (sectionScrollWired) return;
+	const readerScroll = $("reader-scroll");
+	if (!readerScroll) return;
+	sectionScrollWired = true;
+	const clearProgrammaticLock = () => {
+		programmaticScrollLock = null;
+	};
+	readerScroll.addEventListener("wheel", clearProgrammaticLock, {
+		passive: true,
+	});
+	readerScroll.addEventListener("touchstart", clearProgrammaticLock, {
+		passive: true,
+	});
+	readerScroll.addEventListener("pointerdown", clearProgrammaticLock, {
+		passive: true,
+	});
+	readerScroll.addEventListener(
+		"scroll",
+		() => {
+			if (sectionScrollRaf) return;
+			sectionScrollRaf = window.requestAnimationFrame(() => {
+				sectionScrollRaf = 0;
+				updateActiveSectionFromScroll();
+			});
+		},
+		{ passive: true },
+	);
+	window.addEventListener("hashchange", () => {
+		const hash = window.location.hash.replace(/^#/, "").trim();
+		if (hash) scrollReaderToAnchor(hash, true);
+	});
+}
+
+export function scrollReaderToAnchor(anchorId, smooth = true) {
+	const clean = String(anchorId ?? "")
+		.replace(/^#/, "")
+		.trim()
+		.toLowerCase();
+	if (!clean) return false;
+
+	const readerScroll = $("reader-scroll");
+	const contentEl = $("reader-content");
+	if (!readerScroll || !contentEl) return false;
+
+	let target = null;
+	for (const candidate of contentEl.querySelectorAll("[id]")) {
+		if (candidate.id.toLowerCase() === clean) {
+			target = candidate;
+			break;
+		}
+	}
+	if (!target) return false;
+
+	const scrollRect = readerScroll.getBoundingClientRect();
+	const targetRect = target.getBoundingClientRect();
+	const nextTop = Math.max(
+		0,
+		readerScroll.scrollTop + (targetRect.top - scrollRect.top) - 12,
+	);
+	const reducedMotion =
+		window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || false;
+	readerScroll.scrollTo({
+		top: nextTop,
+		behavior: smooth && !reducedMotion ? "smooth" : "auto",
+	});
+	// if trackedSectionEntries has target.id
+		// set programmaticScrollLock to { targetId: target.id, expiresAt: performance.now() + 900 }
+		// call setActiveSection with target.id
+	return true;
+}
+
+// <~>
+// Builds the floating right-edge section tick rail and hover preview popover
+// inside #reader-section-rail, replacing the top horizontal pill bar. Connects
+// to the reader scroll listener and scrollReaderToAnchor for top-aligned jumps.
+// <~>
+function renderSectionRail(contentEl) {
+	// query #reader-section-rail; return early if missing
+	// reset programmaticScrollLock, clear any pending sectionRailCloseTimer, and reset trackedSectionEntries
+	// collect direct child h2 headings (:scope > h2) from contentEl into trackedSectionHeadings
+	// clear rail innerHTML and remove "open" class
+
+	// if trackedSectionHeadings has fewer than 2 items
+		// hide rail (hidden = true) and return early
+
+	// build hover popover card (.section-rail-popover) positioned to the left of the tick rail
+	// render popover header bar with title "Sections" on left and heading count on right (tabular numerals)
+	// render scrollable popover list container (.section-rail-list)
+	// build vertical tick stack container (.section-rail-ticks) pinned to right edge of rail
+
+	for (let idx = 0; idx < trackedSectionHeadings.length; idx += 1) {
+		// read heading and trimmed label text
+		// build thin horizontal tick button (.section-rail-tick) with inner bar span, native title tooltip, and aria-label "#{idx + 1} {label}"
+		// on tick click, call scrollReaderToAnchor(heading.id, true)
+
+		// build popover row button (.section-rail-item) with muted "#{idx + 1}" index span and single-line truncated heading text (ellipsis at ~32ch, full label in native title)
+		// on popover row click, call scrollReaderToAnchor(heading.id, true) and close popover
+
+		// append tick to tick stack, append row to popover list, and store { tick, item } in trackedSectionEntries under heading.id
+	}
+
+	// append popover and tick stack to rail, then unhide rail (hidden = false)
+
+	// hover and keyboard focus visibility for popover (wire once guarded by sectionRailWired)
+	// on pointerenter or focusin on rail, cancel pending sectionRailCloseTimer and add "open" class to rail
+	// on pointerleave on rail, schedule 120ms timeout to remove "open" class so cursor transit from ticks to popover never flickers
+	// on focusout when focus leaves rail completely, remove "open" class immediately
+	// on Escape keydown inside rail, remove "open" class
+
+	// call ensureSectionScrollWired and setActiveSection(trackedSectionHeadings[0].id)
+}
+
+export function renderLessonBlock(block, card, headingIds = null) {
 	if (!block || !block.type) return null;
 
 	if (block.type === "heading") {
 		const level = Math.max(2, Math.min(4, Number(block.level) || 2));
 		const el = document.createElement(`h${level}`);
 		el.innerHTML = renderInlineMarkdown(block.text);
+		if (headingIds) {
+			assignUniqueHeadingId(el, el.textContent || block.text, headingIds);
+		}
 		return el;
 	}
 
@@ -373,6 +624,21 @@ export function renderLessonBlock(block, card) {
 		const lang = document.createElement("span");
 		lang.textContent = block.language || "text";
 
+		const actions = document.createElement("div");
+		actions.className = "code-actions";
+
+		const wrapBtn = document.createElement("button");
+		wrapBtn.type = "button";
+		wrapBtn.className = "code-wrap-btn";
+		wrapBtn.textContent = "Wrap";
+		wrapBtn.setAttribute("aria-pressed", "false");
+		wrapBtn.title = "Toggle line wrapping";
+		wrapBtn.addEventListener("click", () => {
+			const wrapped = wrap.classList.toggle("wrapped");
+			wrapBtn.classList.toggle("active", wrapped);
+			wrapBtn.setAttribute("aria-pressed", String(wrapped));
+		});
+
 		const copyBtn = document.createElement("button");
 		copyBtn.type = "button";
 		copyBtn.className = "code-copy-btn";
@@ -387,7 +653,8 @@ export function renderLessonBlock(block, card) {
 			}, 1200);
 		});
 
-		header.append(lang, copyBtn);
+		actions.append(wrapBtn, copyBtn);
+		header.append(lang, actions);
 
 		const pre = document.createElement("pre");
 		const code = document.createElement("code");
@@ -437,7 +704,7 @@ export function renderLessonBlock(block, card) {
 		const body = document.createElement("div");
 		body.className = "lesson-solution-body";
 		for (const child of block.blocks || []) {
-			const childEl = renderLessonBlock(child, card);
+			const childEl = renderLessonBlock(child, card, headingIds);
 			if (childEl) body.appendChild(childEl);
 		}
 		details.appendChild(body);
@@ -529,6 +796,7 @@ export function renderLessonReader(onNavigate) {
 
 	contentEl.innerHTML = "";
 	if (!card) {
+		// call renderSectionRail(contentEl) to hide rail when no card is active
 		contentEl.innerHTML =
 			'<div class="reader-empty">Select a concept to begin reading.</div>';
 		return;
@@ -642,11 +910,14 @@ export function renderLessonReader(onNavigate) {
 		}
 		contentEl.appendChild(stub);
 	} else {
+		const headingIds = new Map();
 		for (const block of card.blocks) {
-			const blockEl = renderLessonBlock(block, card);
+			const blockEl = renderLessonBlock(block, card, headingIds);
 			if (blockEl) contentEl.appendChild(blockEl);
 		}
 	}
+
+	// call renderSectionRail(contentEl) to populate the right-edge tick rail and hover popover
 
 	const footer = document.createElement("div");
 	footer.className = "reader-footer";
