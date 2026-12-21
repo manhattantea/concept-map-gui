@@ -41,29 +41,31 @@ type ServerState struct {
 }
 
 func main() {
-	// <~>
-	// Switches default launch from random ephemeral ports to stable port 8765 so
-	// browser localStorage prefs persist across double-click launches, and reuses
-	// an already-running Studio instance instead of spawning duplicates.
-	// <~>
 	portFlag := flag.Int("port", defaultPort, "Localhost HTTP port (0 selects an ephemeral port)")
 	webDirFlag := flag.String("web-dir", "", "Optional local web/ directory override")
 	mapsDirFlag := flag.String("maps-dir", "", "Directory to scan for concept map folders and .zip archives")
 	noOpenFlag := flag.Bool("no-open", false, "Do not automatically open the system browser")
 	flag.Parse()
 
-	// detect whether caller explicitly passed -port so auto-fallback only runs for default launches
-	// track portExplicit boolean by visiting explicitly set command-line flags
+	portExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			portExplicit = true
+		}
+	})
 
-	// bind listener or reuse an already-running Concept Map Studio instance on the preferred port
-	// call listenOrReuse with *portFlag and portExplicit
-	// if an existing Studio instance is already running at existingURL
-		// print message noting reuse of existingURL
-		// if not *noOpenFlag
-			// call openBrowser with existingURL
-		// return cleanly with exit code 0
-	// if bind failed
-		// print error to stderr and exit with status 1
+	ln, existingURL, err := listenOrReuse(*portFlag, portExplicit)
+	if existingURL != "" {
+		fmt.Printf("Concept Map Studio is already running at %s\n", existingURL)
+		if !*noOpenFlag {
+			openBrowser(existingURL)
+		}
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to start server: %v\n", err)
+		os.Exit(1)
+	}
 
 	mapsDir := resolveMapsDir(*mapsDirFlag)
 	webFS, isDiskWeb, webLabel := resolveWebFS(*webDirFlag, mapsDir)
@@ -86,7 +88,6 @@ func main() {
 		fileServer.ServeHTTP(w, r)
 	}))
 
-	// reuse ln returned by listenOrReuse above instead of binding addr a second time
 	url := fmt.Sprintf("http://%s/", ln.Addr().String())
 	payload := state.buildPayload()
 	webMode := "embedded"
@@ -447,56 +448,60 @@ func (s *ServerState) handleReload(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
-	// <~>
-	// Identifies a running Concept Map Studio server on localhost so a second
-	// double-click launch can detect and reuse the existing instance safely.
-	// <~>
-	// if request method is not GET
-		// call writeJSONError with 405 Method Not Allowed and return
-	// call writeJSON with 200 OK and payload {"app": "concept-map-studio"}
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"app": "concept-map-studio"})
 }
 
 func probeExistingStudio(port int) (string, bool) {
-	// <~>
-	// Probes 127.0.0.1:<port>/api/health with a short timeout to distinguish an
-	// existing Concept Map Studio server from an unrelated local process.
-	// <~>
-	// build health URL http://127.0.0.1:<port>/api/health
-	// create HTTP client with healthCheckTimeout (300ms)
-	// send GET request to health URL; on network error or non-200 status return empty string and false
-	// close response body and decode JSON object checking that field "app" equals "concept-map-studio"
-	// if app matches
-		// return http://127.0.0.1:<port>/ and true
-	// return empty string and false
+	healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/health", port)
+	client := &http.Client{Timeout: healthCheckTimeout}
+	resp, err := client.Get(healthURL)
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", false
+	}
+
+	var payload struct {
+		App string `json:"app"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return "", false
+	}
+	if payload.App == "concept-map-studio" {
+		return fmt.Sprintf("http://127.0.0.1:%d/", port), true
+	}
+	return "", false
 }
 
 func listenOrReuse(preferredPort int, explicit bool) (net.Listener, string, error) {
-	// <~>
-	// Binds the preferred localhost port for stable localStorage origin, reuses an
-	// already-running Studio instance if present, or falls back across nearby ports
-	// and finally an ephemeral port so double-click launches never fail on port conflicts.
-	// <~>
-	// if explicit is true
-		// listen on 127.0.0.1:<preferredPort> directly and return listener, empty reuse URL, and error
-
-	// try binding preferredPort first
-	// if 127.0.0.1:<preferredPort> binds cleanly
-		// return listener, empty reuse URL, and nil error
-
-	// check whether preferredPort is already held by Concept Map Studio
-	// call probeExistingStudio with preferredPort
-	// if existingURL is found
-		// return nil listener, existingURL, and nil error
-
-	// scan fallback range (preferredPort+1 through preferredPort+fallbackPortSpan)
-	for offset := 1; offset <= fallbackPortSpan; offset++ {
-		// try binding 127.0.0.1:<preferredPort+offset>
-		// if bind succeeds
-			// return listener, empty reuse URL, and nil error
+	if explicit {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort))
+		return ln, "", err
 	}
 
-	// final fallback: bind ephemeral 127.0.0.1:0 so launch still succeeds
-	// return listener, empty reuse URL, and error
+	if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort)); err == nil {
+		return ln, "", nil
+	}
+
+	if existingURL, ok := probeExistingStudio(preferredPort); ok {
+		return nil, existingURL, nil
+	}
+
+	for offset := 1; offset <= fallbackPortSpan; offset++ {
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort+offset)); err == nil {
+			return ln, "", nil
+		}
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return ln, "", err
 }
 
 func openBrowser(url string) {

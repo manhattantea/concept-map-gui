@@ -29,18 +29,36 @@ jobs:
       - name: Run Go tests
         run: go test -v ./...
 
-      # <~>
-      # Expands the release pipeline from Windows-only to cross-platform 1-click
-      # downloads (Windows .exe, macOS arm64/amd64 .zip with double-click .command,
-      # Linux amd64 .tar.gz, and sample map .zip) using the same packaging layout as
-      # `./run.sh build-all`.
-      # <~>
       - name: Build release artifacts
         run: |
-          # create dist/ directory
-          # build Windows amd64 single-file executable -> dist/concept-map-studio.exe (GOOS=windows GOARCH=amd64 CGO_ENABLED=0)
-          # build macOS arm64 + amd64 binaries (GOOS=darwin CGO_ENABLED=0) and wrap each with executable "Launch Concept Map Studio.command" into dist/concept-map-studio-macos-<arch>.zip
-          # build Linux amd64 binary (GOOS=linux GOARCH=amd64 CGO_ENABLED=0) and archive into dist/concept-map-studio-linux-amd64.tar.gz
+          mkdir -p dist
+
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags="-s -w" -o dist/concept-map-studio.exe ./cmd/studio
+
+          for arch in arm64 amd64; do
+            stage_root="dist/.stage-macos-${arch}"
+            stage_dir="${stage_root}/concept-map-studio"
+            mkdir -p "$stage_dir"
+            GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="-s -w" -o "${stage_dir}/concept-map-studio" ./cmd/studio
+            cat > "${stage_dir}/Launch Concept Map Studio.command" <<'EOF'
+          #!/usr/bin/env bash
+          cd "$(dirname "$0")"
+          exec ./concept-map-studio
+          EOF
+            chmod +x "${stage_dir}/concept-map-studio" "${stage_dir}/Launch Concept Map Studio.command"
+            (cd "$stage_root" && zip -rq "../concept-map-studio-macos-${arch}.zip" concept-map-studio)
+            rm -rf "$stage_root"
+          done
+
+          linux_stage="dist/.stage-linux-amd64"
+          mkdir -p "$linux_stage"
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags="-s -w" -o "${linux_stage}/concept-map-studio" ./cmd/studio
+          chmod +x "${linux_stage}/concept-map-studio"
+          tar -czf dist/concept-map-studio-linux-amd64.tar.gz -C "$linux_stage" concept-map-studio
+          rm -rf "$linux_stage"
 
       - name: Package sample concept map
         run: |
@@ -62,7 +80,12 @@ jobs:
           tag_name: ${{ steps.tag.outputs.name }}
           name: Concept Map Studio ${{ steps.tag.outputs.name }}
           body: |
-            # write Quick Start release notes covering Windows (download .exe & double-click), macOS (unzip & double-click Launch Concept Map Studio.command), Linux (extract & run ./concept-map-studio), and optional concept-map-sample.zip
+            ## Quick Start
+
+            - **Windows**: Download `concept-map-studio.exe` and double-click to launch.
+            - **macOS**: Download `concept-map-studio-macos-arm64.zip` (Apple Silicon) or `concept-map-studio-macos-amd64.zip` (Intel), unzip, and double-click `Launch Concept Map Studio.command`.
+            - **Linux (x86_64)**: Download `concept-map-studio-linux-amd64.tar.gz`, extract, and run `./concept-map-studio`.
+            - **Sample Map (optional)**: Download `concept-map-sample.zip` and place it next to the app or drag-and-drop it onto the browser window.
           files: |
             dist/concept-map-studio.exe
             dist/concept-map-studio-macos-arm64.zip

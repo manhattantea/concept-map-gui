@@ -24,10 +24,8 @@ Active:
 - Auto-discover concept-map folders and `.zip` archives located next to the `.exe`, plus open local folders/`.zip` files via the Go server's native OS picker (`POST /api/open-local`, using Windows `IFileOpenDialog` with `FOS_PICKFOLDERS` for a wide Explorer folder dialog) and browser drag-and-drop for both `.zip` archives and regular folders (`webkitGetAsEntry`).
 - Top-bar dropdowns and popovers (`View`, `Open Map`, `Font Settings`) are mutually exclusive: opening one closes any other open menu.
 - Split monolithic `web/app.js` into native ES modules (`web/js/*.js`) with zero JS bundler.
-
-Tentative:
 - Default to stable port `8765` (with `/api/health` instance reuse and fallback `8766..8775` -> `:0`) so browser `localStorage` prefs persist across double-click launches and re-clicking focuses the running instance.
-- Expand GitHub Releases to publish Windows `.exe`, macOS `arm64`/`amd64` `.zip` (with `.command` double-click launcher), Linux `amd64` `.tar.gz`, and `concept-map-sample.zip`, linked directly via `releases/latest/download/` in `README.md`.
+- Publish cross-platform GitHub Releases: Windows `.exe`, macOS `arm64`/`amd64` `.zip` (with `.command` double-click launcher), Linux `amd64` `.tar.gz`, and `concept-map-sample.zip`, linked directly via `releases/latest/download/` in `README.md`.
 - Standardize developer launch and release tagging on `./run.sh` (and Windows `.\run.ps1`), keeping `run-web.sh` / `run-web.ps1` as compatibility shims.
 
 Ruled Out:
