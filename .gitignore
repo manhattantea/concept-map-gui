@@ -1,11 +1,6 @@
 /.ruff_cache/
 /.openidea/
-/.scratch/
-/dist/
-/release-launcher
+/openidea-div-inspector/
+/openidea-div-inspector - Copy/
 /openidea_typst_setup/
-/openidea-div-inspector/target/
-/openidea-div-inspector/.cargo/
-**/__pycache__/
-*.py[cod]
 

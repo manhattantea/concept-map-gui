@@ -21,6 +21,34 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve and validate release tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            raw_tag="$INPUT_TAG"
+          else
+            raw_tag="$GITHUB_REF_NAME"
+          fi
+
+          # Trim leading and trailing whitespace
+          tag="$(printf '%s' "$raw_tag" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+          if [ -z "$tag" ]; then
+            echo "::error::Release tag is empty. Provide a valid tag such as v0.1.0."
+            exit 1
+          fi
+
+          if ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Invalid git tag '$tag'. Use a valid tag like v0.1.0 (no spaces or special characters)."
+            exit 1
+          fi
+
+          echo "Resolved release tag: $tag"
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -65,20 +93,13 @@ jobs:
           zip -r dist/concept-map-sample.zip data-indexing-concept-map \
             -x "*/.*" "*/__pycache__/*" "*.pyc"
 
-      - name: Resolve release tag
-        id: tag
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
           name: Concept Map Studio ${{ steps.tag.outputs.name }}
+          make_latest: true
           body: |
             ## Quick Start
 
